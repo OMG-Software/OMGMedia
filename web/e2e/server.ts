@@ -150,6 +150,17 @@ export async function showControls(page: Page) {
   await expect(page.locator('.film.idle')).toHaveCount(0);
 }
 
+/**
+ * Presses a button over a film. On a slow machine the controls can hide again
+ * first, and a click would then wait until the film ends.
+ */
+export async function pressControl(page: Page, name: string) {
+  await expect(async () => {
+    await showControls(page);
+    await page.getByRole('button', { name }).click({ timeout: 2000 });
+  }).toPass({ timeout: 45_000 });
+}
+
 /** Moves to a point in what's playing, as a share of the whole. */
 export async function seek(page: Page, share: number) {
   await showControls(page);

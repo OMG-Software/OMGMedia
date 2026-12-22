@@ -2,7 +2,7 @@
 
 import type { Page } from '@playwright/test';
 import { checkAccessibility } from './accessibility';
-import { expect, playing, seek, showControls, shownTime, test, type Server } from './server';
+import { expect, playing, pressControl, seek, shownTime, test, type Server } from './server';
 
 test.describe.configure({ timeout: 150_000 });
 
@@ -112,8 +112,7 @@ test('a converted film goes anywhere, and resumes', async ({ page, server }) => 
   await expectAt(page, 50);
   await page.keyboard.press('k');
   await expect.poll(async () => (await playing(page)).paused).toBe(true);
-  await showControls(page);
-  await page.getByRole('button', { name: 'Quality' }).click();
+  await pressControl(page, 'Quality');
   await checkAccessibility(page);
   const box = page.getByRole('dialog', { name: 'Quality' });
   await expect(box).toContainText("DTS sound isn't supported");
@@ -163,13 +162,32 @@ test('a converted film carries on after the server has forgotten it', async ({ p
   await expect(film(page).getByRole('alert')).toHaveCount(0);
 });
 
+for (const broken of ['0.m4s', '1.m4s']) {
+  test(`a converted film plays on after ${broken} arrives damaged`, async ({ page, server }) => {
+    await server.prepare(page.request, 'videos');
+    let damaged = false;
+    await page.route(`**/streams/**/${broken}`, async (route) => {
+      const response = await route.fetch();
+      const body = await response.body();
+      // Whole boxes, so that hls.js passes it on, but nonsense for the decoder.
+      body.fill(0xff, body.indexOf('mdat') + 4);
+      await route.fulfill({ response, body });
+      damaged = true;
+    });
+    await openFilm(page, server, 'Disc Film');
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect.poll(() => shownTime(page), patient).toBeGreaterThan(8);
+    expect(damaged).toBe(true);
+    await expect(film(page).getByRole('alert')).toHaveCount(0);
+  });
+}
+
 test('a converted film moves to a TV and back', async ({ page, server, tv }) => {
   await server.prepare(page.request, 'videos');
   await play(page, server, 'Disc Film');
   await seek(page, 0.4);
   await expectAt(page, 40);
-  await showControls(page);
-  await page.getByRole('button', { name: 'Play on a device' }).click();
+  await pressControl(page, 'Play on a device');
   await page.getByRole('dialog', { name: 'Play on a device' }).getByRole('button', { name: tv.name }).click(patient);
   const bar = page.getByRole('region', { name: `Playing on ${tv.name}` });
   await expect(bar.getByRole('button', { name: 'Pause' })).toBeEnabled(patient);
@@ -217,8 +235,7 @@ test('a converted recording plays, and goes anywhere', async ({ page, server, br
 test('an admin sees what is converted, and can stop it', async ({ page, server, context }) => {
   await server.prepare(page.request, 'videos');
   await play(page, server, 'Disc Film');
-  await showControls(page);
-  await page.getByRole('button', { name: 'Quality' }).click();
+  await pressControl(page, 'Quality');
   await page.getByRole('dialog', { name: 'Quality' }).getByLabel('Quality').selectOption('360p');
   await page.keyboard.press('Escape');
   await expect.poll(async () => (await playing(page)).width, patient).toBe(480);

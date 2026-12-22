@@ -74,7 +74,8 @@ jobs:
         working-directory: web
 
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: ${{ !cancelled() }} # a test that only passed the second time is worth a look too
         with:
           name: browser-test-results
           path: web/test-results
+          if-no-files-found: ignore

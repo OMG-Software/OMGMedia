@@ -167,12 +167,14 @@ Answer `406` to a transfer mode that doesn't suit the file, and to `TimeSeekRang
 - `zscale` finds no way to convert colours that a file doesn't name. State its output in full, matrix and primaries included.
 - A copied picture can only start at a keyframe. Use `Job.Start`, not the time that was asked for.
 - With a growing playlist, hls.js takes it for live television and starts at the end. Always set `startPosition`.
+- hls.js replaces the media source after some errors, even ones it doesn't call fatal. That pauses the media element without a `pause` event, so `hls.ts` presses play again.
 - `ffmpeg -encoders` lists what was compiled in, not what the hardware can do. Run a test encode.
 
 ## Testing
 
 - Every bug found on a device gets a regression test built from its captured request.
 - Browser tests are in `web/e2e`, each with its own server and generated media. They also check accessibility, so call `checkAccessibility` on new screens.
+- The controls over a film hide after 3 s, and a click on a hidden one waits. Use `pressControl` in browser tests.
 - Use `testing/synctest` for timers and expiry. No `time.Sleep` in tests.
 - Every `Renderer` implementation runs the shared contract tests in `internal/renderer/renderertest`.
 - `internal/fakerenderer` is a pretend TV that can be slow, silent, stubborn or gone. Browser tests run it as a program, `faketv`; it must never be part of `omgmedia`.

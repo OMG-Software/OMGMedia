@@ -47,10 +47,19 @@ func (n *Network) Listen(address string) net.Listener {
 
 // Serve runs an HTTP server on an address until the test ends.
 func (n *Network) Serve(t testing.TB, address string, h http.Handler) {
-	// Closing a server doesn't wait for its handlers, but a bubble has to.
+	// Closing a server doesn't wait for its handlers, but a bubble has to. One
+	// may even start just after, from a request that had already arrived.
+	var mu sync.Mutex
 	var handling sync.WaitGroup
+	over := false
 	s := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if over {
+			mu.Unlock()
+			return
+		}
 		handling.Add(1)
+		mu.Unlock()
 		defer handling.Done()
 		h.ServeHTTP(w, r)
 	})}
@@ -63,6 +72,9 @@ func (n *Network) Serve(t testing.TB, address string, h http.Handler) {
 	t.Cleanup(func() {
 		s.Close()
 		<-done
+		mu.Lock()
+		over = true
+		mu.Unlock()
 		handling.Wait()
 	})
 }

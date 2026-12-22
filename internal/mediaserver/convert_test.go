@@ -117,7 +117,8 @@ func TestConverted(t *testing.T) {
 	// A picture that isn't converted can only start where there's a whole one,
 	// and the answer says where that was.
 	film := films.get(t, "Pilot").Res[1].URL
-	if resp, _ := f.do("GET", film, "", seek, "npt=1.0-"); resp.StatusCode != 206 || resp.Header.Get("Timeseekrange.dlna.org") != "npt=0:00:00.000-/*" {
+	// Versions of ffmpeg differ by a few milliseconds about when a file starts.
+	if resp, _ := f.do("GET", film, "", seek, "npt=1.0-"); resp.StatusCode != 206 || !strings.HasPrefix(resp.Header.Get("Timeseekrange.dlna.org"), "npt=0:00:00.0") {
 		t.Errorf("not converting the picture: status %d, headers %v", resp.StatusCode, resp.Header)
 	}
 

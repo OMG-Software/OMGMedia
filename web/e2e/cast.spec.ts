@@ -2,7 +2,7 @@
 
 import type { Page } from '@playwright/test';
 import { checkAccessibility } from './accessibility';
-import { admin, expect, playing, seek, showControls, test, type TV } from './server';
+import { admin, expect, playing, pressControl, seek, test, type TV } from './server';
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -33,8 +33,7 @@ test('a film moves to a TV and back', async ({ page, server, tv }) => {
   await expect.poll(async () => (await playing(page)).time).toBeGreaterThan(20);
 
   // To the TV.
-  await showControls(page);
-  await page.getByRole('button', { name: 'Play on a device' }).click();
+  await pressControl(page, 'Play on a device');
   await expect(page.getByRole('dialog', { name: 'Play on a device' }).getByRole('button', { name: tv.name })).toBeVisible(patient);
   await checkAccessibility(page);
   const { time: left } = await playing(page);
@@ -143,8 +142,7 @@ test('TVs come and go, and can refuse', async ({ page, server, tv }) => {
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect.poll(async () => (await playing(page)).time).toBeGreaterThan(0.5);
   await tv.behave({ Refuse: { SetAVTransportURI: 716 } });
-  await showControls(page);
-  await page.getByRole('button', { name: 'Play on a device' }).click();
+  await pressControl(page, 'Play on a device');
   await choose(page, tv);
   const dialog = page.getByRole('dialog', { name: 'Play on a device' });
   await expect(dialog.getByRole('alert')).toContainText(`${tv.name}: the device refused`, patient);

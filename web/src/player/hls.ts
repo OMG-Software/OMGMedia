@@ -53,7 +53,9 @@ export async function playHLS(media: HTMLVideoElement, url: string, start: numbe
   // While it's loading, the server keeps a place for it, and there are few.
   let timer: ReturnType<typeof setTimeout> | undefined;
   let resting = false;
+  let playing = false;
   const onPause = () => {
+    playing = false;
     clearTimeout(timer);
     timer = setTimeout(() => {
       resting = true;
@@ -61,10 +63,17 @@ export async function playHLS(media: HTMLVideoElement, url: string, start: numbe
     }, pauseAfter);
   };
   const onPlay = () => {
+    playing = true;
     clearTimeout(timer);
     if (resting) hls.startLoad();
     resting = false;
   };
+  // After an error, hls.js starts afresh with the media element, sometimes
+  // without telling us. That pauses it, and without a pause event.
+  const onEmptied = () => {
+    if (playing && media.paused) void media.play().catch(() => undefined);
+  };
+  media.addEventListener('emptied', onEmptied);
   media.addEventListener('pause', onPause);
   media.addEventListener('play', onPlay);
   hls.loadSource(url);
@@ -77,6 +86,7 @@ export async function playHLS(media: HTMLVideoElement, url: string, start: numbe
     },
     close: () => {
       clearTimeout(timer);
+      media.removeEventListener('emptied', onEmptied);
       media.removeEventListener('pause', onPause);
       media.removeEventListener('play', onPlay);
       hls.destroy();
