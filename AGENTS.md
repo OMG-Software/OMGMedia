@@ -2,7 +2,7 @@
 
 A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs.
 
-**Status: M0 (foundations) is built.** The server starts, opens its database and stops cleanly, but serves nothing yet. The next step is milestone M1 in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
+**Status: M0 (foundations) and M1 (library) are built.** The server scans libraries, watches them and keeps the database up to date, but serves nothing yet. The next step is milestone M2 in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
 
 ## Before you start work
 
@@ -19,6 +19,12 @@ A DLNA media server in Go with a web interface. Devices on the LAN find and brow
 | `make dev` | Run the server with its data in `.dev/` |
 | `make samples` | Generate test media in `testdata/media/` (about a second) |
 | `make build` | Build the static binary, `bin/omgmedia` |
+
+To try the server, add a library, then start it:
+
+```bash
+go run ./cmd/omgmedia -data-dir .dev library add -kind videos -dlna no testdata/media
+```
 
 `make check` needs a C compiler for the race detector, and ffmpeg for the sample test, which is skipped without it except in CI.
 
@@ -48,11 +54,12 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - Libraries are read-only unless `writable` is set. Do all file changes through `os.Root`. Delete means move to trash.
 - A missing file or an empty library root may be an unmounted drive. Mark items missing; don't delete their records.
 - Never run tests or experiments against a real media library. Use generated samples in a temporary directory.
-- Run ffmpeg and ffprobe with an argument slice, never a shell. Before `-i`, pass both `-format_whitelist` (the media formats we support, never `concat` or `hls`) and `-protocol_whitelist file,pipe`. A file named `.avi` can be a playlist that reads other files, and the protocol list alone doesn't stop it: the `disguised-playlist.avi` sample proves this. Always set a context and a limit on output.
+- Run ffmpeg and ffprobe with an argument slice, never a shell. Open library files only with the arguments from `ffmpeg.Input`, and run them with `ffmpeg.Run`. They limit both the formats (never `concat`, `hls` or `image2`) and the protocols. A file named `.avi` can be a playlist that reads other files, and the protocol list alone doesn't stop it: the `disguised-playlist.avi` sample proves this. Always set a context and a limit on output.
 - Never place user filenames in an ffmpeg filter string. Link to a generated name in a temp directory instead.
 - Treat everything from the network as hostile, LAN included: SSDP packets, `LOCATION` URLs, SOAP bodies, device descriptions, event callbacks. Cap sizes, set timeouts, and only contact LAN addresses.
 - Accept a GENA callback only if it points back to the subscriber's own LAN address (CallStranger, CVE-2020-12695).
 - Media URLs for casting are signed and expire. Never log the full URL.
+- Read items for users and devices through the `visible_items` view, which leaves out missing and unreadable files.
 - Libraries with `dlna_visible` off must not appear in `Browse`, `Search`, artwork or direct URLs on the DLNA listener.
 - Don't commit copyrighted media. Remove serial numbers, UUIDs and private addresses from device captures.
 
@@ -131,6 +138,7 @@ Response headers: `contentFeatures.dlna.org` (when asked with `getcontentFeature
 - `HEAD` on a transcode URL must never start ffmpeg.
 - Transactions take SQLite's write lock at once. Pass `sql.TxOptions{ReadOnly: true}` for ones that only read, or they wait for the writer.
 - SQLite allows one writer. Keep write transactions short, and never hold one while running ffprobe.
+- File names on Linux needn't be valid UTF-8, and `io/fs` rejects those that aren't. Use `os` functions for library paths, and `printable` before showing a name.
 - `fsnotify` isn't recursive and often misses changes on network mounts.
 - `ffmpeg -encoders` lists what was compiled in, not what the hardware can do. Run a test encode.
 
@@ -143,6 +151,7 @@ Response headers: `contentFeatures.dlna.org` (when asked with `getcontentFeature
 
 ## Code conventions
 
+- After changing how files are probed or described, raise `scanVersion` in `internal/library`, or existing libraries keep the old results.
 - Add a setting by adding one entry to `settings` in `internal/config`. Its file key, environment variable and flag all follow from that.
 - Long-lived parts of the server are `lifecycle.Task`s started in `serve`. Start child processes with `lifecycle.Command`, never `exec.Command`, so they stop within the 10 s limit.
 - Standard library first. A new dependency needs a reason in the change description and a compatible licence.

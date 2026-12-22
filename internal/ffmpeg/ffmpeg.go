@@ -1,0 +1,102 @@
+// Package ffmpeg runs ffmpeg and ffprobe safely on files we don't trust.
+package ffmpeg
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"path"
+	"strings"
+
+	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
+)
+
+// formats are the only demuxers allowed to open library files. ffmpeg picks
+// one by content as well as by name, so without this a playlist called
+// film.avi could make it read other files. Never add concat, hls, dash, image2
+// or anything else that opens files by name.
+const formats = "aac,aiff,ape,asf,avi,flac,flv,matroska,mov,mp3,mpeg,mpegts,ogg,wav,wv," +
+	"bmp_pipe,gif,jpeg_pipe,png_pipe,tiff_pipe,webp_pipe"
+
+// photoFormats forces the demuxer for photos. Left to choose, ffmpeg uses
+// image2, which treats a name like "img%03d.jpg" as a pattern.
+var photoFormats = map[string]string{
+	".bmp": "bmp_pipe", ".gif": "gif", ".jpeg": "jpeg_pipe", ".jpg": "jpeg_pipe",
+	".png": "png_pipe", ".tif": "tiff_pipe", ".tiff": "tiff_pipe", ".webp": "webp_pipe",
+}
+
+// Input returns the arguments that open file as an input, for ffmpeg or
+// ffprobe. Every library file must be opened this way.
+func Input(file string) []string {
+	args := []string{"-protocol_whitelist", "file", "-format_whitelist", formats}
+	if f, ok := photoFormats[strings.ToLower(path.Ext(file))]; ok {
+		args = append(args, "-f", f)
+	}
+	return append(args, "-i", "file:"+file)
+}
+
+// ExitError reports that the program ran and failed, which usually means
+// something is wrong with the input file.
+type ExitError struct {
+	Program string
+	Output  string // the start of what it printed
+	err     error
+}
+
+func (e *ExitError) Error() string {
+	if e.Output == "" {
+		return fmt.Sprintf("%s: %v", e.Program, e.err)
+	}
+	return fmt.Sprintf("%s: %s", e.Program, e.Output)
+}
+
+func (e *ExitError) Unwrap() error { return e.err }
+
+var errTooMuchOutput = errors.New("too much output")
+
+// Run runs program and returns its standard output, up to limit bytes. The
+// error is an *ExitError only if the program itself reported failure, not if
+// it couldn't start or ctx ended.
+func Run(ctx context.Context, limit int, program string, args ...string) ([]byte, error) {
+	stdout := capped{limit: limit, strict: true}
+	stderr := capped{limit: 2048}
+	cmd := lifecycle.Command(ctx, program, args...)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	switch {
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("%s: %w", program, context.Cause(ctx))
+	case stdout.exceeded:
+		return nil, &ExitError{Program: program, err: errTooMuchOutput}
+	case err != nil:
+		if _, ok := errors.AsType[*exec.ExitError](err); ok {
+			return nil, &ExitError{Program: program, Output: strings.TrimSpace(strings.ToValidUTF8(string(stderr.data), "?")), err: err}
+		}
+		return nil, err
+	}
+	return stdout.data, nil
+}
+
+// capped keeps the first limit bytes. When strict, going over is an error,
+// which closes the pipe and so ends the program.
+type capped struct {
+	data     []byte
+	limit    int
+	strict   bool
+	exceeded bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	room := c.limit - len(c.data)
+	if len(p) > room {
+		c.exceeded = true
+		if c.strict {
+			return 0, errTooMuchOutput
+		}
+		c.data = append(c.data, p[:room]...)
+		return len(p), nil
+	}
+	c.data = append(c.data, p...)
+	return len(p), nil
+}

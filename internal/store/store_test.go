@@ -221,8 +221,8 @@ func TestConcurrentOpensMigrateOnce(t *testing.T) {
 func TestFTS5(t *testing.T) {
 	s := openStore(t, filepath.Join(t.TempDir(), "test.db"))
 	_, err := s.db.Exec(`
-		CREATE VIRTUAL TABLE items_fts USING fts5(title, artist, tokenize = 'unicode61 remove_diacritics 2');
-		INSERT INTO items_fts (rowid, title, artist) VALUES
+		CREATE VIRTUAL TABLE fts_test USING fts5(title, artist, tokenize = 'unicode61 remove_diacritics 2');
+		INSERT INTO fts_test (rowid, title, artist) VALUES
 			(1, 'Homogenic', 'Björk'), (2, 'The Third Man', ''), (3, 'Third', 'Portishead');`)
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestFTS5(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rows, err := s.db.Query("SELECT rowid FROM items_fts WHERE items_fts MATCH ? ORDER BY rowid", tt.query)
+			rows, err := s.db.Query("SELECT rowid FROM fts_test WHERE fts_test MATCH ? ORDER BY rowid", tt.query)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -257,7 +257,7 @@ func TestFTS5(t *testing.T) {
 		})
 	}
 	var rank float64
-	if err := s.db.QueryRow("SELECT bm25(items_fts) FROM items_fts WHERE items_fts MATCH 'homogenic'").Scan(&rank); err != nil {
+	if err := s.db.QueryRow("SELECT bm25(fts_test) FROM fts_test WHERE fts_test MATCH 'homogenic'").Scan(&rank); err != nil {
 		t.Errorf("ranking: %v", err)
 	}
 }

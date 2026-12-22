@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -22,7 +23,18 @@ const envPrefix = "OMGMEDIA_"
 type Config struct {
 	// DataDir is an absolute path. It holds the database and caches.
 	DataDir string
+	// FFprobe is the program that reads media files: a path, or a name to
+	// look up.
+	FFprobe string
+	Library Library
 	Log     Log
+}
+
+// Library controls how libraries are kept up to date.
+type Library struct {
+	// RescanInterval is the time between regular scans, which catch changes
+	// that the system didn't report.
+	RescanInterval time.Duration
 }
 
 // Log controls log output.
@@ -49,6 +61,8 @@ func (s setting) flag() string {
 
 var settings = []setting{
 	{"data_dir", "directory for the database and caches", setDataDir},
+	{"ffprobe_path", "the ffprobe program (default ffprobe)", setFFprobe},
+	{"library.rescan_interval", "time between regular library scans, such as 30m (default 1h)", setRescanInterval},
 	{"log.level", "log level: debug, info, warn or error (default info)", setLogLevel},
 	{"log.format", "log format: text or json (default text)", setLogFormat},
 }
@@ -82,7 +96,11 @@ func (l *Loader) Load(lookupEnv func(string) (string, bool)) (Config, error) {
 		return v
 	}
 
-	cfg := Config{Log: Log{Level: slog.LevelInfo, Format: "text"}}
+	cfg := Config{
+		FFprobe: "ffprobe",
+		Library: Library{RescanInterval: time.Hour},
+		Log:     Log{Level: slog.LevelInfo, Format: "text"},
+	}
 	file, path, err := l.readFile(env(envPrefix + "CONFIG"))
 	if err != nil {
 		return Config{}, err
@@ -198,6 +216,26 @@ func setDataDir(c *Config, v string) error {
 		return err
 	}
 	c.DataDir = abs
+	return nil
+}
+
+func setFFprobe(c *Config, v string) error {
+	if v == "" {
+		return errors.New("must not be empty")
+	}
+	c.FFprobe = v
+	return nil
+}
+
+func setRescanInterval(c *Config, v string) error {
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return fmt.Errorf("must be a time such as 30m or 12h, not %q", v)
+	}
+	if d < time.Minute {
+		return fmt.Errorf("must be at least 1m, not %s", v)
+	}
+	c.Library.RescanInterval = d
 	return nil
 }
 

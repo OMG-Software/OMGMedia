@@ -9,13 +9,16 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
 	"syscall"
 
 	"github.com/OMG-Software/OMGMedia/internal/config"
+	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
+	"github.com/OMG-Software/OMGMedia/internal/probe"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 )
 
@@ -26,21 +29,29 @@ func main() {
 	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
 
+const usage = `Usage:
+  omgmedia [flags]                  run the server
+  omgmedia [flags] library list     show the media libraries
+  omgmedia [flags] library add ...  add a library; use -help for details
+
+Flags:
+`
+
 // run returns the process exit code: 0 for a clean stop, 1 for a failure and
 // 2 for bad flags or configuration.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("omgmedia", flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	flags.Usage = func() {
+		fmt.Fprint(stderr, usage)
+		flags.PrintDefaults()
+	}
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	loader := config.NewLoader(flags)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
-		return 2
-	}
-	if flags.NArg() > 0 {
-		fmt.Fprintf(stderr, "omgmedia: unexpected argument %q\n", flags.Arg(0))
 		return 2
 	}
 	if *showVersion {
@@ -53,6 +64,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "omgmedia: invalid configuration:\n%v\n", err)
 		return 2
 	}
+	if flags.NArg() > 0 {
+		return command(ctx, cfg, flags.Args(), stdout, stderr)
+	}
 	log := newLogger(cfg.Log, stderr)
 	if err := serve(ctx, cfg, log); err != nil {
 		log.Error("stopped with an error", "error", err)
@@ -63,19 +77,32 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error) {
-	// Private: it will hold password hashes and the URL signing key.
-	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
-		return fmt.Errorf("create data directory: %w", err)
+	ffprobe, err := exec.LookPath(cfg.FFprobe)
+	if err != nil {
+		return fmt.Errorf("ffprobe is needed to read media; install ffmpeg or set ffprobe_path: %w", err)
 	}
-	db, err := store.Open(ctx, filepath.Join(cfg.DataDir, "omgmedia.db"))
+	db, err := openStore(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 
 	log.Info("started", "version", version(), "data_dir", cfg.DataDir)
-	// The listeners, scanner and discovery become tasks here from M1 on.
-	return lifecycle.Run(ctx, log, lifecycle.ShutdownTimeout)
+	libraries := &library.Manager{
+		Scanner:  &library.Scanner{Store: db, Prober: probe.Prober{Program: ffprobe}, Log: log},
+		Interval: cfg.Library.RescanInterval,
+	}
+	return lifecycle.Run(ctx, log, lifecycle.ShutdownTimeout,
+		lifecycle.Task{Name: "libraries", Run: libraries.Run},
+	)
+}
+
+func openStore(ctx context.Context, cfg config.Config) (*store.Store, error) {
+	// Private: it will hold password hashes and the URL signing key.
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create data directory: %w", err)
+	}
+	return store.Open(ctx, filepath.Join(cfg.DataDir, "omgmedia.db"))
 }
 
 func newLogger(cfg config.Log, w io.Writer) *slog.Logger {

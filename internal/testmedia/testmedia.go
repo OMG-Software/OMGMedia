@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"testing"
 
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
 )
@@ -161,4 +163,23 @@ func output(ctx context.Context, name string, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("%s: %w\n%s", name, err, strings.TrimSpace(stderr.String()))
 	}
 	return []byte(stdout.String()), nil
+}
+
+// Dir generates the samples for a test and returns their directory. Without
+// ffmpeg the test is skipped, except in CI, where that's a failure.
+func Dir(t testing.TB) string {
+	t.Helper()
+	for _, tool := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			if os.Getenv("CI") != "" {
+				t.Fatalf("CI must have %s installed", tool)
+			}
+			t.Skipf("needs %s", tool)
+		}
+	}
+	dir := t.TempDir()
+	if err := Generate(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }

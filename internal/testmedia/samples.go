@@ -107,6 +107,11 @@ var Samples = []Sample{
 		args: []string{"-f", "lavfi", "-i", "testsrc2=size=1600x1200:duration=1:rate=1", "-frames:v", "1", "-update", "1", "-pix_fmt", "yuvj420p"},
 	},
 	{
+		// Must be turned 90 degrees clockwise. Taken 2024-07-14 18:30:05.
+		Name: "photo-turned.jpg", Streams: []string{"video/mjpeg"},
+		from: "photo.jpg", derive: addEXIF,
+	},
+	{
 		Name: "photo.png", Streams: []string{"video/png"},
 		args: []string{"-f", "lavfi", "-i", "testsrc2=size=640x480:duration=1:rate=1", "-frames:v", "1", "-update", "1"},
 	},

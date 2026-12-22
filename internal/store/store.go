@@ -12,13 +12,18 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" driver
+	"modernc.org/sqlite" // also registers the "sqlite" driver
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // maxConns bounds the pool. SQLite allows many readers but only one writer,
 // so more connections than this would mostly wait.
 const maxConns = 8
+
+// busyTimeout is how long to wait for another connection's lock.
+const busyTimeout = 5 * time.Second
 
 //go:embed migrations/*.sql
 var embedded embed.FS
@@ -58,10 +63,30 @@ func open(ctx context.Context, path string, migrations fs.FS) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(maxConns)
 	db.SetMaxIdleConns(maxConns)
-	if err := migrate(ctx, db, migrations); err != nil {
+	if err := migrateWhenFree(ctx, db, migrations); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
 	return db, nil
+}
+
+// migrateWhenFree migrates, trying again if another process has the database
+// locked. SQLite doesn't wait by itself, whatever busy_timeout says, when a
+// new database is being switched to WAL.
+func migrateWhenFree(ctx context.Context, db *sql.DB, migrations fs.FS) error {
+	deadline := time.Now().Add(busyTimeout)
+	for {
+		err := migrate(ctx, db, migrations)
+		busy, ok := errors.AsType[*sqlite.Error](err)
+		// The low byte is the main code; the rest says more about it.
+		if !ok || busy.Code()&0xFF != sqlite3.SQLITE_BUSY || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-time.After(20 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 func dsn(path string) (string, error) {
@@ -73,7 +98,7 @@ func dsn(path string) (string, error) {
 		Scheme: "file",
 		Path:   filepath.ToSlash(abs), // escaped, so names containing ? or # work
 		RawQuery: url.Values{
-			"_busy_timeout": {"5000"}, // milliseconds
+			"_busy_timeout": {strconv.FormatInt(busyTimeout.Milliseconds(), 10)},
 			"_foreign_keys": {"on"},
 			"_journal_mode": {"WAL"},
 			"_synchronous":  {"NORMAL"}, // can't corrupt the database under WAL

@@ -31,7 +31,8 @@ func TestSignalsStopTheServer(t *testing.T) {
 			t.Parallel()
 			dataDir := filepath.Join(t.TempDir(), "new", "data")
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-data-dir", dataDir, "-log-format", "json")
-			cmd.Env = append(os.Environ(), "OMGMEDIA_TEST_RUN_MAIN=1", "XDG_CONFIG_HOME="+t.TempDir())
+			// Nothing is scanned, so any program will do for ffprobe.
+			cmd.Env = append(os.Environ(), "OMGMEDIA_TEST_RUN_MAIN=1", "XDG_CONFIG_HOME="+t.TempDir(), "OMGMEDIA_FFPROBE_PATH="+os.Args[0])
 			stderr, err := cmd.StderrPipe()
 			if err != nil {
 				t.Fatal(err)
@@ -93,8 +94,9 @@ func TestExitCodes(t *testing.T) {
 		{"help", []string{"-help"}, 0, "-data-dir"},
 		{"bad setting", []string{"-log-level", "loud"}, 2, "log.level"},
 		{"unknown flag", []string{"-nope"}, 2, "-nope"},
-		{"stray argument", []string{"serve"}, 2, "serve"},
-		{"unusable data directory", []string{"-data-dir", filepath.Join(blocker, "x")}, 1, "data directory"},
+		{"unknown command", []string{"serve"}, 2, "serve"},
+		{"no ffprobe", []string{"-data-dir", t.TempDir(), "-ffprobe-path", "omgmedia-no-such-program"}, 1, "ffprobe_path"},
+		{"unusable data directory", []string{"-ffprobe-path", os.Args[0], "-data-dir", filepath.Join(blocker, "x")}, 1, "data directory"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

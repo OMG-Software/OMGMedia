@@ -1,0 +1,276 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/OMG-Software/OMGMedia/internal/media"
+)
+
+// ErrNotFound means there is nothing with that ID.
+var ErrNotFound = errors.New("not found")
+
+// takenLayout has no zone: it is the time the camera's clock showed.
+const takenLayout = "2006-01-02T15:04:05"
+
+// Library is a directory tree of media.
+type Library struct {
+	ID          int64
+	Name        string
+	Kind        media.LibraryKind
+	Root        string // absolute
+	Writable    bool
+	DLNAVisible bool
+}
+
+// AddLibrary saves a new library and returns it with its ID.
+func (s *Store) AddLibrary(ctx context.Context, l Library) (Library, error) {
+	err := s.db.QueryRowContext(ctx,
+		`INSERT INTO libraries (name, kind, root, writable, dlna_visible) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT DO NOTHING RETURNING id`,
+		l.Name, l.Kind, l.Root, l.Writable, l.DLNAVisible).Scan(&l.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Library{}, fmt.Errorf("%s is already a %s library", l.Root, l.Kind)
+	}
+	return l, err
+}
+
+// Libraries returns every library, oldest first.
+func (s *Store) Libraries(ctx context.Context) ([]Library, error) {
+	return query(ctx, s.db, func(rows *sql.Rows, l *Library) error {
+		return rows.Scan(&l.ID, &l.Name, &l.Kind, &l.Root, &l.Writable, &l.DLNAVisible)
+	}, `SELECT id, name, kind, root, writable, dlna_visible FROM libraries ORDER BY id`)
+}
+
+// LibraryCounts summarises a library's contents.
+type LibraryCounts struct {
+	Items      int // playable now
+	Missing    int // files not found by the last scan
+	Unreadable int // files that aren't usable media
+}
+
+// Counts returns a library's counts.
+func (s *Store) Counts(ctx context.Context, libraryID int64) (c LibraryCounts, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM visible_items WHERE library_id = ?1),
+		(SELECT count(*) FROM files WHERE library_id = ?1 AND missing_since IS NOT NULL),
+		(SELECT count(*) FROM files WHERE library_id = ?1 AND missing_since IS NULL AND error != '')`,
+		libraryID).Scan(&c.Items, &c.Missing, &c.Unreadable)
+	return c, err
+}
+
+// Item is one playable thing.
+type Item struct {
+	ID          int64
+	LibraryID   int64
+	Kind        media.Kind
+	Title       string
+	SortTitle   string
+	Artist      string
+	AlbumArtist string
+	Album       string
+	Disc, Track int
+	Series      string
+	Season      *int // nil if not an episode; 0 is specials
+	Episode     *int
+	Year        int
+	Taken       time.Time // wall-clock time, marked as UTC
+	Duration    time.Duration
+}
+
+const itemColumns = `i.id, i.library_id, i.kind, i.title, i.sort_title, i.artist, i.album_artist, i.album,
+	i.disc, i.track, i.series, i.season, i.episode, i.year, i.taken, i.duration_ms`
+
+func scanItem(rows *sql.Rows, i *Item) error {
+	var taken sql.NullString
+	var ms int64
+	err := rows.Scan(&i.ID, &i.LibraryID, &i.Kind, &i.Title, &i.SortTitle, &i.Artist, &i.AlbumArtist, &i.Album,
+		&i.Disc, &i.Track, &i.Series, &i.Season, &i.Episode, &i.Year, &taken, &ms)
+	if err != nil {
+		return err
+	}
+	i.Duration = time.Duration(ms) * time.Millisecond
+	if taken.Valid {
+		i.Taken, err = time.Parse(takenLayout, taken.String)
+	}
+	return err
+}
+
+// ContainerKind says what a container groups by.
+type ContainerKind string
+
+const (
+	Folder ContainerKind = "folder"
+	Artist ContainerKind = "artist"
+	Album  ContainerKind = "album"
+	Series ContainerKind = "series"
+	Season ContainerKind = "season"
+	Year   ContainerKind = "year"
+	Month  ContainerKind = "month"
+)
+
+// Container groups items, and other containers.
+type Container struct {
+	ID       int64
+	ParentID int64 // 0 at the top level
+	Kind     ContainerKind
+	Title    string
+}
+
+// Page selects part of a list. A Limit of 0 means no limit.
+type Page struct{ Offset, Limit int }
+
+func (p Page) args() (limit, offset any) {
+	if p.Limit <= 0 {
+		return -1, p.Offset
+	}
+	return p.Limit, p.Offset
+}
+
+// Containers returns the containers of one kind in a library, leaving out any
+// with nothing playable inside.
+func (s *Store) Containers(ctx context.Context, libraryID int64, kind ContainerKind, p Page) ([]Container, error) {
+	limit, offset := p.args()
+	return query(ctx, s.db, scanContainer, `
+		WITH RECURSIVE used (id) AS (`+usedContainers+`)
+		SELECT id, coalesce(parent_id, 0), kind, title FROM containers
+		WHERE library_id = ? AND kind = ? AND id IN used
+		ORDER BY position, title COLLATE NOCASE, id LIMIT ? OFFSET ?`, libraryID, libraryID, kind, limit, offset)
+}
+
+// Children returns the containers directly inside another, leaving out any
+// with nothing playable inside.
+func (s *Store) Children(ctx context.Context, containerID int64, p Page) ([]Container, error) {
+	limit, offset := p.args()
+	return query(ctx, s.db, scanContainer, `
+		WITH RECURSIVE used (id) AS (`+usedContainers+`)
+		SELECT id, coalesce(parent_id, 0), kind, title FROM containers
+		WHERE parent_id = ? AND id IN used
+		ORDER BY position, title COLLATE NOCASE, id LIMIT ? OFFSET ?`,
+		s.libraryOf(ctx, containerID), containerID, limit, offset)
+}
+
+// usedContainers finds a library's containers that hold a playable item, at
+// any depth. It takes the library's ID.
+const usedContainers = `
+	SELECT container_id FROM container_items JOIN visible_items v ON v.id = item_id WHERE v.library_id = ?
+	UNION
+	SELECT parent_id FROM containers JOIN used USING (id) WHERE parent_id IS NOT NULL`
+
+func (s *Store) libraryOf(ctx context.Context, containerID int64) (id int64) {
+	// If this fails the caller's query finds nothing, or fails the same way.
+	_ = s.db.QueryRowContext(ctx, `SELECT library_id FROM containers WHERE id = ?`, containerID).Scan(&id)
+	return id
+}
+
+func scanContainer(rows *sql.Rows, c *Container) error {
+	return rows.Scan(&c.ID, &c.ParentID, &c.Kind, &c.Title)
+}
+
+// ContainerItems returns the playable items directly inside a container, in
+// their natural order: by track, episode or date, then title.
+func (s *Store) ContainerItems(ctx context.Context, containerID int64, p Page) ([]Item, error) {
+	limit, offset := p.args()
+	return query(ctx, s.db, scanItem, `SELECT `+itemColumns+`
+		FROM container_items ci JOIN visible_items i ON i.id = ci.item_id
+		WHERE ci.container_id = ?
+		ORDER BY ci.position, i.sort_title, i.id LIMIT ? OFFSET ?`, containerID, limit, offset)
+}
+
+// Item returns one item, whether or not its file is there.
+func (s *Store) Item(ctx context.Context, id int64) (Item, error) {
+	return one(query(ctx, s.db, scanItem, `SELECT `+itemColumns+` FROM items i WHERE i.id = ?`, id))
+}
+
+// ItemFile returns the file to play for an item. It fails with ErrNotFound if
+// the file is missing or unreadable.
+func (s *Store) ItemFile(ctx context.Context, itemID int64) (File, *media.Info, error) {
+	f, err := one(query(ctx, s.db, scanFile, `SELECT `+fileColumns+` FROM files
+		WHERE item_id = ? AND missing_since IS NULL AND error = '' ORDER BY id LIMIT 1`, itemID))
+	if err != nil {
+		return File{}, nil, err
+	}
+	info, err := s.FileInfo(ctx, f.ID)
+	return f, info, err
+}
+
+// FileInfo returns what probing a file found, or nil if it was unreadable.
+func (s *Store) FileInfo(ctx context.Context, fileID int64) (*media.Info, error) {
+	var data sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT info FROM files WHERE id = ?`, fileID).Scan(&data); err != nil || !data.Valid {
+		return nil, err
+	}
+	var info media.Info
+	if err := json.Unmarshal([]byte(data.String), &info); err != nil {
+		return nil, fmt.Errorf("file %d: stored info: %w", fileID, err)
+	}
+	return &info, nil
+}
+
+// Search returns playable items that match every word in text, best first.
+// The last letters of a word may be left off.
+func (s *Store) Search(ctx context.Context, text string, p Page) ([]Item, error) {
+	match := matchExpression(text)
+	if match == "" {
+		return nil, nil
+	}
+	limit, offset := p.args()
+	// Titles count most. The ID settles ties, so pages never overlap.
+	return query(ctx, s.db, scanItem, `SELECT `+itemColumns+`
+		FROM items_fts JOIN visible_items i ON i.id = items_fts.rowid
+		WHERE items_fts MATCH ?
+		ORDER BY bm25(items_fts, 10, 5, 3, 5), i.sort_title, i.id LIMIT ? OFFSET ?`, match, limit, offset)
+}
+
+// matchExpression quotes each word, so that nothing the user types is read as
+// FTS5 query syntax.
+func matchExpression(text string) string {
+	words := strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+	})
+	for i, w := range words {
+		words[i] = `"` + w + `"*`
+	}
+	return strings.Join(words, " ")
+}
+
+// querier is a database or a transaction.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// query runs a statement and scans every row.
+func query[T any](ctx context.Context, q querier, scan func(*sql.Rows, *T) error, stmt string, args ...any) ([]T, error) {
+	rows, err := q.QueryContext(ctx, stmt, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []T
+	for rows.Next() {
+		var v T
+		if err := scan(rows, &v); err != nil {
+			return nil, err
+		}
+		all = append(all, v)
+	}
+	return all, rows.Err()
+}
+
+// one returns the only row, or ErrNotFound.
+func one[T any](rows []T, err error) (T, error) {
+	var zero T
+	if err != nil {
+		return zero, err
+	}
+	if len(rows) == 0 {
+		return zero, ErrNotFound
+	}
+	return rows[0], nil
+}

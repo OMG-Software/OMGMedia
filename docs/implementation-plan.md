@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 is built; M1 is next**. CI (M0.7) is written but hasn't run, because the repository has no remote yet. Last updated 2026-12-22.
+Status: **M0 and M1 are built; M2 is next**. CI (M0.7) is written but hasn't run, because the repository has no remote yet. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -33,7 +33,7 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 
 | ID | Decision | Default | Why | Needed by |
 |---|---|---|---|---|
-| D1 | Go module path | `github.com/OMG-Software/OMGMedia` | Matches the sibling projects. Assumed, so confirm it before the first push | First push |
+| D1 | Go module path | `github.com/OMG-Software/OMGMedia` | Matches the sibling projects. Confirmed by the owner | Settled |
 | D2 | Web UI stack | **Open.** React, TypeScript, Vite, embedded with `go:embed` | The player, queue and live cast state suit a client-side app; embedding keeps one binary | M3 |
 | D3 | Target devices | **Open.** No physical devices named yet | Decides which workarounds matter | M4 exit |
 | D4 | Changing files on disk | **Open.** Libraries are read-only unless write access is enabled for that library | Rename and delete bugs destroy user data | M8 |
@@ -47,6 +47,8 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D12 | Eventing (GENA) | Our own `internal/gena`, server and client | No subscription support was found in goupnp's docs | Settled |
 | D13 | Config file | TOML, through `github.com/BurntSushi/toml` | Allows comments, reports line numbers, no further dependencies | Settled |
 | D14 | Migrations | Our own, numbered SQL files and `user_version` | About 60 lines; a library would add many dependencies | Settled |
+| D15 | Symbolic links inside a library | Ignored. The library's own folder may be one | They can lead outside the library or in circles | Settled |
+| D16 | Forgetting missing files | Never automatic | An unplugged drive looks the same as a deletion; M8 can offer it to an admin | M8 |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -88,8 +90,10 @@ cmd/omgmedia/         main: flags, wiring, shutdown
 internal/config/      load and validate configuration
 internal/lifecycle/   run tasks, stop them and child processes in time
 internal/store/       SQLite access, migrations/
-internal/library/     scanning, watching, fingerprints, file operations
-internal/probe/       ffprobe wrapper and parsed media model
+internal/library/     scanning, watching, matching moved files, titles and grouping
+internal/media/       media model shared by everything; no I/O
+internal/ffmpeg/      safe ffmpeg and ffprobe arguments, limited output
+internal/probe/       ffprobe wrapper, EXIF
 internal/artwork/     thumbnails, covers, cache
 internal/playback/    capability profiles and the Decide function
 internal/transcode/   ffmpeg supervisor, HLS, progressive streams, hardware detection
@@ -155,9 +159,9 @@ type Renderer interface {
 | Table | Purpose |
 |---|---|
 | `libraries` | Root path, media kind, `writable`, `dlna_visible` |
-| `items` | One playable thing: kind, title, dates, duration, artwork, `missing_since` |
-| `files` | Path relative to the library, size, mtime, fingerprint, probe result |
-| `streams` | Video, audio and subtitle tracks in a file |
+| `items` | One playable thing: kind, title, dates, duration |
+| `files` | Path relative to the library, size, mtime, fingerprint, artwork beside it, probe result with its tracks (JSON), `missing_since` |
+| `visible_items` | View of the items that can be played now. Anything shown to users or devices must use it |
 | `containers`, `container_items` | Folders, albums, artists, series, photo albums |
 | `playlists`, `playlist_items` | User playlists, ordered |
 | `metadata_overrides` | User edits, kept apart so a rescan can't overwrite them |
@@ -224,7 +228,7 @@ Every task includes its tests. A milestone is done when its exit check passes.
 | M0.6 | Script to generate media samples with ffmpeg | M0.1 | Samples cover the matrix in section 5; nothing copyrighted is committed |
 | M0.7 | CI | M0.1 | Same checks as `make check`, run on every push |
 
-### M1: Library
+### M1: Library (built)
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
@@ -243,7 +247,9 @@ Notes:
 - `fsnotify` isn't recursive, and network mounts often send no events. Scheduled rescans are required, not optional.
 - Wait until a file's size stops changing before probing it.
 
-**Exit check:** scan a real library, rename a folder, unmount and remount the drive, and see that IDs and counts are unchanged.
+**Exit check:** scan a real library, rename a folder, unmount and remount the drive, and see that IDs and counts are unchanged. *Passed on 2026-12-22 with generated samples and a real mount. Not yet tried on a real library.*
+
+Known limits: identical copies that are all moved at once become new items, and an album whose tracks have different artists is split up unless it has an album artist or compilation tag.
 
 ### M2: API and streaming
 
@@ -256,6 +262,12 @@ Notes:
 | M2.5 | `playback.Decide`, returning direct play or a clear "unsupported" | M1.1 | Table tests cover every sample against every built-in profile |
 | M2.6 | Watch state and resume position | M2.1 | Position survives a restart and is separate per user |
 | M2.7 | SSE event stream | M2.1 | Reconnecting clients get current state; slow clients don't block others |
+
+Notes:
+
+- M2.3 also serves artwork: `artwork.Cache` exists but nothing uses it yet. Add settings for the ffmpeg path and the cache size with it.
+- M2.3 replaces `omgmedia library add` for most people. The manager only reads the list of libraries at startup, so it needs a way to be told of new ones.
+- Prune is only run by scans. Deleting a library needs its own method.
 
 **Exit check:** log in with `curl`, browse, and seek within a file using range requests.
 

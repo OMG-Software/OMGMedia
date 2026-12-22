@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // load runs the loader with no access to the real user's configuration.
@@ -45,6 +46,8 @@ func TestDefaults(t *testing.T) {
 	}
 	want := Config{
 		DataDir: filepath.Join(os.Getenv("HOME"), ".local", "share", "omgmedia"),
+		FFprobe: "ffprobe",
+		Library: Library{RescanInterval: time.Hour},
 		Log:     Log{Level: slog.LevelInfo, Format: "text"},
 	}
 	if cfg != want {
@@ -126,6 +129,8 @@ func TestErrorsNameTheKeyAndSource(t *testing.T) {
 		{name: "bad environment", env: map[string]string{"OMGMEDIA_LOG_FORMAT": "xml"}, want: []string{"log.format", "OMGMEDIA_LOG_FORMAT"}},
 		{name: "bad flag", args: []string{"-log-level", "INFO"}, want: []string{"log.level", "-log-level"}},
 		{name: "empty flag", args: []string{"-data-dir", ""}, want: []string{"data_dir", "-data-dir"}},
+		{name: "not a duration", file: "library.rescan_interval = 60", want: []string{"library.rescan_interval", `"60"`}},
+		{name: "too short", args: []string{"-library-rescan-interval", "1s"}, want: []string{"library.rescan_interval", "1m"}},
 		{name: "tilde", args: []string{"-data-dir", "~/media"}, want: []string{"data_dir", "full path"}},
 		{name: "every error reported", args: []string{"-log-level", "x", "-log-format", "y"}, want: []string{"log.level", "log.format"}},
 		{
