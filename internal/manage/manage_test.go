@@ -1,6 +1,7 @@
 package manage
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -859,15 +860,17 @@ func TestEditSeriesAndPhotos(t *testing.T) {
 
 // Some drives ignore case, where "film" is in the way of "Film" by being the
 // same file. This needs a kernel that can pretend, in a namespace of its own.
+// Not every system lets us have one: GitHub's don't, so it's skipped there.
 func TestIgnoringCase(t *testing.T) {
 	const inside = "OMGMEDIA_TEST_IGNORING_CASE"
 	if os.Getenv(inside) == "" {
 		dir := t.TempDir()
-		script := `mount -t tmpfs -o casefold tmpfs "$1" && mkdir "$1/lib" && chattr +F "$1/lib" || exit 99; shift; exec "$@"`
+		const ready = "the drive is ready"
+		script := `mount -t tmpfs -o casefold tmpfs "$1" && mkdir "$1/lib" && chattr +F "$1/lib" && echo "` + ready + `" || exit; shift; exec "$@"`
 		cmd := exec.CommandContext(t.Context(), "unshare", "-rm", "sh", "-c", script, "sh", dir, os.Args[0], "-test.run=^TestIgnoringCase$", "-test.v")
 		cmd.Env = append(os.Environ(), inside+"="+filepath.Join(dir, "lib"))
 		out, err := cmd.CombinedOutput()
-		if exit, ok := errors.AsType[*exec.ExitError](err); err != nil && (!ok || exit.ExitCode() != 1) {
+		if !bytes.Contains(out, []byte(ready)) {
 			t.Skipf("this system can't do it: %v\n%s", err, out)
 		}
 		if err != nil {

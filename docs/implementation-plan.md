@@ -550,6 +550,7 @@ Notes:
 - It comes back from the trash with its new title, its name on disk, its subtitles and its watched mark, and with the same content.
 - Go tests stop each kind of change at every step, as a crash would, and then scan. They also cover links that lead out of the library, collisions, drives that ignore case, bare mount points, read-only libraries, two admins at once, and uploads that are cut off or sent twice.
 - Other browser tests cover an upload that goes on after losing the connection, a restart and a reload; several songs at once, with one that fails; files in use; and a playlist that's put in order by keyboard, mouse and touch, and played here and on a pretend TV.
+- Playwright's Firefox and WebKit pass the same browser tests in CI. The Go test for drives that ignore case is skipped there, as GitHub's machines don't allow the mount that it needs. It passes on the development machine.
 - **Not tested:** any TV, a real power cut, network drives (SMB and NFS), exFAT and NTFS, files of many gigabytes, real phones, and choosing files on one.
 
 Known limits:
