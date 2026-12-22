@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 to M10 and M12 are built, though nothing since M4 has been tried on a real TV or Chromecast, nor M12 with a real music app, and the profiles for real devices (M9.2) wait for some; M13 is next, and M11 last**. Last updated 2026-12-22.
+Status: **M0 to M10 and M12 are built, though nothing since M4 has been tried on a real TV or Chromecast, nor M12 with a real music app, and the profiles for real devices (M9.2) wait for some; M13 is next, then M14, and M11 last**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -87,7 +87,7 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D52 | What Chromecasts are sent | What Google says that every model plays, and more for models with a profile. Speakers and groups get sound only | They don't say what they play. Several models only call themselves "Chromecast", so they're treated as the oldest until someone chooses a profile | When there are devices |
 | D53 | AirPlay | No, for video and for sound | Not documented by Apple, changed in tvOS 26 with no released open-source sender that keeps up, and no device to test with. [airplay.md](airplay.md) has the details, and when to look again | When its conditions are met |
 | D54 | Logging in from music apps (OpenSubsonic) | Generated passwords, one for each app, that only work there and can be revoked | Many apps send a hash that can only be checked by someone who has the password itself. Users' own are only kept as Argon2id hashes, and that must stay so | Settled |
-| D55 | Order of the last milestones | M12 and M13 before M11 | The owner asked for both after M10. The security review and the soak test then cover them too | Settled |
+| D55 | Order of the last milestones | M12, M13 and M14 before M11 | The owner asked for all three after M10. The security review and the soak test then cover them too | Settled |
 | D56 | Keeping app passwords | 20 random characters (100 bits), encrypted with AES-256-GCM and found by an HMAC. The key is in `app-passwords.key` in the data directory, not in the database. A user can have 50, and they survive a change of the user's own password | The server has to know them (D54). A copy of the database alone lets nobody in. Whoever can read both files can read them, and then gets at that user's music, playlists and stars, but not at the web interface. If the key is lost, apps need new passwords | Settled |
 | D57 | Wrong logins from music apps | Counted by address with the rules of the web login, but apart from it. Only failures count | An app with an old password tries again and again, and mustn't lock its owner out of the web interface | Settled |
 | D58 | Web pages from other sites at `/rest/` | Any may ask and read the answer (`Access-Control-Allow-Origin: *`, never with credentials). Nothing changes for `/api/`, and the `Host` check covers both. No JSONP | Many music apps are web pages. The login is always in the request, never in a cookie, so a page can't use a visitor's. JSONP runs an answer as a program, and isn't needed with this | Settled |
@@ -97,6 +97,8 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D62 | Downloads | One rolling prerelease with the tag `latest`, replaced by every revision of `main` that passes. Version `0.1.0` from `internal/version`, and the number of the CI run, so that each package replaces the one before | Asked for by the owner on 2026-12-22. Like the owner's `omg-review-bot`. File names have no version, so links to them stay the same. The packages aren't signed | When there's a first numbered release |
 | D63 | What the packages start | Nothing. They contain a systemd unit for a user, who turns it on | It then has that user's rights, so it can read their media, and nothing is announced on a network without someone asking for it | Settled |
 | D64 | Windows | Supported, with an installer for one user and a zip. No service: it runs in a window | Asked for by the owner. Every Go test runs there too. ffmpeg gets the open file as its input, as Windows can't pass on more than that | If people ask for a service |
+| D65 | Converting ahead of time | A copy beside the original, only of films that need it, in our own data directory. The original is never changed or replaced. Converting while playing stays, for whatever has no copy that suits | Asked for by the owner on 2026-12-22. A copy can be sent like any file, so moving about works on every TV, and a slow computer can keep up. Replacing originals would lose HDR, 4K and surround sound for good, and libraries are read-only (D4) | Settled |
+| D66 | What prepared copies are | MP4 with H.264, 8-bit, at most 1080p, and AAC in stereo, with its index at the front. A picture that's already like that is copied, not converted again | Nearly everything plays it. Many 4K TVs play HEVC too, but older ones and some browsers don't, and those that do can have the original | After a real TV has been tried |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -299,7 +301,9 @@ flowchart LR
     M6 --> M12[M12 OpenSubsonic]
     M8 --> M12
     M12 --> M11
-    M13 --> M11
+    M13 --> M14[M14 Prepared copies]
+    M6 --> M14
+    M14 --> M11
     M10 --> M11
 ```
 
@@ -786,13 +790,39 @@ Notes:
 
 **Exit check:** as for M5, with the official FCast receiver in place of the TV.
 
-### M11: Hardening and release
+### M14: Prepared copies
 
-Built last, after M12 and M13, although its number is lower.
+Converts films that many devices can't play before anyone wants to watch them, instead of while they play. Asked for by the owner on 2026-12-22. Built after M13 and before M11.
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
-| M11.1 | Security review and fuzzing of SSDP, SOAP, DIDL-Lite, mDNS, Cast messages and range parsing | M4–M10, M12, M13 | Findings fixed or recorded; fuzz targets run in CI |
+| M14.1 | Decide which films need a copy, and what it should be, in `internal/playback` | M6.1 | Tested against every sample. Films that common devices play get none, and pictures that are fine are copied |
+| M14.2 | Keep copies: records, files, a size limit, and room left on the drive | M14.1 | Copies survive a restart and a rename; a crash at any point leaves nothing half-made in use; the limit holds |
+| M14.3 | Make them in the background, one at a time | M14.2 | Stops for anyone who's playing something converted, and carries on by itself afterwards and after a restart |
+| M14.4 | Send copies to browsers, TVs, Chromecasts and FCast receivers | M14.3, M13.3 | Each gets the original if it can play it, then a copy, then a conversion, with reasons that match; moving about in a copy uses byte ranges |
+| M14.5 | Settings and progress in the web UI | M14.3 | An admin can choose for each library, see what's being made and how much room it takes, make one now, and delete them |
+
+Notes:
+
+- Each library has a setting: off; films that had to be converted when someone played them (the default); or every film that common devices can't play. The last is also what prepares uploads and new files without waiting for someone to play them.
+- Copies are in `prepared/` in the data directory, with a setting for another place, as they're big: about 4 to 7 GB for two hours in 1080p. When the limit is reached, the copy that was played longest ago goes first. Never fill the drive that the database is on.
+- A copy belongs to a file's content, not its name. If the content changes, it goes. If the file is missing, it stays, as a drive may only be unmounted. It isn't in backups, because it can be made again.
+- A copy is written under another name, checked with ffprobe, and only then used. Someone who's watching keeps what they started with.
+- `playback.Decide` still makes every choice. It's told which copy there is, and does no I/O. A copy has one sound track and no subtitles drawn on it, so another track, subtitles that have to be drawn, or a lower quality still mean converting while playing.
+- For a device that plays Dolby Digital 5.1 but not the film, a copy in stereo is worse than what live converting gives (D25). M14.1 has to choose: a second sound track, or leaving such devices to live converting.
+- There's time, so use slower and better settings than when someone is waiting. Measure size, speed and quality on samples before settling them.
+- Only `internal/transcode` runs ffmpeg for this too, at a low priority and within its limits. Copies count as uses of a file, so `Manager.Using` has to know.
+- Songs are left out: converting one while it plays takes hardly any work.
+
+**Exit check:** add a film that few devices play to a library that prepares everything, wait for the copy, and then play it in a browser and on the test TV, moving about in it, with no conversion running. Then unmount the library, bring it back, and see that the copy is still used.
+
+### M11: Hardening and release
+
+Built last, after M12, M13 and M14, although its number is lower.
+
+| ID | Task | Depends on | Done when |
+|---|---|---|---|
+| M11.1 | Security review and fuzzing of SSDP, SOAP, DIDL-Lite, mDNS, Cast messages and range parsing | M4–M10, M12–M14 | Findings fixed or recorded; fuzz targets run in CI |
 | M11.2 | Load and soak tests | M6 | 72 h of browsing and casting with flat memory, goroutines and file handles |
 | M11.3 | Packages: static binary, systemd unit, container image | M0.7 | Each installs on a clean machine; container docs require host networking. *The packages and the user unit are done, and CI installs each and converts a film with it. The container image is still to do* |
 | M11.4 | Backup, restore and upgrade path | M0.4 | A database from each earlier release upgrades in CI |

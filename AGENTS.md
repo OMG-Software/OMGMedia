@@ -2,7 +2,7 @@
 
 A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs and Chromecasts. Music apps can use it too.
 
-**Status: M0 to M10 and M12 are built**: libraries, API, web UI, DLNA server, "Play to", converting, subtitles, media management, device profiles, Chromecast, and OpenSubsonic for music apps. No real TV, Chromecast or music app has been tried. The next steps are M13 (FCast) and then M11 (hardening and release) in [docs/implementation-plan.md](docs/implementation-plan.md). AirPlay was looked into and left out ([docs/airplay.md](docs/airplay.md)). Update this line when that changes.
+**Status: M0 to M10 and M12 are built**: libraries, API, web UI, DLNA server, "Play to", converting, subtitles, media management, device profiles, Chromecast, and OpenSubsonic for music apps. No real TV, Chromecast or music app has been tried. The next steps are M13 (FCast), M14 (prepared copies) and then M11 (hardening and release) in [docs/implementation-plan.md](docs/implementation-plan.md). AirPlay was looked into and left out ([docs/airplay.md](docs/airplay.md)). Update this line when that changes.
 
 ## Before you start work
 
