@@ -31,6 +31,8 @@ const gigabyte = 1_000_000_000
 
 // Config holds validated settings.
 type Config struct {
+	// File is where the settings were looked for, or "". It may not be there.
+	File string
 	// DataDir is an absolute path. It holds the database and caches.
 	DataDir string
 	// FFprobe is the program that reads media files: a path, or a name to
@@ -198,6 +200,7 @@ func (l *Loader) Load(lookupEnv func(string) (string, bool)) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	cfg.File = path
 
 	var errs []error
 	for _, s := range settings {

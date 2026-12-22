@@ -20,6 +20,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/api"
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
 	"github.com/OMG-Software/OMGMedia/internal/auth"
+	"github.com/OMG-Software/OMGMedia/internal/backup"
 	"github.com/OMG-Software/OMGMedia/internal/config"
 	"github.com/OMG-Software/OMGMedia/internal/events"
 	"github.com/OMG-Software/OMGMedia/internal/httpserver"
@@ -49,6 +50,9 @@ const usage = `Usage:
   omgmedia [flags]                  run the server
   omgmedia [flags] library list     show the media libraries
   omgmedia [flags] library add ...  add a library; use -help for details
+  omgmedia [flags] backup FILE      keep accounts, edits and settings in a new file
+  omgmedia [flags] restore FILE     put them back, where there's no data yet
+  omgmedia [flags] health           check that the server is running and well
 
 Flags:
 `
@@ -202,7 +206,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		lifecycle.Task{Name: "subtitles", Run: texts.Run},
 		lifecycle.Task{Name: "web", Run: func(ctx context.Context) error {
 			return httpserver.Run(ctx, httpserver.Config{
-				Listener: listener, Handler: server.Handler(), Log: log, TLSCert: cfg.Web.TLSCert, TLSKey: cfg.Web.TLSKey,
+				Listener: httpserver.Limit(listener, 1024, 256), Handler: server.Handler(), Log: log, TLSCert: cfg.Web.TLSCert, TLSKey: cfg.Web.TLSKey,
 			})
 		}},
 	)
@@ -223,13 +227,13 @@ func openStore(ctx context.Context, cfg config.Config) (*store.Store, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
-	return store.Open(ctx, filepath.Join(cfg.DataDir, "omgmedia.db"))
+	return store.Open(ctx, filepath.Join(cfg.DataDir, backup.Database))
 }
 
 // openApps opens the passwords of music apps. Their key isn't in the database,
 // so that a copy of that alone lets nobody in.
 func openApps(ctx context.Context, cfg config.Config, db *store.Store, log *slog.Logger) (*auth.Apps, error) {
-	path := filepath.Join(cfg.DataDir, "app-passwords.key")
+	path := filepath.Join(cfg.DataDir, backup.AppKey)
 	key, made, err := auth.LoadAppKey(path)
 	if err != nil {
 		return nil, err

@@ -62,7 +62,12 @@ func TestDefaults(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		dataDir = filepath.Join(os.Getenv("LocalAppData"), "omgmedia")
 	}
+	config, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := Config{
+		File:      filepath.Join(config, "omgmedia", "config.toml"),
 		DataDir:   dataDir,
 		FFprobe:   "ffprobe",
 		FFmpeg:    "ffmpeg",

@@ -20,13 +20,28 @@ var errUsage = errors.New("usage")
 
 // command runs a subcommand and returns the exit code.
 func command(ctx context.Context, cfg config.Config, args []string, stdout, stderr io.Writer) int {
-	name := strings.Join(args[:min(2, len(args))], " ")
+	name := args[0]
+	if name == "library" {
+		name = strings.Join(args[:min(2, len(args))], " ")
+	}
 	var err error
 	switch name {
 	case "library add":
 		err = libraryAdd(ctx, cfg, args[2:], stdout, stderr)
 	case "library list":
 		err = libraryList(ctx, cfg, stdout)
+	case "backup", "restore":
+		if len(args) != 2 || strings.HasPrefix(args[1], "-") {
+			fmt.Fprintf(stderr, "Usage: omgmedia [flags] %s FILE\n", name)
+			return 2
+		}
+		if name == "backup" {
+			err = makeBackup(ctx, cfg, args[1], stdout)
+		} else {
+			err = restoreBackup(ctx, cfg, args[1], stdout)
+		}
+	case "health":
+		err = checkHealth(ctx, cfg)
 	default:
 		fmt.Fprintf(stderr, "omgmedia: unknown command %q\n%s", name, usage[:strings.Index(usage, "\nFlags")])
 		return 2

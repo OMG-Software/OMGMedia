@@ -11,11 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/netutil"
-
 	"github.com/OMG-Software/OMGMedia/internal/api"
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
 	"github.com/OMG-Software/OMGMedia/internal/auth"
+	"github.com/OMG-Software/OMGMedia/internal/backup"
 	"github.com/OMG-Software/OMGMedia/internal/config"
 	"github.com/OMG-Software/OMGMedia/internal/device"
 	"github.com/OMG-Software/OMGMedia/internal/diagnostics"
@@ -43,7 +42,10 @@ import (
 
 // maxConnections is far more than a home full of devices needs. Anyone on the
 // network can connect, so there has to be a limit.
-const maxConnections = 256
+const (
+	maxConnections = 256
+	maxFromOne     = 32
+)
 
 // dlna is the part of the server that deals with devices. It's nil if that's
 // turned off. Then nothing can be played on them either, Chromecasts and
@@ -81,7 +83,7 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 	if err != nil {
 		return nil, fmt.Errorf("dlna.listen: %w (another media server may be using it; choose another port, or set dlna.enabled to false)", err)
 	}
-	d := &dlna{listener: netutil.LimitListener(listener, maxConnections), log: log}
+	d := &dlna{listener: httpserver.Limit(listener, maxConnections, maxFromOne), log: log}
 	address := listener.Addr().(*net.TCPAddr).AddrPort()
 	here := func(device netip.Addr) (netip.AddrPort, error) {
 		if a := address.Addr().Unmap(); !a.IsUnspecified() {
@@ -90,7 +92,7 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 		a, err := lan.AddrFor(device)
 		return netip.AddrPortFrom(a, address.Port()), err
 	}
-	profiles := device.LoadProfiles(filepath.Join(cfg.DataDir, "profiles"), log)
+	profiles := device.LoadProfiles(filepath.Join(cfg.DataDir, backup.Profiles), log)
 	if d.devices, err = device.OpenBook(ctx, db, profiles, log); err != nil {
 		listener.Close()
 		return nil, err

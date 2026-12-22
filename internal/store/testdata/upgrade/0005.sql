@@ -1,0 +1,1 @@
+INSERT INTO devices (id, quality) VALUES ('dlna:11111111-2222-4333-8444-000000000001', '720p');
