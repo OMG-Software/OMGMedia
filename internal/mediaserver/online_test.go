@@ -1,6 +1,9 @@
 package mediaserver
 
 import (
+	"context"
+	"log/slog"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +43,7 @@ func TestOnlinePicturesReachDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	var series store.OnlineSubject
+	var filmID int64
 	for _, o := range subjects {
 		if o.HasOwn {
 			continue
@@ -54,8 +58,11 @@ func TestOnlinePicturesReachDevices(t *testing.T) {
 		if ok, err := f.db.AnswerOnline(ctx, q.ID, store.OnlineAnswer{State: store.OnlineFound, Hash: hash}, time.Now()); !ok || err != nil {
 			t.Fatal(ok, err)
 		}
-		if o.Kind == store.OnlineSeries {
+		switch {
+		case o.Kind == store.OnlineSeries:
 			series = o
+		case strings.HasPrefix(o.Title, "Film &"):
+			filmID = o.ItemID
 		}
 	}
 	if now, err := f.db.Shared().UpdateID(ctx); err != nil || now == update {
@@ -78,6 +85,7 @@ func TestOnlinePicturesReachDevices(t *testing.T) {
 		t.Error("an episode has the poster")
 	}
 
+	_, smaller := art("/art/" + small + "/" + film.ID + ".jpg")
 	f.share(f.videos, false)
 	for _, address := range []string{film.Art[0], container} {
 		if code, _ := art(address); code != 404 {
@@ -86,5 +94,22 @@ func TestOnlinePicturesReachDevices(t *testing.T) {
 	}
 	if hash, err := f.db.Shared().Poster(ctx, series.ContainerID, []int64{1}); hash != "" || err == nil {
 		t.Errorf("got %q, %v", hash, err)
+	}
+
+	// A TV that the film is sent to gets it too, whether or not it's shared.
+	file, info, err := f.db.ItemFile(ctx, filmID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.http.Close()
+	f.http = httptest.NewServer(New(Config{
+		Library: f.db.Shared(), Artwork: f.server.Artwork, UUID: testUUID, Name: "x", Log: slog.New(slog.DiscardHandler),
+		Cast: func(context.Context, string) (Cast, error) {
+			return Cast{ID: "1", Library: f.videos, File: file, Info: info}, nil
+		},
+	}).Handler())
+	t.Cleanup(f.http.Close)
+	if code, body := art("/cast/TOKEN/" + CastPicture); code != 200 || body != smaller {
+		t.Errorf("got %d", code)
 	}
 }

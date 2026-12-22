@@ -171,6 +171,28 @@ func TestOnlinePictures(t *testing.T) {
 	}
 }
 
+// Music apps get album covers, for the album and for its songs.
+func TestOnlineCoversInMusicApps(t *testing.T) {
+	f := newFixture(t)
+	jo := f.admin()
+	music, _ := jo.addSamples("music", "One.m4a=tone.m4a") // which has no tags, and no cover
+	jo.want(200, "PATCH", fmt.Sprintf("/api/v1/items/%d", jo.item("One")), `{"fields":{"artist":"The Testers","album":"First Album"}}`, nil)
+	jo.want(200, "PATCH", fmt.Sprintf("/api/v1/libraries/%d", music), `{"online_pictures":true}`, nil)
+	a := jo.app("jo")
+	albums := f.decode(a.raw("GET", "getAlbumList2", "type", "newest")).AlbumList2.Album
+	if len(albums) != 1 {
+		t.Fatalf("got %+v", albums)
+	}
+	f.find(store.OnlineAlbum, color.RGBA{255, 0, 0, 255})
+	for _, id := range []string{albums[0].CoverArt, albums[0].ArtistID, f.decode(a.raw("GET", "getAlbum", "id", albums[0].ID)).Album.Song[0].CoverArt} {
+		q := a.login()
+		q.Set("id", id)
+		if !a.red("/rest/getCoverArt?" + q.Encode()) {
+			t.Errorf("%s doesn't have the cover", id)
+		}
+	}
+}
+
 func TestOnlineSettings(t *testing.T) {
 	f := newFixture(t)
 	jo := f.admin()
