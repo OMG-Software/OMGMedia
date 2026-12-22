@@ -1,0 +1,16 @@
+# Build output
+/bin/
+
+# Local development data (make dev)
+/.dev/
+
+# Generated media samples (make samples)
+/testdata/media/
+
+# Databases never belong in the repository
+*.db
+*.db-shm
+*.db-wal
+
+# Local tool settings
+/.claude/settings.local.json

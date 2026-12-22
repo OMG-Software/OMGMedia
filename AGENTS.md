@@ -1,0 +1,162 @@
+# OMGMedia
+
+A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs.
+
+**Status: M0 (foundations) is built.** The server starts, opens its database and stops cleanly, but serves nothing yet. The next step is milestone M1 in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
+
+## Before you start work
+
+- Read section 2 (decisions) and your milestone in [docs/implementation-plan.md](docs/implementation-plan.md). Refer to tasks by ID, such as `M4.5`.
+- Decisions marked **open** belong to the project owner. Ask before building something that is costly to reverse on top of one.
+- If the work changes a decision, package boundary or milestone, update the plan in the same change.
+
+## Commands
+
+| Target | Purpose |
+|---|---|
+| `make check` | Formatting, `go.mod`, vet, staticcheck and race tests. Must pass before work is called done |
+| `make fmt` | Fix formatting |
+| `make dev` | Run the server with its data in `.dev/` |
+| `make samples` | Generate test media in `testdata/media/` (about a second) |
+| `make build` | Build the static binary, `bin/omgmedia` |
+
+`make check` needs a C compiler for the race detector, and ffmpeg for the sample test, which is skipped without it except in CI.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| DMS, media server | What we are to TVs: advertises and serves the library |
+| DMC, controller | What we are during "Play to": commands a renderer |
+| DMR, renderer | A TV or speaker that fetches and plays a URL |
+| Direct play / remux / transcode | Send as is / change container only / re-encode |
+
+There is no redirect from a browser to DLNA. The browser asks our server, and our server commands the TV.
+
+## Architecture rules
+
+- **Two listeners.** Web (`:8080`) needs a login. DLNA (`:8200`) is plain HTTP, LAN only, with no login. Never put admin routes, API routes or permissive CORS on the DLNA listener.
+- **One decision point.** Only `playback.Decide` chooses between direct play, remux and transcode. It does no I/O. Don't add format checks elsewhere.
+- **Workarounds are data.** Device-specific behaviour goes in a device profile, never `if samsung` in a handler.
+- **Protocol stays at the edge.** Sessions and the API use the `renderer.Renderer` interface and never see SOAP or DIDL-Lite.
+- **The server owns cast sessions and queues.** They must continue when every browser is closed.
+- **Object IDs are database keys, never paths.** TVs cache them, so they survive renames, rescans and restarts. The device UUID is persistent too.
+- **User metadata edits live in `metadata_overrides`.** A scan must never overwrite them.
+
+## Safety rules
+
+- Libraries are read-only unless `writable` is set. Do all file changes through `os.Root`. Delete means move to trash.
+- A missing file or an empty library root may be an unmounted drive. Mark items missing; don't delete their records.
+- Never run tests or experiments against a real media library. Use generated samples in a temporary directory.
+- Run ffmpeg and ffprobe with an argument slice, never a shell. Before `-i`, pass both `-format_whitelist` (the media formats we support, never `concat` or `hls`) and `-protocol_whitelist file,pipe`. A file named `.avi` can be a playlist that reads other files, and the protocol list alone doesn't stop it: the `disguised-playlist.avi` sample proves this. Always set a context and a limit on output.
+- Never place user filenames in an ffmpeg filter string. Link to a generated name in a temp directory instead.
+- Treat everything from the network as hostile, LAN included: SSDP packets, `LOCATION` URLs, SOAP bodies, device descriptions, event callbacks. Cap sizes, set timeouts, and only contact LAN addresses.
+- Accept a GENA callback only if it points back to the subscriber's own LAN address (CallStranger, CVE-2020-12695).
+- Media URLs for casting are signed and expire. Never log the full URL.
+- Libraries with `dlna_visible` off must not appear in `Browse`, `Search`, artwork or direct URLs on the DLNA listener.
+- Don't commit copyrighted media. Remove serial numbers, UUIDs and private addresses from device captures.
+
+## Protocol data
+
+Values marked † were checked against the [async_upnp_client source](https://github.com/StevenLooman/async_upnp_client/blob/development/async_upnp_client/profiles/dlna.py). The rest are from general knowledge: confirm them against the UPnP specs or a real device when you implement them.
+
+### Discovery (SSDP)
+
+- Multicast `239.255.255.250`, UDP port `1900`.
+- Announce as UPnP 1.0 with `CACHE-CONTROL: max-age=1800`; repeat `ssdp:alive` well before half that time, and send `ssdp:byebye` on shutdown.
+- Announce each of: `upnp:rootdevice`, `uuid:<id>`, the device type, and every service type.
+- Reply to `M-SEARCH` by unicast after a random delay of up to `MX` seconds. Echo the requested `ST`. Include an empty `EXT:` header.
+- `LOCATION` must use the address of the interface the packet leaves by.
+
+### Types
+
+| Thing | Identifier |
+|---|---|
+| Media server | `urn:schemas-upnp-org:device:MediaServer:1` |
+| Renderer | `urn:schemas-upnp-org:device:MediaRenderer:1` |
+| Browsing | `urn:schemas-upnp-org:service:ContentDirectory:1` |
+| Formats | `urn:schemas-upnp-org:service:ConnectionManager:1` |
+| Transport | `urn:schemas-upnp-org:service:AVTransport:1` |
+| Volume | `urn:schemas-upnp-org:service:RenderingControl:1` |
+| Microsoft clients | `urn:microsoft.com:service:X_MS_MediaReceiverRegistrar:1` |
+
+### ContentDirectory
+
+- Root object ID is `0`; its parent is `-1`.
+- `RequestedCount=0` means all results. Always return a correct `TotalMatches`.
+- `Result` is DIDL-Lite XML escaped as text inside the SOAP response.
+- Errors use HTTP 500 with a `UPnPError` body: `401` invalid action, `402` invalid arguments, `701` no such object, `709` bad sort, `720` can't process.
+
+### Media metadata
+
+`protocolInfo` format: `http-get:*:<mime>:<DLNA parameters>`
+
+| Parameter | Values |
+|---|---|
+| `DLNA.ORG_PN` | Media profile. Leave out unless ffprobe data proves it; put it first when used |
+| `DLNA.ORG_OP` † | `01` byte seek, `10` time seek, `11` both, `00` neither |
+| `DLNA.ORG_CI` † | `0` original, `1` transcoded |
+| `DLNA.ORG_FLAGS` † | 8 hex digits followed by 24 zeros |
+
+Audio and video use flags `01700000`: streaming (`01000000`), background (`00400000`), connection stalling (`00200000`) and DLNA 1.5 (`00100000`). † Images use interactive (`00800000`) in place of streaming, giving `00F00000`.
+
+| Case | OP | CI | `Content-Length` and ranges |
+|---|---|---|---|
+| Original file | `01` | `0` | Yes |
+| Live transcode | `10` | `1` | No; seek with `TimeSeekRange.dlna.org: npt=…` |
+
+Response headers: `contentFeatures.dlna.org` (when asked with `getcontentFeatures.dlna.org: 1`) and `transferMode.dlna.org` (`Streaming`, `Interactive` or `Background`).
+
+### Controlling a renderer
+
+- `InstanceID` is `0` and `Speed` is `"1"`. Seek with unit `REL_TIME` and target `H:MM:SS`.
+- Always send DIDL-Lite in `CurrentURIMetaData`; many TVs reject a URL without it.
+- States †: `STOPPED`, `PLAYING`, `TRANSITIONING`, `PAUSED_PLAYBACK`, `PAUSED_RECORDING`, `RECORDING`, `NO_MEDIA_PRESENT`. Accept unknown values.
+- Seek only once `PLAYING`. Always poll the position; events are optional extras.
+- `STOPPED` means finished only near the end of the item. Otherwise the user stopped it, so don't advance the queue.
+- Give the renderer an address it can route to, never `localhost` or the browser's `Host` value.
+
+### Events (GENA)
+
+- `SUBSCRIBE` with `CALLBACK`, `NT: upnp:event` and `TIMEOUT: Second-1800`. Renew with only `SID` and `TIMEOUT`.
+- Send the full state as the first event with `SEQ: 0`. After the maximum, `SEQ` wraps to `1`.
+
+## Go traps in this project
+
+- `Header.Set` changes case: `contentFeatures.dlna.org` becomes `Contentfeatures.dlna.org`, and some devices are case-sensitive. Assign to the map directly: `w.Header()["contentFeatures.dlna.org"] = []string{v}`. Reading with `Header.Get` works for incoming headers.
+- `encoding/xml` rewrites namespace prefixes, and TVs often expect the usual `dc:`, `upnp:` and `s:`. Use literal prefixes in struct tags for output, and compare with golden files.
+- Don't set `WriteTimeout` on a server that streams media. Set `ReadHeaderTimeout`, and use `http.ResponseController` for per-write deadlines.
+- Use `http.ServeContent` for files. Set `Content-Type` yourself, since system MIME tables differ.
+- A closed connection must cancel its ffmpeg process and wait for it to exit.
+- `HEAD` on a transcode URL must never start ffmpeg.
+- Transactions take SQLite's write lock at once. Pass `sql.TxOptions{ReadOnly: true}` for ones that only read, or they wait for the writer.
+- SQLite allows one writer. Keep write transactions short, and never hold one while running ffprobe.
+- `fsnotify` isn't recursive and often misses changes on network mounts.
+- `ffmpeg -encoders` lists what was compiled in, not what the hardware can do. Run a test encode.
+
+## Testing
+
+- Every bug found on a device gets a regression test built from its captured request.
+- Use `testing/synctest` for timers and expiry. No `time.Sleep` in tests.
+- Every `Renderer` implementation runs the shared contract tests.
+- Passing in VLC doesn't prove a TV works. Only record results in the plan's compatibility table after testing on that device, and say clearly what wasn't tested.
+
+## Code conventions
+
+- Add a setting by adding one entry to `settings` in `internal/config`. Its file key, environment variable and flag all follow from that.
+- Long-lived parts of the server are `lifecycle.Task`s started in `serve`. Start child processes with `lifecycle.Command`, never `exec.Command`, so they stop within the 10 s limit.
+- Standard library first. A new dependency needs a reason in the change description and a compatible licence.
+- No CGo. The result is one static binary with the web UI embedded; ffmpeg and ffprobe are external.
+- Pass `context.Context` first. Every goroutine needs an owner that stops it.
+- Wrap errors with `%w` and useful context. Log with `log/slog`, once, where the error is handled.
+- Migrations are `internal/store/migrations/NNNN_name.sql`, numbered without gaps, and only go forward. Never edit one that has been released.
+- Describe the product as "DLNA-compatible", never "DLNA certified".
+
+## Development machine
+
+Recorded 2026-12-22. Check again before relying on it.
+
+- Fedora, Go 1.27.5, ffmpeg 9.0.3 with `libx264`, `libx265`, VAAPI, NVENC and QSV compiled in.
+- NVIDIA RTX 5080 and an AMD integrated GPU, so there are two `/dev/dri/renderD*` devices. Don't assume `renderD128`. Hardware encoding hasn't been tested, and there is no Intel GPU for testing QSV.
+- Node, npm and Podman are installed. Docker, VLC, Kodi and gupnp-tools aren't on the `PATH`.
+- The `FedoraWorkstation` firewall zone opens TCP and UDP 1025–65535, so SSDP and both listeners work here. Other systems will usually need rules, so don't take local success as proof.

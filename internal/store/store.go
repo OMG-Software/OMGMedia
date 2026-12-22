@@ -1,0 +1,146 @@
+// Package store owns the SQLite database: opening it, and migrating its schema.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	_ "modernc.org/sqlite" // registers the "sqlite" driver
+)
+
+// maxConns bounds the pool. SQLite allows many readers but only one writer,
+// so more connections than this would mostly wait.
+const maxConns = 8
+
+//go:embed migrations/*.sql
+var embedded embed.FS
+
+// Store is the server's database.
+type Store struct {
+	db *sql.DB
+}
+
+// Open opens the database at path, creating it if needed, and applies any
+// migrations it hasn't had. The directory must exist.
+func Open(ctx context.Context, path string) (*Store, error) {
+	migrations, err := fs.Sub(embedded, "migrations")
+	if err != nil {
+		return nil, err
+	}
+	db, err := open(ctx, path, migrations)
+	if err != nil {
+		return nil, fmt.Errorf("open database %s: %w", path, err)
+	}
+	return &Store{db: db}, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+func open(ctx context.Context, path string, migrations fs.FS) (*sql.DB, error) {
+	name, err := dsn(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", name)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(maxConns)
+	db.SetMaxIdleConns(maxConns)
+	if err := migrate(ctx, db, migrations); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	return db, nil
+}
+
+func dsn(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	u := url.URL{
+		Scheme: "file",
+		Path:   filepath.ToSlash(abs), // escaped, so names containing ? or # work
+		RawQuery: url.Values{
+			"_busy_timeout": {"5000"}, // milliseconds
+			"_foreign_keys": {"on"},
+			"_journal_mode": {"WAL"},
+			"_synchronous":  {"NORMAL"}, // can't corrupt the database under WAL
+			// Take the write lock when a transaction starts. Upgrading a read
+			// transaction later fails at once instead of waiting. Transactions
+			// opened with sql.TxOptions.ReadOnly are unaffected.
+			"_txlock": {"immediate"},
+			"_dqs":    {"0"}, // a misspelt "column" is an error, not a string
+		}.Encode(),
+	}
+	return u.String(), nil
+}
+
+// migrate applies the files in migrations, named 0001_name.sql, 0002_name.sql
+// and so on. The database records the last one applied in user_version.
+func migrate(ctx context.Context, db *sql.DB, migrations fs.FS) error {
+	names, err := fs.Glob(migrations, "*.sql") // sorted
+	if err != nil {
+		return err
+	}
+	for i, name := range names {
+		prefix, _, _ := strings.Cut(name, "_")
+		if n, err := strconv.Atoi(prefix); err != nil || len(prefix) != 4 || n != i+1 {
+			return fmt.Errorf("migration %s: expected number %04d", name, i+1)
+		}
+	}
+
+	var version int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > len(names) {
+		return fmt.Errorf("schema version %d is newer than this program supports (%d); upgrade OMGMedia", version, len(names))
+	}
+	for i := version; i < len(names); i++ {
+		if err := apply(ctx, db, migrations, names[i], i+1); err != nil {
+			return fmt.Errorf("migration %s: %w", names[i], err)
+		}
+	}
+	return nil
+}
+
+func apply(ctx context.Context, db *sql.DB, migrations fs.FS, name string, version int) error {
+	script, err := fs.ReadFile(migrations, name)
+	if err != nil {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() // no effect once committed
+
+	// Another process may have migrated while this one waited for the lock.
+	var current int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
+		return err
+	}
+	if current >= version {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, string(script)); err != nil {
+		return err
+	}
+	// PRAGMA takes no bound parameters.
+	if _, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.Itoa(version)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

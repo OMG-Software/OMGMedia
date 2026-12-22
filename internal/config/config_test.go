@@ -1,0 +1,161 @@
+package config
+
+import (
+	"flag"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// load runs the loader with no access to the real user's configuration.
+func load(t *testing.T, args []string, env map[string]string) (Config, error) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+
+	flags := flag.NewFlagSet("test", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	l := NewLoader(flags)
+	if err := flags.Parse(args); err != nil {
+		t.Fatal(err)
+	}
+	return l.Load(func(name string) (string, bool) {
+		v, ok := env[name]
+		return v, ok
+	})
+}
+
+func writeFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestDefaults(t *testing.T) {
+	cfg, err := load(t, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Config{
+		DataDir: filepath.Join(os.Getenv("HOME"), ".local", "share", "omgmedia"),
+		Log:     Log{Level: slog.LevelInfo, Format: "text"},
+	}
+	if cfg != want {
+		t.Errorf("got %+v, want %+v", cfg, want)
+	}
+}
+
+func TestDataDirFollowsXDG(t *testing.T) {
+	cfg, err := load(t, nil, map[string]string{"XDG_DATA_HOME": "/xdg"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join("/xdg", "omgmedia"); cfg.DataDir != want {
+		t.Errorf("got %q, want %q", cfg.DataDir, want)
+	}
+}
+
+func TestPrecedence(t *testing.T) {
+	path := writeFile(t, "data_dir = '/file'\n[log]\nlevel = 'debug'\nformat = 'json'\n")
+	args := []string{"-config", path}
+	env := map[string]string{}
+
+	check := func(step, wantDir string, wantLevel slog.Level) {
+		t.Helper()
+		cfg, err := load(t, args, env)
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if cfg.DataDir != wantDir || cfg.Log.Level != wantLevel || cfg.Log.Format != "json" {
+			t.Errorf("%s: got %+v", step, cfg)
+		}
+	}
+
+	check("file", "/file", slog.LevelDebug)
+
+	env["OMGMEDIA_DATA_DIR"] = "/env"
+	env["OMGMEDIA_LOG_LEVEL"] = "warn"
+	env["OMGMEDIA_LOG_FORMAT"] = "" // empty counts as unset
+	check("environment beats file", "/env", slog.LevelWarn)
+
+	args = append(args, "-data-dir", "/flag", "-log-level", "error")
+	check("flag beats environment", "/flag", slog.LevelError)
+}
+
+func TestConfigPathFromEnvironment(t *testing.T) {
+	path := writeFile(t, "data_dir = '/from-env-path'\n")
+	cfg, err := load(t, nil, map[string]string{"OMGMEDIA_CONFIG": path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DataDir != "/from-env-path" {
+		t.Errorf("got %q", cfg.DataDir)
+	}
+}
+
+func TestRelativeDataDirBecomesAbsolute(t *testing.T) {
+	cfg, err := load(t, []string{"-data-dir", ".dev"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(cfg.DataDir) || filepath.Base(cfg.DataDir) != ".dev" {
+		t.Errorf("got %q", cfg.DataDir)
+	}
+}
+
+func TestErrorsNameTheKeyAndSource(t *testing.T) {
+	tests := []struct {
+		name string
+		file string
+		args []string
+		env  map[string]string
+		want []string
+	}{
+		{name: "bad file value", file: "log.level = 'loud'", want: []string{"log.level", "config.toml", `"loud"`}},
+		{name: "wrong type in file", file: "log.format = 5", want: []string{"log.format", "config.toml", `"5"`}},
+		{name: "list in file", file: "data_dir = ['/a']", want: []string{"data_dir", "config.toml"}},
+		{name: "unknown key", file: "[log]\nlevle = 'info'", want: []string{"log.levle", "unknown setting"}},
+		{name: "invalid TOML", file: "data_dir = ", want: []string{"config.toml", "line 1"}},
+		{name: "bad environment", env: map[string]string{"OMGMEDIA_LOG_FORMAT": "xml"}, want: []string{"log.format", "OMGMEDIA_LOG_FORMAT"}},
+		{name: "bad flag", args: []string{"-log-level", "INFO"}, want: []string{"log.level", "-log-level"}},
+		{name: "empty flag", args: []string{"-data-dir", ""}, want: []string{"data_dir", "-data-dir"}},
+		{name: "tilde", args: []string{"-data-dir", "~/media"}, want: []string{"data_dir", "full path"}},
+		{name: "every error reported", args: []string{"-log-level", "x", "-log-format", "y"}, want: []string{"log.level", "log.format"}},
+		{
+			// A typo in the file shouldn't hide until the override goes away.
+			name: "bad value that is overridden", file: "log.level = 'loud'",
+			args: []string{"-log-level", "info"}, want: []string{"log.level", "config.toml"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := tt.args
+			if tt.file != "" {
+				args = append([]string{"-config", writeFile(t, tt.file)}, args...)
+			}
+			_, err := load(t, args, tt.env)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q doesn't mention %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestNamedFileMustExist(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope.toml")
+	if _, err := load(t, []string{"-config", missing}, nil); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Errorf("got %v, want an error naming %s", err, missing)
+	}
+}
