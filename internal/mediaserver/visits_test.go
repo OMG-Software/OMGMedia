@@ -67,7 +67,7 @@ func TestBlockedDevices(t *testing.T) {
 	}
 	routes := []string{
 		"GET " + upnp.DescriptionPath, "GET /icons/120.png", "GET " + path(film.original()), "HEAD " + path(film.original()),
-		"GET " + path(film.Res[1].URL), "HEAD " + path(film.Res[1].URL), "GET /cast/" + token + "/media.mkv", "GET /art/thumb/" + film.ID + ".jpg", "NOTIFY /notify/x",
+		"GET " + path(film.Res[1].URL), "HEAD " + path(film.Res[1].URL), "GET /cast/" + token + "/media.mkv", "OPTIONS /cast/" + token + "/media.mkv", "GET /art/thumb/" + film.ID + ".jpg", "NOTIFY /notify/x",
 	}
 	for _, r := range film.Res {
 		if strings.Contains(r.URL, subtitlePath) {

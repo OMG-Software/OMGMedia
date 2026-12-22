@@ -21,6 +21,9 @@ const (
 	HLS = "hls"
 )
 
+// PlaylistType is the MIME type of an HLS playlist.
+const PlaylistType = "application/vnd.apple.mpegurl"
+
 // Extension returns what the names of files in a container that we can make end
 // with.
 func Extension(container string) string {

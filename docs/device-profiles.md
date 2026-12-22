@@ -12,6 +12,10 @@ A file with the ID of a built-in profile takes its place. If several fit a devic
 
 Whatever a profile leaves out is taken from `default`. You can replace that too.
 
+### Chromecasts
+
+They don't say what they can play, so their profiles come from [Google's list](https://developers.google.com/cast/docs/media). No real one has been tried. Several models only call themselves "Chromecast", and are treated like the oldest, which gets H.264 at up to 1080p. If yours can do more, such as a Chromecast with Google TV (4K), choose its profile by hand.
+
 ## Example
 
 ```toml
@@ -58,7 +62,7 @@ shown = "yes"
 | `tested` | `true` only if someone has tried it on the device |
 | `evidence` | What it's based on |
 | `[[match]]` | `user_agent` and `headers` are for devices that ask us for something. `name`, `maker` and `model` are for renderers, from their description, and can't be in the same match as the others. Each text needs at least 3 characters |
-| `[[plays]]` | A `container` with the `video` and `audio` codecs that the device plays in it, as ffmpeg names them. `"*"` stands for any. If there's one of these, the default's aren't used |
+| `[[plays]]` | A `container` with the `video` and `audio` codecs that the device plays in it, as ffmpeg names them. `"*"` stands for any. A Chromecast gets converted films in the container `hls`. If there's one of these, the default's aren't used |
 | `[video.<codec>]` | Limits: `width` and `height`, `bit_depth`, `frame_rate`, and `level` as ffprobe gives it, so 42 is level 4.2 of H.264 |
 | `[audio.<codec>]` | Limit: `channels` |
 | `hdr` | Any of `hdr10`, `hlg` and `dolby-vision` |

@@ -265,3 +265,21 @@ func TestBrokenProfiles(t *testing.T) {
 		t.Errorf("a file for a folder: %+v", all.Problems())
 	}
 }
+
+// TestChromecasts checks which profile each model gets. The names are those that
+// pychromecast lists.
+func TestChromecasts(t *testing.T) {
+	all := LoadProfiles("", quiet)
+	for model, want := range map[string]string{
+		"Chromecast": "chromecast", "Chromecast HD": "chromecast", "Chromecast Ultra": "chromecast-ultra", "Google Nest Hub": "nest-hub",
+		"Google Nest Hub Max": "nest-hub-max", "Google TV Streamer": "google-tv-streamer", "Google Home Mini": DefaultID, "BRAVIA 4K GB": DefaultID,
+	} {
+		got := DefaultID
+		if p := all.ForDescription(Description{Name: "Chromecast in the kitchen", Model: model}); p != nil {
+			got = p.ID
+		}
+		if got != want {
+			t.Errorf("%s: got %s, want %s", model, got, want)
+		}
+	}
+}

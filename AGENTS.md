@@ -1,8 +1,8 @@
 # OMGMedia
 
-A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs.
+A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs and Chromecasts.
 
-**Status: M0 (foundations), M1 (library), M2 (API and streaming), M3 (web UI), M4 (DLNA server), M5 (Play to), M6 (transcoding), M7 (subtitles), M8 (media management) and M9 (device profiles) are built.** You can set up the server, browse libraries, play nearly any film or song in the browser, find and play shared libraries from DLNA software, and send films and music to renderers. Whatever a browser or device can't play is converted. Subtitles are sent as text, or drawn onto the picture. Admins can edit, upload, rename, move, delete and restore, and everyone can make playlists. People can choose the sound track. Admins can see, rename, block and record devices, and choose their profiles. No real TV has been tried, so the profiles for real devices (M9.2) are untested guesses from other servers' source, and wait for the owner to name some (D3). The next step is M10 (Chromecast) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
+**Status: M0 to M10 are built**: libraries, API, web UI, DLNA server, "Play to", converting, subtitles, media management, device profiles and Chromecast. No real TV or Chromecast has been tried. The next step is M11 (hardening and release) in [docs/implementation-plan.md](docs/implementation-plan.md). AirPlay was looked into and left out ([docs/airplay.md](docs/airplay.md)). Update this line when that changes.
 
 ## Before you start work
 
@@ -29,7 +29,7 @@ To try the server, add a library, then start it:
 go run ./cmd/omgmedia -data-dir .dev library add -kind videos -dlna no testdata/media
 ```
 
-Starting it also announces it to every device on the network. To keep an experiment to this machine, add `-dlna-listen 127.0.0.1:8200`, or `-dlna-enabled false`. Tests must always do one of these. To try discovery between machines, use a private network: `unshare -rn` and a `veth` pair.
+Starting it also announces it to every device on the network. To keep an experiment to this machine, add `-dlna-listen 127.0.0.1:8200`, or `-dlna-enabled false`. Both keep the search for Chromecasts (mDNS) off the network too. Tests must always do one of these. To try discovery between machines, use a private network: `unshare -rn` and a `veth` pair.
 
 The web UI and API are on `:8080`. A plain `go run` or `go build` includes the web UI only if `make web` has been run. Creating the first account from another machine needs the `setup_code` in the log.
 
@@ -48,7 +48,7 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 
 ## Architecture rules
 
-- **Two listeners.** Web (`:8080`) needs a login. DLNA (`:8200`) is plain HTTP, LAN only, with no login. Never put admin routes, API routes or permissive CORS on the DLNA listener.
+- **Two listeners.** Web (`:8080`) needs a login. DLNA (`:8200`) is plain HTTP, LAN only, with no login. Never put admin routes, API routes or permissive CORS on the DLNA listener. The one exception to the last is what's at `/cast/<token>/` once the token has been found valid, through `openToPages`, as Chromecasts play things in a web page.
 - **Every API route needs a login** unless `api.Handler` lists it as public. Changes need the admin role, apart from a user's own password, progress, choice of sound and subtitles, and playlists. Add new routes to `TestWhoMayDoWhat`.
 - **Devices only see `store.Shared`.** `internal/mediaserver` must never be given a `*store.Store`. Every query in `Shared` goes through the `shared_items`, `shared_containers` and `shared_playlists` views, so guessing an ID finds nothing.
 - **Say when shared things change.** A write that alters what devices can see must call `sharedChanged` in the same transaction. It raises `SystemUpdateID`.
@@ -56,7 +56,7 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - **One place that converts.** Only `internal/transcode` runs ffmpeg for playback. It limits how many run at once, shares them, holds them back and cleans up. Always give it an `Owner`, and never start a conversion for a `HEAD` request.
 - **Workarounds are data.** Device-specific behaviour goes in a device profile (`internal/device/profiles`), never `if samsung` in a handler. A profile says what its evidence is, and is `tested` only if someone tried it on the device. [docs/device-profiles.md](docs/device-profiles.md) explains the format to users, so change both together.
 - **Every request from a device goes through `welcome`** in `internal/mediaserver`, which finds its profile and turns away blocked ones. Get the profile from `visitor(r)`, never from the `User-Agent`. Add new routes to `TestBlockedDevices`. Sessions refuse blocked renderers.
-- **Protocol stays at the edge.** Sessions and the API use the `renderer.Renderer` interface and never see SOAP or DIDL-Lite.
+- **Protocol stays at the edge.** Sessions and the API use the `renderer.Renderer` interface and never see SOAP, DIDL-Lite or Cast messages.
 - **The server owns cast sessions and queues.** They must continue when every browser is closed. Every user sees and controls every session (D21).
 - **`internal/mediaserver` never gets the full store.** It reads shared libraries through `store.Shared`. Cast files come from `Config.Cast`, which needs a valid token.
 - **Subtitles are read in one place.** `subtitle.Cache` reads files and takes tracks out of films. Only its `Cue`s are written out again, so nothing in a file reaches a browser or TV as it was. Never pass on the bytes of a file.
@@ -79,7 +79,8 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - Treat everything from the network as hostile, LAN included: SSDP packets, `LOCATION` URLs, SOAP bodies, device descriptions, event callbacks. Cap sizes, set timeouts, and only contact LAN addresses.
 - Accept a GENA callback only if it points back to the subscriber's own LAN address (CallStranger, CVE-2020-12695).
 - Media URLs for casting are signed and expire. Never log the full URL: a new secret in a path on the DLNA listener must go through `loggable`.
-- Contact renderers only through the client in `internal/upnp`. It keeps to the device's own LAN address and limits size and time.
+- Contact DLNA renderers only through the client in `internal/upnp`, and Chromecasts only through `internal/castv2`. They keep to the device's own LAN address and limit size and time.
+- A Chromecast's certificate can't be checked, so `castv2.Dial` doesn't. That's the only place with `InsecureSkipVerify`. Never make it a setting or share its TLS configuration.
 - Never search for, or send commands to, real devices from tests or experiments. Listening on `127.0.0.1` keeps discovery on this machine; `unshare -rn` gives a private network.
 - Read items for users through the `visible_items` view, which leaves out missing and unreadable files.
 - The DLNA listener answers only local addresses, and only a `Host` that is an IP address or our own name. The second stops websites from reaching it through a visitor's browser.
@@ -164,6 +165,19 @@ All of this is from the source of MiniDLNA or Gerbera §. No device has confirme
 - `STOPPED` means finished only near the end of the item. Otherwise the user stopped it, so don't advance the queue.
 - Give the renderer an address it can route to, never `localhost` or the browser's `Host` value.
 
+### Google Cast
+
+Checked against Google's documents (supported media, media messages), pychromecast's source, and Chromium's openscreen for the limits. No device has been tried.
+
+- mDNS: `_googlecast._tcp.local` on `224.0.0.251:5353`. TXT has `id`, `fn` (name), `md` (model) and `ca` (bits: 1 shows video, 32 is a group). Groups have ports of their own.
+- TLS on TCP 8009 with a self-made certificate. A message is a 4-byte big-endian length, at most 64 KiB, and a protobuf `CastMessage` with JSON in it.
+- Namespaces start with `urn:x-cast:com.google.cast.`: `tp.connection` (`CONNECT`, to the device and again to each app), `tp.heartbeat` (`PING`, `PONG`), `receiver` (`LAUNCH`, `STOP`, `SET_VOLUME`) and `media` (`LOAD`, `PLAY`, `PAUSE`, `SEEK`).
+- Google's own player is the app `CC1AD845`, and the idle screen `E8C28D3C`.
+- `LOAD` starts at once, unlike `SetAVTransportURI`, and is answered once the file has been opened.
+- HLS with fMP4 needs `hlsSegmentFormat` and `hlsVideoSegmentFormat` set to `fmp4`. HEVC doesn't work in MPEG-TS.
+- `IDLE` comes with a reason: `FINISHED`, `CANCELLED`, `INTERRUPTED` (something else was loaded) or `ERROR`.
+- Files, playlists, segments and subtitles need CORS headers. Subtitles have to be WebVTT.
+
 ### Events (GENA)
 
 - `SUBSCRIBE` with `CALLBACK`, `NT: upnp:event` and `TIMEOUT: Second-1800`. Renew with only `SID` and `TIMEOUT`. ‡
@@ -186,6 +200,7 @@ All of this is from the source of MiniDLNA or Gerbera §. No device has confirme
 - File names on Linux needn't be valid UTF-8, and `io/fs` rejects those that aren't. Use `os` functions for library paths, and `printable` before showing a name.
 - A rename is only safe from a power cut once both folders have been synced.
 - `fsnotify` isn't recursive and often misses changes on network mounts.
+- Port 5353 belongs to whichever mDNS service the system has. Never bind it on `0.0.0.0` with `SO_REUSEPORT`, which takes answers away from that service: `lan.ListenShared` binds the group's address instead.
 - `http.Transport` keeps connecting after the request that wanted it is cancelled. Give the dialler its own time limit.
 - After `-ss`, ffmpeg copies packets from before that point too, so copied sound starts early. Give `-copypriorss 0`.
 - `zscale` finds no way to convert colours that a file doesn't name. State its output in full, matrix and primaries included.
@@ -208,7 +223,7 @@ All of this is from the source of MiniDLNA or Gerbera §. No device has confirme
 - The controls over a film hide after 3 s, and a click on a hidden one waits. Use `pressControl` in browser tests.
 - Use `testing/synctest` for timers and expiry. No `time.Sleep` in tests.
 - Every `Renderer` implementation runs the shared contract tests in `internal/renderer/renderertest`.
-- `internal/fakerenderer` is a pretend TV that can be slow, silent, stubborn or gone. Browser tests run it as a program, `faketv`; it must never be part of `omgmedia`.
+- `internal/fakerenderer` is a pretend TV and `internal/fakecast` a pretend Chromecast, which can be slow, silent, stubborn or gone. Browser tests run them as programs, `faketv` and `fakechromecast`; they must never be part of `omgmedia`.
 - Real sockets don't work in a `synctest` bubble, as waiting on one stops the fake clock. Use `internal/testnet`.
 - Passing in VLC doesn't prove a TV works. Only record results in the plan's compatibility table after testing on that device, and say clearly what wasn't tested.
 

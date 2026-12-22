@@ -190,7 +190,7 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 			return err
 		}
 		out.URL = "/api/v1/streams/" + job.ID + "/index.m3u8"
-		out.MIMEType = "application/vnd.apple.mpegurl"
+		out.MIMEType = media.PlaylistType
 		out.Offset = job.Start.Seconds()
 		out.Video, out.Audio = toTrack(d.Video), toTrack(d.Audio)
 	}

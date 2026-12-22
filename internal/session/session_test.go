@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -122,10 +123,21 @@ func newFixture(t *testing.T) *fixture {
 	}).Handler()
 	f.network.Serve(t, ourAddress+":8200", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Real conversions need processes, which don't go with a pretend clock.
-		if parts := strings.Split(r.URL.Path, "/"); strings.HasPrefix(parts[len(parts)-1], "converted.") {
-			if c, err := f.File(r.Context(), parts[len(parts)-2]); err != nil || c.Name() != parts[len(parts)-1] {
+		parts := strings.Split(r.URL.Path, "/")
+		switch name := parts[len(parts)-1]; {
+		case strings.HasPrefix(name, "converted."), name == mediaserver.CastPlaylist:
+			c, err := f.File(r.Context(), parts[len(parts)-2])
+			if err != nil || c.Name() != name {
 				http.NotFound(w, r)
+				return
 			}
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			if name == mediaserver.CastPlaylist {
+				_, _ = io.WriteString(w, "#EXTM3U\n#EXTINF:4,\n"+c.Job+".m4s\n")
+			}
+			return
+		case strings.HasSuffix(name, ".m4s"):
+			w.Header().Set("Access-Control-Allow-Origin", "*")
 			return
 		}
 		server.ServeHTTP(w, r)
@@ -138,15 +150,20 @@ func newFixture(t *testing.T) *fixture {
 // converts turns converting on. Like the real one, it can only start at some
 // places: here, every ten seconds.
 func (f *fixture) converts() {
-	f.Outputs = []string{media.MPEGTS, media.MP3}
-	f.Convert = func(_ context.Context, r transcode.Request) (time.Duration, error) {
+	f.Outputs = func(i renderer.Info) []string {
+		if i.Kind == renderer.Cast {
+			return []string{media.HLS}
+		}
+		return []string{media.MPEGTS, media.MP3}
+	}
+	f.Convert = func(_ context.Context, r transcode.Request) (string, time.Duration, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if f.cantStart != nil {
-			return 0, f.cantStart
+			return "", 0, f.cantStart
 		}
 		f.converted = append(f.converted, r)
-		return r.Start.Truncate(10 * time.Second), nil
+		return fmt.Sprint("job-", len(f.converted)), r.Start.Truncate(10 * time.Second), nil
 	}
 	f.Release = func(owner string) { f.mu.Lock(); f.released = append(f.released, owner); f.mu.Unlock() }
 }

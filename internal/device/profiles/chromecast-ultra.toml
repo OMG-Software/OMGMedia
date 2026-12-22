@@ -1,0 +1,65 @@
+name = "Chromecast Ultra"
+tested = false
+evidence = """
+Google's list of supported media, https://developers.google.com/cast/docs/media,
+as of 2026-12-22.
+"""
+hdr = ["hdr10", "dolby-vision"]
+
+[[match]]
+model = "chromecast ultra"
+
+[[plays]]
+container = "mp4"
+video = ["h264", "hevc"]
+audio = ["aac", "mp3"]
+
+[[plays]]
+container = "webm"
+video = ["vp8", "vp9"]
+audio = ["opus", "vorbis"]
+
+[[plays]]
+container = "hls"
+video = ["h264", "hevc"]
+audio = ["aac"]
+
+[[plays]]
+container = "mp3"
+audio = ["mp3"]
+
+[[plays]]
+container = "ogg"
+audio = ["opus", "vorbis"]
+
+[[plays]]
+container = "flac"
+audio = ["flac"]
+
+[[plays]]
+container = "wav"
+audio = ["pcm_s16le", "pcm_s24le"]
+
+[video.h264]
+width = 1920
+height = 1080
+bit_depth = 8
+level = 42
+
+[video.vp8]
+width = 3840
+height = 2160
+frame_rate = 30
+
+[video.hevc]
+width = 3840
+height = 2160
+bit_depth = 10
+frame_rate = 60
+level = 153
+
+[video.vp9]
+width = 3840
+height = 2160
+bit_depth = 10
+frame_rate = 60

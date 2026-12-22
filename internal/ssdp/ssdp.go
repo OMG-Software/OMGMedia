@@ -174,7 +174,7 @@ func (r *running) check() {
 		if slices.ContainsFunc(r.networks, func(old *network) bool { return old.Network == n }) {
 			continue
 		}
-		if err := r.socket.join(n); err != nil {
+		if err := r.socket.Join(n); err != nil {
 			r.warn("can't listen for devices on "+n.Name, err)
 			continue
 		}
@@ -210,7 +210,7 @@ func (r *running) connect() bool {
 	}
 	if len(r.Watch) > 0 {
 		if r.searcher, err = r.openForAnswers(); err != nil {
-			r.warn("can't search for devices", errors.Join(err, socket.close()))
+			r.warn("can't search for devices", errors.Join(err, socket.Close()))
 			return false
 		}
 	}
@@ -226,7 +226,7 @@ func (r *running) connect() bool {
 func read(s socket, answers bool, to chan<- packet) {
 	buf := make([]byte, maxMessage)
 	for {
-		n, from, index, err := s.read(buf)
+		n, from, index, err := s.Read(buf)
 		if err != nil {
 			to <- packet{failed: true}
 			return
@@ -246,9 +246,9 @@ func (r *running) disconnect() {
 	if r.socket == nil {
 		return
 	}
-	_ = r.socket.close() // nothing more will be sent, so nothing can be lost
+	_ = r.socket.Close() // nothing more will be sent, so nothing can be lost
 	if r.searcher != nil {
-		_ = r.searcher.close()
+		_ = r.searcher.Close()
 	}
 	// The readers may be waiting to pass something on.
 	packets := r.packets
@@ -272,7 +272,7 @@ func (r *running) stop() {
 }
 
 func (r *running) remove(n *network) {
-	r.socket.leave(n.Network)
+	r.socket.Leave(n.Network)
 	r.networks = slices.DeleteFunc(r.networks, func(other *network) bool { return other == n })
 	r.pending = slices.DeleteFunc(r.pending, func(o outgoing) bool { return o.via == n })
 }
@@ -314,7 +314,7 @@ func (r *running) write(o outgoing) {
 	if o.search {
 		from = r.searcher
 	}
-	if err := from.write(o.data, o.via.Network, o.to); err != nil {
+	if err := from.Write(o.data, o.via.Network, o.to); err != nil {
 		r.Log.Debug("couldn't send to devices", "interface", o.via.Name, "error", err)
 	}
 }

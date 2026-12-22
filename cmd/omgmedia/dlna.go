@@ -23,9 +23,11 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/httpserver"
 	"github.com/OMG-Software/OMGMedia/internal/lan"
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
+	"github.com/OMG-Software/OMGMedia/internal/mdns"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/mediaserver"
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
+	"github.com/OMG-Software/OMGMedia/internal/renderer/cast"
 	controller "github.com/OMG-Software/OMGMedia/internal/renderer/dlna"
 	"github.com/OMG-Software/OMGMedia/internal/session"
 	"github.com/OMG-Software/OMGMedia/internal/ssdp"
@@ -41,8 +43,8 @@ import (
 const maxConnections = 256
 
 // dlna is the part of the server that deals with devices. It's nil if that's
-// turned off. Then nothing can be played on them either: they fetch what they
-// play from the same listener, and are found by the same means.
+// turned off. Then nothing can be played on them either, Chromecasts included:
+// they fetch what they play from the same listener.
 type dlna struct {
 	listener  net.Listener
 	server    *mediaserver.Server
@@ -50,10 +52,13 @@ type dlna struct {
 
 	renderers renderer.Registry
 	finder    *controller.Finder
-	casts     *session.Manager
-	devices   *device.Book
-	recorder  *diagnostics.Recorder
-	log       *slog.Logger
+	// Chromecasts are found in another way.
+	castFinder *cast.Finder
+	browser    *mdns.Browser
+	casts      *session.Manager
+	devices    *device.Book
+	recorder   *diagnostics.Recorder
+	log        *slog.Logger
 }
 
 func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, pictures *artwork.Cache, converter *transcode.Manager, texts *subtitle.Cache, uses *stream.Uses, log *slog.Logger) (*dlna, error) {
@@ -91,18 +96,20 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 	client := upnp.NewHTTPClient(nil)
 	client.Transport = d.recorder.Transport(client.Transport)
 	events := &gena.Subscriber{HTTP: client, Log: log}
-	d.finder = controller.NewFinder(controller.Config{Client: &upnp.Client{HTTP: client}, Events: events, Here: here, Log: log,
-		Profile: func(i renderer.Info) *device.Profile { return d.devices.Renderer(i).Profile },
-	}, &d.renderers)
+	profile := func(i renderer.Info) *device.Profile { return d.devices.Renderer(i).Profile }
+	d.finder = controller.NewFinder(controller.Config{Client: &upnp.Client{HTTP: client}, Events: events, Here: here, Log: log, Profile: profile}, &d.renderers)
+	d.castFinder = cast.NewFinder(cast.Config{Log: log, Profile: profile}, &d.renderers)
 	d.casts = &session.Manager{
 		Store: db, Renderers: &d.renderers, Devices: d.devices, Signer: auth.NewSigner(key), Log: log,
-		Outputs: converter.Outputs(false), Release: converter.Release,
-		Convert: func(ctx context.Context, q transcode.Request) (time.Duration, error) {
+		// A Chromecast plays things in a kind of browser.
+		Outputs: func(i renderer.Info) []string { return converter.Outputs(i.Kind == renderer.Cast) },
+		Release: converter.Release,
+		Convert: func(ctx context.Context, q transcode.Request) (string, time.Duration, error) {
 			job, err := converter.Open(ctx, q)
 			if err != nil {
-				return 0, err
+				return "", 0, err
 			}
-			return job.Start, nil
+			return job.ID, job.Start, nil
 		},
 		CantDraw: converter.CantDraw,
 		ReadSubtitles: func(ctx context.Context, f subtitle.Film, track media.Subtitle) error {
@@ -119,14 +126,17 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 		Convert: converter, Subtitles: texts, Cast: d.casts.File, Notify: events, Events: client,
 		Visit: d.devices.Visit, Record: d.recorder.Handler,
 	})
+	// If it only listens on one address, that's the only one to announce, and
+	// to look for devices from.
+	networks := func() ([]lan.Network, error) { return lan.Announceable(cfg.DLNA.Interfaces, address.Addr().Unmap()) }
+	d.browser = &mdns.Browser{Service: cast.Service, Networks: networks, Found: d.castFinder.Heard, Log: log}
 	d.discovery = &ssdp.Server{
 		UUID: uuid, Types: d.server.Types(), Product: upnp.Product, Log: log,
 		Watch: []string{controller.Type}, Heard: d.finder.Heard,
 		Location: func(a netip.Addr) string {
 			return "http://" + netip.AddrPortFrom(a, address.Port()).String() + upnp.DescriptionPath
 		},
-		// If it only listens on one address, that's the only one to announce.
-		Networks: func() ([]lan.Network, error) { return lan.Announceable(cfg.DLNA.Interfaces, address.Addr().Unmap()) },
+		Networks: networks,
 	}
 	return d, nil
 }
@@ -202,6 +212,8 @@ func (d *dlna) tasks() []lifecycle.Task {
 		{Name: "dlna events", Run: d.server.Run},
 		{Name: "discovery", Run: d.discovery.Run},
 		{Name: "renderers", Run: d.finder.Run},
+		{Name: "chromecast discovery", Run: d.browser.Run},
+		{Name: "chromecasts", Run: d.castFinder.Run},
 		{Name: "casting", Run: d.casts.Run},
 		{Name: "devices", Run: d.devices.Run},
 	}

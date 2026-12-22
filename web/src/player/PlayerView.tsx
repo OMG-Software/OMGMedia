@@ -180,6 +180,7 @@ function Film({ state }: { state: State }) {
           <Volume state={state} />
           {/* Those that appear late go on the left, or the rest would move from under a finger. */}
           <CastButton
+            kind={item.kind}
             start={async (id) => {
               await player.handOver((position) => castTo(id, item, position, state.queue, player.chosenTracks()));
               if (player.current().item === item) void navigate(-1); // which closes it here
@@ -212,6 +213,7 @@ function Music({ state, item }: { state: State; item: Item }) {
         <Volume state={state} />
         <ConversionButton item={item} decision={state.decision} quality={state.quality} />
         <CastButton
+          kind={item.kind}
           start={async (id) => {
             await player.handOver((position) => castTo(id, item, position, state.queue));
             player.close();

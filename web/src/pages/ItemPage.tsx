@@ -55,7 +55,7 @@ export function ItemPage() {
               <RotateCcw aria-hidden /> Start again
             </button>
           )}
-          {item.kind !== 'photo' && <CastButton text="Play on…" start={(id) => castTo(id, item, undefined, queue)} />}
+          {item.kind !== 'photo' && <CastButton text="Play on…" kind={item.kind} start={(id) => castTo(id, item, undefined, queue)} />}
           {item.kind === 'video' && (
             <button type="button" aria-pressed={watched} disabled={mark.isPending} onClick={() => mark.mutate(!watched)}>
               <Check aria-hidden /> {watched ? 'Watched' : 'Mark as watched'}

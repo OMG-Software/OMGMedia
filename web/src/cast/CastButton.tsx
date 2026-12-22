@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Cast as CastIcon, Tv } from 'lucide-react';
+import { Cast as CastIcon, Speaker, Tv } from 'lucide-react';
 import { useState } from 'react';
+import type { Item, Renderer } from '../api';
 import { Dialog } from '../parts/Dialog';
 import { castsQuery, renderersQuery } from './cast';
 
@@ -9,10 +10,12 @@ interface Props {
   start: (rendererID: string) => Promise<unknown>;
   /** Shows words beside the icon. */
   text?: string;
+  /** What's to be played, if it's one thing. */
+  kind?: Item['kind'];
 }
 
 /** Offers the devices that something can be played on. */
-export function CastButton({ start, text }: Props) {
+export function CastButton({ start, text, kind }: Props) {
   const available = useQuery(renderersQuery).data?.available ?? false;
   const [open, setOpen] = useState(false);
   if (!available) return null;
@@ -21,12 +24,17 @@ export function CastButton({ start, text }: Props) {
       <button type="button" className={text ? undefined : 'icon'} onClick={() => setOpen(true)} aria-label={text ? undefined : 'Play on a device'}>
         <CastIcon aria-hidden /> {text}
       </button>
-      {open && <Devices start={start} close={() => setOpen(false)} />}
+      {open && <Devices start={start} kind={kind} close={() => setOpen(false)} />}
     </>
   );
 }
 
-function Devices({ start, close }: { start: Props['start']; close: () => void }) {
+/** The model, and that it's a Chromecast if that isn't clear. Many TVs are one too, and are listed twice. */
+function describe({ model, kind }: Renderer) {
+  return [model, kind === 'cast' && !model?.includes('Chromecast') && 'Chromecast'].filter(Boolean).join(' · ');
+}
+
+function Devices({ start, kind, close }: Omit<Props, 'text'> & { close: () => void }) {
   const renderers = useQuery(renderersQuery).data?.renderers ?? [];
   const casts = useQuery(castsQuery).data ?? [];
   const play = useMutation({ mutationFn: start, onSuccess: close });
@@ -41,14 +49,16 @@ function Devices({ start, close }: { start: Props['start']; close: () => void })
         <ul>
           {renderers.map((renderer) => {
             const busy = casts.find((c) => c.renderer.id === renderer.id);
+            const unfit = kind === 'video' && renderer.sound_only;
+            const Icon = renderer.sound_only ? Speaker : Tv;
             const starting = play.isPending && play.variables === renderer.id;
             return (
               <li key={renderer.id}>
-                <button type="button" disabled={play.isPending} onClick={() => play.mutate(renderer.id)}>
-                  <Tv aria-hidden />
+                <button type="button" disabled={play.isPending || unfit} onClick={() => play.mutate(renderer.id)}>
+                  <Icon aria-hidden />
                   <span className="row-text">
                     <span className="card-title">{renderer.name}</span>
-                    <span className="card-subtitle">{starting ? 'Starting…' : busy ? `Playing “${busy.item.title}”` : renderer.model}</span>
+                    <span className="card-subtitle">{unfit ? 'Only plays sound' : starting ? 'Starting…' : busy ? `Playing “${busy.item.title}”` : describe(renderer)}</span>
                   </span>
                 </button>
               </li>

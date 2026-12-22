@@ -1,0 +1,53 @@
+name = "Chromecast"
+tested = false
+evidence = """
+Google's list of supported media, https://developers.google.com/cast/docs/media,
+as of 2026-12-22. Several models only call themselves
+"Chromecast": the first three, and one with Google TV. So this is what the first
+two can do. If yours can do more, choose another profile for it.
+"""
+
+[[match]]
+model = "chromecast"
+
+[[plays]]
+container = "mp4"
+video = ["h264"]
+audio = ["aac", "mp3"]
+
+[[plays]]
+container = "webm"
+video = ["vp8"]
+audio = ["opus", "vorbis"]
+
+[[plays]]
+container = "hls"
+video = ["h264"]
+audio = ["aac"]
+
+[[plays]]
+container = "mp3"
+audio = ["mp3"]
+
+[[plays]]
+container = "ogg"
+audio = ["opus", "vorbis"]
+
+[[plays]]
+container = "flac"
+audio = ["flac"]
+
+[[plays]]
+container = "wav"
+audio = ["pcm_s16le", "pcm_s24le"]
+
+[video.h264]
+width = 1920
+height = 1080
+bit_depth = 8
+level = 41
+
+[video.vp8]
+width = 1920
+height = 1080
+frame_rate = 60

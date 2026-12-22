@@ -18,11 +18,13 @@ type rendererJSON struct {
 	Name  string        `json:"name"`
 	Model string        `json:"model,omitempty"`
 	Kind  renderer.Kind `json:"kind"`
+	// SoundOnly is for speakers, which films can't be played on.
+	SoundOnly bool `json:"sound_only,omitempty"`
 }
 
 // toRenderer describes a device by the name that an admin gave it, if any.
 func (s *Server) toRenderer(i renderer.Info) rendererJSON {
-	return rendererJSON{i.ID, s.Devices.Renderer(i).Name, i.Model, i.Kind}
+	return rendererJSON{i.ID, s.Devices.Renderer(i).Name, i.Model, i.Kind, i.SoundOnly}
 }
 
 type renderersJSON struct {

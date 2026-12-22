@@ -179,6 +179,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.Cast != nil {
 		mux.HandleFunc("GET "+CastPath+"{token}/{name}", s.cast)
+		mux.HandleFunc("OPTIONS "+CastPath+"{token}/{name}", s.castOptions)
 	}
 	if s.Notify != nil {
 		mux.Handle("NOTIFY "+gena.NotifyPath, s.Notify)

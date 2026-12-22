@@ -118,11 +118,11 @@ func New(c Config) (*Manager, error) {
 }
 
 // Outputs returns the containers to offer a browser or a device, best first.
-func (m *Manager) Outputs(browser bool) []string {
+func (m *Manager) Outputs(inBrowser bool) []string {
 	switch {
 	case m == nil || m.MaxJobs == 0:
 		return nil
-	case browser:
+	case inBrowser:
 		return []string{media.HLS}
 	}
 	// Nearly every TV plays MPEG-TS as it arrives, and fewer the others.

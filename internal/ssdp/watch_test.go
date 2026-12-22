@@ -146,8 +146,8 @@ func TestSearchOnThisMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = probe.join(networks[0])
-	if err = errors.Join(err, probe.close()); err != nil {
+	err = probe.Join(networks[0])
+	if err = errors.Join(err, probe.Close()); err != nil {
 		t.Skipf("no multicast on loopback here: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

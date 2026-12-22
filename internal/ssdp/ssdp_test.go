@@ -57,7 +57,7 @@ type air struct {
 	closed   chan struct{}
 }
 
-func (a *air) read(buf []byte) (int, netip.AddrPort, int, error) {
+func (a *air) Read(buf []byte) (int, netip.AddrPort, int, error) {
 	select {
 	case p := <-a.in:
 		return copy(buf, p.data), p.from, p.index, nil
@@ -66,22 +66,22 @@ func (a *air) read(buf []byte) (int, netip.AddrPort, int, error) {
 	}
 }
 
-func (a *air) write(data []byte, via lan.Network, to netip.AddrPort) error {
+func (a *air) Write(data []byte, via lan.Network, to netip.AddrPort) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.out = append(a.out, sent{time.Since(a.start), via.Addr.Addr(), to, string(data)})
 	return nil
 }
 
-func (a *air) join(n lan.Network) error {
+func (a *air) Join(n lan.Network) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.joined = append(a.joined, n)
 	return nil
 }
 
-func (a *air) leave(lan.Network) {}
-func (a *air) close() error      { a.once(); return nil }
+func (a *air) Leave(lan.Network) {}
+func (a *air) Close() error      { a.once(); return nil }
 func (a *air) once() {
 	select {
 	case <-a.closed:
@@ -366,23 +366,23 @@ func TestRealSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.close()
+	defer s.Close()
 	other, err := listen() // another program on this machine
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer other.close()
-	if err := errors.Join(s.join(lo), s.join(lo), other.join(lo)); err != nil {
+	defer other.Close()
+	if err := errors.Join(s.Join(lo), s.Join(lo), other.Join(lo)); err != nil {
 		t.Skipf("no multicast on loopback here: %v", err)
 	}
 	want := fmt.Sprint("M-SEARCH ", t.Name(), time.Now().UnixNano())
-	if err := other.write([]byte(want), lo, group); err != nil {
+	if err := other.Write([]byte(want), lo, group); err != nil {
 		t.Fatal(err)
 	}
-	time.AfterFunc(5*time.Second, func() { s.close() }) // rather than wait for ever
+	time.AfterFunc(5*time.Second, func() { s.Close() }) // rather than wait for ever
 	buf := make([]byte, maxMessage)
 	for {
-		n, from, index, err := s.read(buf)
+		n, from, index, err := s.Read(buf)
 		if err != nil {
 			t.Fatal(err)
 		}

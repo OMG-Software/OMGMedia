@@ -60,7 +60,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, _ auth.Session) 
 		if err != nil {
 			return err
 		}
-		h.Set("Content-Type", "application/vnd.apple.mpegurl")
+		h.Set("Content-Type", media.PlaylistType)
 		_, _ = w.Write(list)
 		return nil
 	}

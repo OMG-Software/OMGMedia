@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 to M9 are built, though nothing since M4 has been tried on a real TV, and the profiles for real devices (M9.2) wait for some; M10 is next**. Last updated 2026-12-22.
+Status: **M0 to M10 are built, though nothing since M4 has been tried on a real TV or Chromecast, and the profiles for real devices (M9.2) wait for some; M11 is next**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -16,7 +16,7 @@ A single Go server that:
 
 ### In scope
 
-Video, music and photos. DLNA media server and controller, web UI, accounts, media management, playlists, resume positions, transcoding with hardware acceleration, subtitles, per-device workarounds, and Chromecast. AirPlay gets a time-boxed feasibility spike.
+Video, music and photos. DLNA media server and controller, web UI, accounts, media management, playlists, resume positions, transcoding with hardware acceleration, subtitles, per-device workarounds, and Chromecast. AirPlay was looked into, and isn't included ([why](airplay.md)).
 
 ### Out of scope
 
@@ -74,11 +74,18 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D39 | Files in use | Can't be renamed, moved or deleted while they're played here, cast, converted or sent. The message says to whom. A browser has to say so again within 75 s, or it no longer counts | A closed browser can't say goodbye | Settled |
 | D40 | Uploads | Parts of up to 64 MiB, each with a CRC-32, straight to a hidden folder in the library. The whole file is probed before it's moved into place | HTTP over plain connections has no better way to resume, and browsers have no other checksum without HTTPS. No protocol such as tus is needed for our own client | Settled |
 | D41 | Format of device profiles | TOML files, read strictly, with `internal/device/profiles` built in and `<data_dir>/profiles` on top. What one leaves out comes from `default` | The settings file is TOML too, so there's one format to learn and no new dependency | Settled |
-| D42 | Built-in profiles without the device | Only facts that MiniDLNA's or Gerbera's source states, or our own captures. Each says which, and all but ffmpeg's are marked as untested. No profile recognises a renderer by its maker, as neither source says how | A wrong guess is worse than the cautious default, and nobody could tell where it came from | When there are devices |
+| D42 | Built-in profiles without the device | Only facts that MiniDLNA's or Gerbera's source or Google's list of supported media states, or our own captures. Each says which, and all but ffmpeg's are marked as untested. No profile recognises a renderer by its maker, as neither source says how | A wrong guess is worse than the cautious default, and nobody could tell where it came from | When there are devices |
 | D43 | Who's who among devices | A renderer by its UUID, and anything else by its address. No MAC addresses | Devices that browse send nothing else that's reliable. Phones change their MACs, and reading them needs code for each system | Settled |
 | D44 | What blocking promises | It covers every route of the DLNA listener, and casting. It's by address, and the UI says what that can't promise. A block follows a renderer that has moved, once it's found again | DLNA has no login. A library that has to stay private shouldn't be shared (D5) | Settled |
 | D45 | What a recording leaves out | It keeps only headers, elements and attributes from a list, and replaces the rest. It's in memory only, one at a time | A list of what's private would always miss something | Settled |
 | D46 | Choosing the sound track | The server picks it and sends only that one, with the picture copied. The first or default track of an original is sent as it is | Hardly any browser can switch, and DLNA has no way to ask a TV to | Settled |
+| D47 | Google Cast client | Our own: `internal/castv2` for the protocol, `internal/mdns` for finding devices, `internal/renderer/cast` for the rest. No new dependency | See the notes of M10. No Go library limits what a device can make it read, or checks addresses, and most bring many dependencies | Settled |
+| D48 | Proof that a Chromecast is one | None. The connection is encrypted, but anyone on the network could pose as one | They make their own certificates, for a few days each, so there's nothing to compare. Google's device authentication only shows that something was certified, not which one it is. A false one learns a title and an address for one file, as a false TV does with DLNA | Settled |
+| D49 | Chromecasts and the DLNA settings | They follow `dlna.enabled`, `dlna.listen` and `dlna.interfaces`, with no setting of their own | They fetch from the same listener (D22), so they need it on, and the same networks. Turning DLNA off, or limiting it to this machine, also keeps mDNS off the network | Settled |
+| D50 | Web pages from other sites on the DLNA listener | Allowed at `/cast/<token>/…` with a valid token, and nowhere else | A Chromecast plays things in a web page from Google. Whoever knows the token may have that file anyway | Settled |
+| D51 | Moving about in a converted film on a Chromecast | As on a TV (D27): from here, it gets a new address that starts there. On the device itself, people can move within what has been made so far | The playlist has only what has been made (D23), and this works the same everywhere | Settled |
+| D52 | What Chromecasts are sent | What Google says that every model plays, and more for models with a profile. Speakers and groups get sound only | They don't say what they play. Several models only call themselves "Chromecast", so they're treated as the oldest until someone chooses a profile | When there are devices |
+| D53 | AirPlay | No, for video and for sound | Not documented by Apple, changed in tvOS 26 with no released open-source sender that keeps up, and no device to test with. [airplay.md](airplay.md) has the details, and when to look again | When its conditions are met |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -109,9 +116,9 @@ sequenceDiagram
 | Listener | Default | Serves | Protection |
 |---|---|---|---|
 | Web | `:8080` | UI, JSON API, browser streams | Login, cross-origin checks, `Host` allowlist, optional TLS |
-| DLNA | `:8200`, plain HTTP | Device description, SOAP, events, media for devices | LAN source addresses only, no admin routes, no CORS |
+| DLNA | `:8200`, plain HTTP | Device description, SOAP, events, media for devices | LAN source addresses only, no admin routes, no CORS except for signed cast addresses (D50) |
 
-They are separate because TVs can't log in and usually can't use HTTPS. SSDP uses UDP 1900.
+They are separate because TVs can't log in and usually can't use HTTPS. SSDP uses UDP 1900. Looking for Chromecasts uses UDP 5353 (mDNS), which is shared with other programs, and TCP 8009 to reach them.
 
 ### 3.3 Package layout
 
@@ -132,6 +139,8 @@ internal/subtitle/    discovery, extraction, conversion
 internal/stream/      media handlers used by both listeners
 internal/lan/         network interfaces, and which addresses are local
 internal/ssdp/        discovery: advertise, respond, search
+internal/mdns/        looks for services by multicast DNS
+internal/castv2/      connections to Google Cast devices, and their messages
 internal/upnp/        device descriptions, SOAP server and client, DIDL-Lite
 internal/gena/        event publisher and subscriber
 internal/mediaserver/ ContentDirectory, ConnectionManager, MS registrar
@@ -140,6 +149,7 @@ internal/renderer/dlna/  AVTransport and RenderingControl
 internal/renderer/cast/  Chromecast
 internal/renderer/renderertest/  the tests that every Renderer must pass
 internal/fakerenderer/   a pretend TV for tests, and faketv/, which runs it as a program
+internal/fakecast/    a pretend Chromecast for tests, and fakechromecast/, which runs it as a program
 internal/testnet/     a network in memory, for tests with a fake clock
 internal/session/     cast sessions, queue, handoff
 internal/device/      device profiles, profiles/, and the book of devices that we've met
@@ -153,7 +163,7 @@ web/                  web UI source, embed.go and browser tests; dist/ is embedd
 testdata/             generated samples and captured device traffic
 ```
 
-Dependency rule: `playback` imports nothing that does I/O, `api` never imports `renderer/dlna` or `renderer/cast`, and DLNA types never leave `upnp`, `mediaserver` and `renderer/dlna`.
+Dependency rule: `playback` imports nothing that does I/O, `api` never imports `renderer/dlna` or `renderer/cast`, DLNA types never leave `upnp`, `mediaserver` and `renderer/dlna`, and those of Google Cast never leave `castv2` and `renderer/cast`.
 
 ### 3.4 Two interfaces that shape everything
 
@@ -239,10 +249,12 @@ All under `/api/v1`, on the web listener.
 | Uploads | `GET` and `POST /uploads`, `GET`, `PUT` (one part) and `DELETE /uploads/{id}`, `POST /uploads/{id}/finish` |
 | Playlists | `/playlists`, `/playlists/{id}`, `GET /playlists/{id}/artwork`, `GET` and `POST /playlists/{id}/items`, `POST /playlists/{id}/remove`, `POST /playlists/{id}/move` |
 | Play | `POST /items/{id}/playback` (browser sends capabilities, quality, sound track, subtitles and position, gets a decision and URL), `GET /items/{id}/stream`, `GET /items/{id}/subtitles/{track}` (lines as JSON, and whether there'll be more), `GET /streams/{id}/{name}` (HLS), `DELETE /players/{player}` (done with it), `PUT /items/{id}/playing` (so that nobody deletes it), `PUT /items/{id}/progress`. Lists of a library, container or playlist take `?shuffle=<number>` |
-| Cast | `GET /renderers`, `PATCH /renderers/{id}` (quality, drawing subtitles), `GET /cast/sessions`, `POST /cast/sessions`, `GET /cast/sessions/{id}`, `POST /cast/sessions/{id}/commands` |
+| Cast | `GET /renderers` (with `kind`, and `sound_only` for speakers), `PATCH /renderers/{id}` (quality, drawing subtitles), `GET /cast/sessions`, `POST /cast/sessions`, `GET /cast/sessions/{id}`, `POST /cast/sessions/{id}/commands` |
 | Live | `GET /events` (SSE: scans, renderers, cast state, changed items and playlists) |
 | Devices | `GET /devices`, `PATCH` and `DELETE /devices/{id}`, `POST /devices/{id}/recording`, `POST /recording/stop`, `GET /recording/bundle`, `DELETE /recording`, `GET /profiles`, `POST /profiles/reload`. For admins only |
 | Admin | `GET /transcodes`, `DELETE /transcodes/{id}`, `/settings`, `GET /healthz` |
+
+What users play on devices is on the DLNA listener, at `/cast/<token>/`: the file (`media.<ending>` or `converted.<ending>`), or `index.m3u8` with its parts beside it; `subtitles.srt`, `.vtt` and others; and `art.jpg`. `GET`, `HEAD` and `OPTIONS` only.
 
 ## 4. Milestones
 
@@ -615,31 +627,72 @@ Built-in profiles, of which only the first has been tried with the software itse
 
 Known limits:
 
-- Renderers get a profile by themselves only if they also browse, or if a user's profile matches their description.
+- TVs that are renderers get a profile by themselves only if they also browse, or if a user's profile matches their description.
 - A computer with several players is one device, if they only browse. A device with IPv4 and IPv6 addresses can be two.
 - Blocking doesn't keep a device from learning the server's name, and a new address is a new device if it only browses.
 - Devices that browse can't choose a sound track. They get the original with all of them, or a converted one with the first or default.
 - Choosing sound in the browser starts the film again at the same place, which takes about as long as seeking.
 
-### M10: Chromecast and AirPlay
+### M10: Chromecast and AirPlay (built, but never tried on a real Chromecast)
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
-| M10.1 | Pick a Go Cast library or write a minimal client | M5.2 | Choice recorded in section 2 with reasons |
-| M10.2 | Chromecast renderer, including HLS and subtitles | M10.1, M6.3, M7.2 | Passes the shared renderer tests and works on a real device |
-| M10.3 | AirPlay feasibility spike | M5.2 | Written go or no-go; no production code |
+| M10.1 | Pick a Go Cast library or write a minimal client | M5.2 | Choice recorded in section 2 with reasons. *Done: D47* |
+| M10.2 | Chromecast renderer, including HLS and subtitles. **Waiting for a device** | M10.1, M6.3, M7.2 | Passes the shared renderer tests (*it does*) and works on a real device (*not known*) |
+| M10.3 | AirPlay feasibility spike | M5.2 | Written go or no-go; no production code. *Done: [no-go](airplay.md)* |
 
 Notes:
 
-- `vishen/go-chromecast` last released in April 2025, so check it is maintained before depending on it.
-- A Chromecast can go in the same book of devices as the rest: `Info` needs a stable ID, which `internal/device` uses for its name, profile, quality and block. Its capabilities can come from a profile that matches its description.
-- Chromecast discovery is mDNS, not SSDP, and its web receiver needs CORS headers on HLS and subtitle URLs. Allow that only on signed cast URLs.
+- The libraries that were looked at, on 2026-12-22:
+
+  | Library | Licence | State | Why not |
+  |---|---|---|---|
+  | [vishen/go-chromecast](https://github.com/vishen/go-chromecast) | Apache-2.0 | Changed in October 2026, last released in April 2025 | It's a program first. It brings Google's cloud libraries for speech, reads a message of whatever length the device names (up to 4 GB), stops with a nil pointer at a binary one, and has no time limits or address checks |
+  | [barnybug/go-cast](https://github.com/barnybug/go-cast) | MIT | Changed in July 2026, last released in 2018 | The same faults in reading |
+  | ninjasphere/go-castv2, AndreasAbdi/gochromecast | — | Untouched since 2016 and 2018 | Not maintained |
+
+  What we need of the protocol is a length, one message with five fields, and JSON. That's less code than wrapping one of these safely.
+- Everything a device says is limited: 64 KiB for a message, 200 messages a second, 15 s of silence, and time limits for connecting, starting the player (20 s, as it may come from Google), loading (30 s) and other commands (10 s). Only LAN addresses are contacted, and only the one that an announcement came from. The addresses inside it are ignored.
+- The relaxed TLS setting is in one function, `castv2.Dial`, and nothing else can use it.
+- Google's Default Media Receiver plays the film. It's a web page that the device loads from Google, so **a Chromecast needs the internet to start**, though the film never leaves the network. The device tells Google what it likes. We don't.
+- `mdns` only asks. It asks from a port of its own, so it never takes answers that are meant for Avahi or systemd-resolved, and also listens on the shared port to hear devices that arrive or leave. If it can't share the port, which it can't outside Linux, it does without and hears of changes at the next question, every 2 minutes.
+- The state comes from the device's messages, with a question every second while something loads, and every 5 s after that. A lost connection is tried again for 20 s before the cast counts as lost.
+- "Another app" means another receiver app, another media session in the same app, or something loaded by someone else. A cast ends then, and we never stop what someone else started.
+- Films are sent as they are where the model can play them, and else as HLS with fMP4 segments. Songs too: a Chromecast has no way to play an MP3 stream without a length. Subtitles go beside either, as WebVTT that's shifted to match.
+- A Chromecast is told to begin at 0 of a converted film, which is where the conversion starts. Without that, a player may take a growing playlist for a live channel and begin near its end.
+- Everything with a valid token at `/cast/<token>/` is sent with `Access-Control-Allow-Origin: *`, `Access-Control-Expose-Headers: Accept-Ranges, Content-Length, Content-Range` and `Cross-Origin-Resource-Policy: cross-origin`. `OPTIONS` adds `Access-Control-Allow-Methods: GET, HEAD`, `Access-Control-Allow-Headers: Accept-Encoding, Content-Type, Range` and `Access-Control-Max-Age: 600`. Every other answer of the DLNA listener has `Cross-Origin-Resource-Policy: same-origin` and nothing else of the kind. A blocked device gets 403 before any of this.
+- In the web interface, Chromecasts are in the same list as other devices. Speakers can't be chosen for films. A TV that has both DLNA and Google Cast is listed twice, and the second says Chromecast.
+
+Profiles, all from [Google's list](https://developers.google.com/cast/docs/media) and none tried: `chromecast` (the first two, and whatever only calls itself that), `chromecast-ultra`, `chromecast-google-tv` (has to be chosen by hand), `google-tv-streamer`, `nest-hub` and `nest-hub-max`.
+
+- Tested without a device: the shared renderer tests, against a pretend Chromecast that's perfect, slow, says little, answers differently or is taken over; one that refuses, gives up, hangs up, moves or vanishes; whole sessions with converted films, subtitles and albums; and fuzzing of announcements, messages and states. In Chromium, a film moves from the browser to it and back, also when converted and with subtitles, and a page from another site plays the file and the HLS as Google's would, and is refused everything else.
+- Checked against other software: our messages are byte for byte what pychromecast 14.1.1 writes, and pychromecast finds and controls the pretend Chromecast. That only shows that the two agree with it, not with Google.
+- A trace showed that a server on `127.0.0.1`, or with DLNA off, sends nothing to the network.
+- **Not tested:** any Chromecast, TV or speaker with Google Cast. The pretend one was built from Google's documents and from open-source senders, so it shares whatever we've misunderstood. Most in doubt: whether the player takes our growing playlists as we expect, and whether its page may fetch from a plain HTTP address on the LAN, which browsers restrict more every year. Google's documents say nothing against it.
+
+**To try a real one:** put a film that browsers play (MP4 with H.264 and AAC), one that they don't (such as an MKV with DTS sound), subtitles and an album in a test library. Start the server on the same network, and wait a few seconds.
+
+1. Is the Chromecast in the list of "Play on…", with the right name? The log says "found a device to play on" for each. If it's missing, start with `-log-level debug`, and check that the firewall lets in answers from UDP port 5353, which come to a port that changes.
+2. Play the first film, from the middle. Is there a picture, the right place and a title? Pause, move and change the volume from here, and from a phone or remote control.
+3. Do the same with the second film. Does it begin where it should, and not later? Does it play on for longer than 10 minutes? Does moving far ahead work?
+4. Turn on subtitles in both. Are they in time?
+5. Play the album, close the browser, and see that the next song starts.
+6. Start another app on it, and see that the cast ends here and the app stays. Then unplug it during a film.
+7. Write what you saw in section 6, and correct its profile. If a film is refused, the log says why the device said so.
+
+Known limits:
+
+- Chromecasts on another network segment (VLAN) aren't found, even with an mDNS repeater, as the answer then comes from the repeater's address.
+- IPv4 only, like the rest of discovery.
+- Recordings from the Devices page have what a Chromecast fetches, but not what it's told.
+- Dolby sound is always converted to AAC. Whether it could be passed on depends on the TV behind the Chromecast, which nothing tells us.
+- Styled subtitles lose their styles unless they're drawn onto the picture, and photos can't be cast, as on TVs.
 
 ### M11: Hardening and release
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
-| M11.1 | Security review and fuzzing of SSDP, SOAP, DIDL-Lite and range parsing | M4–M10 | Findings fixed or recorded; fuzz targets run in CI |
+| M11.1 | Security review and fuzzing of SSDP, SOAP, DIDL-Lite, mDNS, Cast messages and range parsing | M4–M10 | Findings fixed or recorded; fuzz targets run in CI |
 | M11.2 | Load and soak tests | M6 | 72 h of browsing and casting with flat memory, goroutines and file handles |
 | M11.3 | Packages: static binary, systemd unit, container image | M0.7 | Each installs on a clean machine; container docs require host networking |
 | M11.4 | Backup, restore and upgrade path | M0.4 | A database from each earlier release upgrades in CI |
@@ -681,6 +734,7 @@ Fill in with observed results only. Never infer a pass from a spec sheet.
 | Transcoding overloads the machine | Stuttering for everyone | Job limits, hardware encoding, prefer remuxing |
 | File operations lose data | Unrecoverable | Read-only by default, trash, `os.Root`, fault-injection tests |
 | DLNA has no authentication | Anyone on the LAN can browse shared libraries | Per-library visibility, separate listener, LAN filter. Blocking a device helps too, but goes by address (D44) |
+| Google changes its player, or what it accepts | Casting to Chromecasts stops working for everyone at once | Only documented messages are used, and the protocol is behind `renderer.Renderer`. A player of our own would need an account with Google |
 | Malicious media exploits ffmpeg | Code execution or file disclosure | Separate process, allowed formats and protocols only, timeouts, systemd sandboxing |
 
 ## 8. References
@@ -693,6 +747,7 @@ Checked on 2026-12-22:
 - [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), v1.64.0
 - [async-upnp-client DLNA constants](https://github.com/StevenLooman/async_upnp_client/blob/development/async_upnp_client/profiles/dlna.py), for flag and seek bits
 - [MiniDLNA](https://sourceforge.net/projects/minidlna/) (as copied at [azatoth/minidlna](https://github.com/azatoth/minidlna), commit eff7761) and [Gerbera](https://github.com/gerbera/gerbera) (commit c175b48), for how servers that work with TVs behave. Only facts were taken from them, no code
+- Google's [supported media](https://developers.google.com/cast/docs/media) and [media messages](https://developers.google.com/cast/docs/media/messages) for Cast, [openscreen](https://chromium.googlesource.com/openscreen/) for the limit on messages, and [pychromecast](https://github.com/home-assistant-libs/pychromecast) for how a sender that works behaves. Only facts were taken from them, no code
 - [CallStranger, CVE-2020-12695](https://github.com/yunuscadirci/CallStranger), for event callback abuse
 
 The full DLNA guidelines are a paid standard and weren't consulted. DLNA-specific values in this project come from open-source implementations and general knowledge, so confirm them against real devices.

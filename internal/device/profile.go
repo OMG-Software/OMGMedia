@@ -148,7 +148,7 @@ func contains(text, lower string) bool { return strings.Contains(strings.ToLower
 // ContainerNames are those that a profile can use.
 func ContainerNames() []string {
 	return []string{
-		media.ADTS, "aiff", "ape", "asf", "avi", "flac", "flv", media.MP3, media.MP4, "mpeg", media.MPEGTS, media.Matroska, media.Ogg, "wav", media.WebM, "wv", playback.Any,
+		media.ADTS, "aiff", "ape", "asf", "avi", "flac", "flv", media.HLS, media.MP3, media.MP4, "mpeg", media.MPEGTS, media.Matroska, media.Ogg, "wav", media.WebM, "wv", playback.Any,
 	}
 }
 

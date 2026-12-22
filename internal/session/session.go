@@ -148,12 +148,12 @@ type Manager struct {
 	Log     *slog.Logger
 
 	// Outputs lists what an item can be converted to for a device, best first.
-	// It's empty if that's turned off.
-	Outputs []string
+	// It's empty if that's turned off, as it is if Outputs is nil.
+	Outputs func(renderer.Info) []string
 	// Convert starts to convert something, or joins in if that's being done.
-	// It returns where the result really starts, once there's something to
-	// play. Release ends what an owner has.
-	Convert func(context.Context, transcode.Request) (time.Duration, error)
+	// Once there's something to play, it returns the job's ID and where the
+	// result really starts. Release ends what an owner has.
+	Convert func(context.Context, transcode.Request) (job string, start time.Duration, err error)
 	Release func(owner string)
 	// ReadSubtitles fails if a track of text can't be read. If it's inside a
 	// film, that can take a while the first time. Nil means that all can.
@@ -235,7 +235,7 @@ func (m *Manager) Start(ctx context.Context, q Request) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	want := wish{quality: quality, sound: q.Sound, language: language, subtitle: q.Subtitle, choice: choice, draw: known.DrawSubtitles}
+	want := wish{outputs: m.outputs(r), quality: quality, sound: q.Sound, language: language, subtitle: q.Subtitle, choice: choice, draw: known.DrawSubtitles}
 	f, info, _, err := m.playable(ctx, item, caps, want)
 	if err != nil {
 		return Session{}, err
@@ -519,6 +519,7 @@ func (m *Manager) File(ctx context.Context, token string) (mediaserver.Cast, err
 
 // wish is what matters besides the item and the device.
 type wish struct {
+	outputs  []string // see Manager
 	quality  playback.Quality
 	failed   bool   // the device has tried to play the original
 	sound    string // as in Request
@@ -526,6 +527,13 @@ type wish struct {
 	subtitle string // as in Request
 	choice   media.SubtitleChoice
 	draw     bool
+}
+
+func (m *Manager) outputs(r renderer.Renderer) []string {
+	if m.Outputs == nil {
+		return nil
+	}
+	return m.Outputs(r.Info())
 }
 
 // choose returns what to remember of someone's choice of a track.
@@ -566,7 +574,7 @@ func (m *Manager) playable(ctx context.Context, item store.Item, caps playback.C
 	if err != nil {
 		return store.File{}, nil, playback.Decision{}, err
 	}
-	prefs := playback.Preferences{Outputs: m.Outputs, Quality: w.quality, Failed: w.failed, Draw: w.draw, CantDraw: m.CantDraw != nil && m.CantDraw()}
+	prefs := playback.Preferences{Outputs: w.outputs, Quality: w.quality, Failed: w.failed, Draw: w.draw, CantDraw: m.CantDraw != nil && m.CantDraw()}
 	if item.Kind == media.Video {
 		s, ok := media.SoundNamed(info, w.sound)
 		if !ok { // or the file has changed since it was chosen

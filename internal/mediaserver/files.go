@@ -199,6 +199,9 @@ func clientName(r *http.Request) string {
 const (
 	CastPath    = "/cast/"
 	CastPicture = "art.jpg"
+	// CastPlaylist is for something that's converted to HLS. The parts that it
+	// lists are beside it.
+	CastPlaylist = "index.m3u8"
 )
 
 // Cast is something that a user plays on a device.
@@ -210,9 +213,10 @@ type Cast struct {
 	File    store.File
 	Info    *media.Info
 	// Plan says how to convert it, and Start from where. Without a plan, it's
-	// sent as it is.
+	// sent as it is. Job is the ID of the conversion.
 	Plan  *playback.Decision
 	Start time.Duration
+	Job   string
 	// Subtitle is the track of text that goes beside it, or nil.
 	Subtitle *media.Subtitle
 	// Profile is that of the device that it's for. It was told what kind of
@@ -244,6 +248,9 @@ func (c Cast) Request() transcode.Request {
 // devices go by it.
 func (c Cast) Name() string {
 	if c.Plan != nil {
+		if c.Plan.Container == media.HLS {
+			return CastPlaylist
+		}
 		return "converted" + media.Extension(c.Plan.Container)
 	}
 	return CastFile(c.File.Path)
@@ -260,11 +267,14 @@ func (s *Server) cast(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	openToPages(w.Header())
 	name := r.PathValue("name")
 	if name == c.Name() && c.Subtitle != nil && s.Subtitles != nil {
 		mentionCaption(w, r, s.urlsFor(r).base+CastPath+r.PathValue("token")+"/"+CastSubtitles)
 	}
 	switch {
+	case (name == c.Name() || hlsPart(name)) && c.Plan != nil && c.Plan.Container == media.HLS:
+		err = s.castHLS(w, r, c, name)
 	case name == c.Name() && c.Plan != nil:
 		s.play(w, r, c.Request(), c.Item.Duration, c.mimeType)
 	case name == c.Name():

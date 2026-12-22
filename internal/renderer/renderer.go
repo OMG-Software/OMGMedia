@@ -26,7 +26,7 @@ type Renderer interface {
 	// Capabilities says what the device can play, as far as it tells.
 	Capabilities(ctx context.Context) (playback.Capabilities, error)
 	// Load gives the device something to play, in place of whatever it has.
-	// Play then starts it.
+	// Play then starts it, though some devices don't wait for that.
 	Load(ctx context.Context, item Playable) error
 	// Play starts or resumes. That it returns only means that the device has
 	// accepted this: the state is Playing once there's a picture or sound.
@@ -53,13 +53,17 @@ type Info struct {
 	Model string // with its maker, and may be empty
 	Kind  Kind
 	Addr  netip.Addr // where it is, to work out which of our addresses it can reach
+	// SoundOnly means that it says it has no screen, like a speaker.
+	SoundOnly bool
 }
 
 // Kind is how a device is controlled.
 type Kind string
 
-// DLNA is a MediaRenderer, such as most TVs.
-const DLNA Kind = "dlna"
+const (
+	DLNA Kind = "dlna" // a MediaRenderer, such as most TVs
+	Cast Kind = "cast" // a Chromecast, or something with one built in
+)
 
 // Playable is an item in the form that a device can be given.
 type Playable struct {
@@ -78,8 +82,10 @@ type Playable struct {
 	Start time.Duration
 
 	// Subtitles is the URL of a file with the text to show, as SRT, or "". Its
-	// times count from Start.
-	Subtitles string
+	// times count from Start. WebVTT is the URL of the same in that form, for
+	// devices like browsers. Language is a BCP 47 tag, or "" if it isn't known.
+	Subtitles, WebVTT string
+	Language          string
 
 	Title       string
 	Artist      string

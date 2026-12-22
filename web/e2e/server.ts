@@ -45,19 +45,21 @@ interface Status {
   muted: boolean;
   fetches: number[] | null;
   subtitles: string; // the file it was given
+  uri: string;
 }
 
-/** A pretend TV, which only this machine can see. */
+/** A pretend TV or Chromecast, which only this machine can see. */
 export class TV {
   private child?: ChildProcess;
   private remote = '';
   constructor(
     private program: string,
     readonly name: string,
+    private args: string[] = [],
   ) {}
 
   async start() {
-    this.child = spawn(this.program, ['-name', this.name], { stdio: ['ignore', 'pipe', 'pipe'] });
+    this.child = spawn(this.program, ['-name', this.name, ...this.args], { stdio: ['ignore', 'pipe', 'pipe'] });
     this.remote = await said(this.child, /^(http:\S+)$/m);
   }
 
@@ -233,7 +235,13 @@ export async function seek(page: Page, share: number) {
   }).toPass({ timeout: 45_000 });
 }
 
-export const test = base.extend<{ server: Server; tv: TV; folder: string }, { media: Record<Kind, string>; tvProgram: string }>({
+async function borrow(tv: TV, use: (tv: TV) => Promise<void>) {
+  await tv.start();
+  await use(tv);
+  await tv.stop();
+}
+
+export const test = base.extend<{ server: Server; tv: TV; chromecast: TV; speaker: TV; folder: string }, { media: Record<Kind, string>; pretend: (program: 'faketv' | 'fakechromecast', ...args: string[]) => TV }>({
   media: [
     // eslint-disable-next-line no-empty-pattern -- Playwright insists on the braces
     async ({}, use) => {
@@ -251,24 +259,23 @@ export const test = base.extend<{ server: Server; tv: TV; folder: string }, { me
     },
     { scope: 'worker', timeout: 180_000 },
   ],
-  tvProgram: [
+  // Makes devices, which have yet to be started.
+  pretend: [
     // eslint-disable-next-line no-empty-pattern -- Playwright insists on the braces
     async ({}, use) => {
       const folder = mkdtempSync(join(tmpdir(), 'omgmedia-e2e-tv-'));
-      const program = join(folder, 'faketv');
-      execFileSync('go', ['build', '-o', program, './internal/fakerenderer/faketv'], { cwd: resolve('..'), stdio: 'inherit' });
-      await use(program);
+      const programs = ['./internal/fakerenderer/faketv', './internal/fakecast/fakechromecast'];
+      execFileSync('go', ['build', '-o', folder + '/', ...programs], { cwd: resolve('..'), stdio: 'inherit' });
+      let made = 0;
+      // Tests that run at the same time see each other's devices.
+      await use((program, ...args) => new TV(join(folder, program), `${args.length ? 'Speaker' : 'TV'} ${process.pid}-${++made}`, args));
       rmSync(folder, { recursive: true });
     },
     { scope: 'worker', timeout: 180_000 },
   ],
-  tv: async ({ tvProgram }, use, info) => {
-    // Tests that run at the same time see each other's TVs.
-    const tv = new TV(tvProgram, `TV ${info.testId.slice(-6)}-${info.retry}`);
-    await tv.start();
-    await use(tv);
-    await tv.stop();
-  },
+  tv: ({ pretend }, use) => borrow(pretend('faketv'), use),
+  chromecast: ({ pretend }, use) => borrow(pretend('fakechromecast'), use),
+  speaker: ({ pretend }, use) => borrow(pretend('fakechromecast', '-screen=false', '-model', 'Google Home Mini'), use),
   // For files that a test makes or changes.
   // eslint-disable-next-line no-empty-pattern -- Playwright insists on the braces
   folder: async ({}, use) => {

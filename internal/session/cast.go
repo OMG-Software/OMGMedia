@@ -271,7 +271,7 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 		// Start now, so that the device doesn't have to wait. From here on it
 		// can't go on with what it had, if that was converted as well.
 		ctx, cancel := context.WithTimeout(c.ctx, convertTime)
-		sent.Start, err = c.m.Convert(ctx, sent.Request())
+		sent.Job, sent.Start, err = c.m.Convert(ctx, sent.Request())
 		cancel()
 		if err != nil {
 			err = explainConversion(t.item.Title, plan, err)
@@ -287,9 +287,9 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 	if err != nil {
 		return err
 	}
-	file, picture, text := folder+sent.Name(), folder+mediaserver.CastPicture, ""
-	if sent.Subtitle != nil {
-		text = folder + mediaserver.CastSubtitles
+	file, picture, text, webVTT, language := folder+sent.Name(), folder+mediaserver.CastPicture, "", "", ""
+	if s := sent.Subtitle; s != nil {
+		text, webVTT, language = folder+mediaserver.CastSubtitles, folder+mediaserver.CastWebVTT, media.Language(s.Language)
 	}
 	if _, cover := info.CoverStream(); t.item.Kind != media.Video && !cover && f.Sidecar == "" && f.Picture == "" {
 		picture = ""
@@ -318,7 +318,7 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 	err = c.r.Load(c.ctx, renderer.Playable{
 		ID: c.loaded.id, URL: file, Picture: picture, Kind: t.item.Kind, Name: f.Path, Size: f.Size, Info: info, Duration: t.item.Duration,
 		Title: t.item.Title, Artist: t.item.Artist, AlbumArtist: t.item.AlbumArtist, Album: t.item.Album, Track: t.item.Track,
-		Plan: sent.Plan, Start: sent.Start, Subtitles: text,
+		Plan: sent.Plan, Start: sent.Start, Subtitles: text, WebVTT: webVTT, Language: language,
 	})
 	if err == nil {
 		err = c.r.Play(c.ctx)
@@ -353,7 +353,7 @@ func (s *Session) describe(plan playback.Decision) {
 func (c *cast) wish(item int64, failed bool) wish {
 	s := c.snapshot()
 	quality, _ := playback.QualityNamed(s.Quality)
-	w := wish{quality: quality, failed: failed, choice: c.choice, language: c.language, draw: s.DrawSubtitles}
+	w := wish{outputs: c.m.outputs(c.r), quality: quality, failed: failed, choice: c.choice, language: c.language, draw: s.DrawSubtitles}
 	if s.Item.ID == item {
 		w.subtitle, w.sound = c.subtitle, c.sound
 	}
@@ -394,7 +394,7 @@ func explainConversion(title string, plan playback.Decision, err error) error {
 // canTryAgain reports whether there's another way to send what the device has
 // failed to play.
 func (c *cast) canTryAgain() bool {
-	return !c.loaded.converted && !c.loaded.failed && len(c.m.Outputs) > 0
+	return !c.loaded.converted && !c.loaded.failed && len(c.m.outputs(c.r)) > 0
 }
 
 // reload loads the same item again, to go on from somewhere else or in another

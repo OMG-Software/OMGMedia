@@ -65,6 +65,9 @@ func purpose(r *http.Request) device.Purpose {
 	if r.Method == http.MethodPost || r.Method == "SUBSCRIBE" {
 		return device.Asking
 	}
+	if r.Method == http.MethodOptions && strings.HasPrefix(r.URL.Path, CastPath) {
+		return device.Fetching // which is what it asks about
+	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		for _, path := range []string{"/media/", "/converted/", "/art/", subtitlePath, CastPath} {
 			if strings.HasPrefix(r.URL.Path, path) {
