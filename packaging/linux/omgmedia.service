@@ -23,6 +23,8 @@ Restart=on-failure
 RestartSec=5
 # It stops ffmpeg itself.
 KillMode=mixed
+# If a damaged file makes ffmpeg use up the memory, only ffmpeg ends.
+OOMPolicy=continue
 
 # Libraries can be anywhere, home folders included, and ffmpeg uses the graphics
 # card. So neither is closed off.
@@ -34,6 +36,18 @@ ProtectKernelModules=true
 ProtectKernelTunables=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictSUIDSGID=true
+CapabilityBoundingSet=
+LockPersonality=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+# Instead of ProtectClock, PrivateDevices and MemoryDenyWriteExecute, which would
+# all take the graphics card away. This leaves out only what no driver needs.
+SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @raw-io @reboot @swap
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target

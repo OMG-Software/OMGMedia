@@ -35,6 +35,21 @@ VIAddVersionKey "LegalCopyright" "GPLv3"
   nsExec::Exec '${NETSH} show rule name="OMGMedia"'
   Pop $0
 !macroend
+; Puts nothing in $3 if the folder's name can be in a command. cmd puts something
+; else in place of what's between two %, even within quotes. Whoever can change
+; the settings of this user could otherwise add to what an administrator runs.
+!macro CheckFolder
+  !define ID ${__COUNTER__}
+  StrCpy $2 0
+  next_${ID}:
+    StrCpy $3 "$INSTDIR" 1 $2 ; one letter
+    IntOp $2 $2 + 1
+    StrCmp $3 "%" done_${ID}
+    StrCmp $3 '"' done_${ID}
+    StrCmp $3 "" 0 next_${ID}
+  done_${ID}:
+  !undef ID
+!macroend
 ; Runs commands as an administrator, once Windows has asked.
 !macro AsAdministrator COMMANDS
   ExecShellWait "runas" "$SYSDIR\cmd.exe" '/d /s /c "${COMMANDS}"' SW_HIDE
@@ -63,6 +78,9 @@ Section
   File "${FILES}/LICENSE.txt"
   File "${FILES}/THIRD-PARTY-LICENSES.txt"
   SetOutPath "$INSTDIR\docs"
+  File "${FILES}/docs/airplay.md"
+  File "${FILES}/docs/backup.md"
+  File "${FILES}/docs/container.md"
   File "${FILES}/docs/device-profiles.md"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -79,6 +97,11 @@ Section
   ; open what someone has closed.
   ReadRegStr $1 HKCU "Software\OMGMedia" "Firewall"
   StrCmp $1 "$INSTDIR" firewall_done
+    !insertmacro CheckFolder
+    StrCmp $3 "" firewall_ask
+      MessageBox MB_OK|MB_ICONINFORMATION "The folder's name has a % in it, so the firewall has to be opened by hand. Windows also asks when OMGMedia first starts." /SD IDOK
+      Goto firewall_done
+    firewall_ask:
     WriteRegStr HKCU "Software\OMGMedia" "Firewall" "$INSTDIR"
     MessageBox MB_YESNO|MB_ICONQUESTION "Should TVs, phones and other computers on private networks be able to reach OMGMedia?$\r$\n$\r$\nThis opens Windows' firewall for it, at TCP ports 8080 and 8200, and UDP ports 1900, 5353 and 8200. Windows asks for permission next." /SD IDYES IDNO firewall_done
     DetailPrint "Opening the firewall"
@@ -111,11 +134,17 @@ Section "Uninstall"
     SetErrorLevel 2
     Abort
   !insertmacro FindRules
-  StrCmp $0 0 0 +2
-    !insertmacro AsAdministrator '${NETSH} delete rule ${RULE}'
+  StrCmp $0 0 0 firewall_closed
+    !insertmacro CheckFolder
+    StrCmp $3 "" 0 firewall_closed
+      !insertmacro AsAdministrator '${NETSH} delete rule ${RULE}'
+  firewall_closed:
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\THIRD-PARTY-LICENSES.txt"
+  Delete "$INSTDIR\docs\airplay.md"
+  Delete "$INSTDIR\docs\backup.md"
+  Delete "$INSTDIR\docs\container.md"
   Delete "$INSTDIR\docs\device-profiles.md"
   RMDir "$INSTDIR\docs"
   Delete "$INSTDIR\uninstall.exe"
