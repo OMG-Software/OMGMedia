@@ -39,7 +39,7 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D4 | Changing files on disk | **Open.** Libraries are read-only unless write access is enabled for that library | Rename and delete bugs destroy user data | M8 |
 | D5 | Libraries visible over DLNA | Explicit choice when a library is created | DLNA has no login, so shared means visible to the whole LAN | M4 |
 | D6 | Online metadata (film posters, album data) | **Open.** Not included; use embedded tags and local artwork | Sends library contents to third parties and needs API keys | After M8 |
-| D7 | Project licence | **Open.** | Affects dependency choices | Before release |
+| D7 | Project licence | GPLv3 | Chosen by the owner; matches TheWatcher and Merovingian. Dependencies must be compatible, as MIT, BSD and Apache 2.0 are | Settled |
 | D8 | Database | SQLite through `modernc.org/sqlite` | No separate service, no CGo, simple cross-compiling. FTS5 confirmed by a test | Settled |
 | D9 | Transcoder | External `ffmpeg` and `ffprobe` processes | A crash can't take the server down | Settled |
 | D10 | SSDP | Our own `internal/ssdp` | Needs a per-interface `LOCATION`, response jitter and injectable clocks and sockets | Settled |

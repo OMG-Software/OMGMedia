@@ -154,7 +154,7 @@ Response headers: `contentFeatures.dlna.org` (when asked with `getcontentFeature
 - After changing how files are probed or described, raise `scanVersion` in `internal/library`, or existing libraries keep the old results.
 - Add a setting by adding one entry to `settings` in `internal/config`. Its file key, environment variable and flag all follow from that.
 - Long-lived parts of the server are `lifecycle.Task`s started in `serve`. Start child processes with `lifecycle.Command`, never `exec.Command`, so they stop within the 10 s limit.
-- Standard library first. A new dependency needs a reason in the change description and a compatible licence.
+- Standard library first. A new dependency needs a reason in the change description and a licence compatible with GPLv3, which this project uses.
 - No CGo. The result is one static binary with the web UI embedded; ffmpeg and ffprobe are external.
 - Pass `context.Context` first. Every goroutine needs an owner that stops it.
 - Wrap errors with `%w` and useful context. Log with `log/slog`, once, where the error is handled.
