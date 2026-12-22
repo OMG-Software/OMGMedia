@@ -250,12 +250,13 @@ func (m *Manager) Move(ctx context.Context, user string, itemID int64, t Target)
 			home = folder
 		}
 		if t.Name != nil && *t.Name != stem(name) {
+			// The extension would make an empty name look like a hidden one.
+			if *t.Name == "" || strings.HasSuffix(*t.Name, " ") {
+				return errBlank
+			}
 			name = *t.Name + path.Ext(name)
 			if err := checkName(name); err != nil {
 				return err
-			}
-			if *t.Name == "" || strings.HasSuffix(*t.Name, " ") {
-				return refuse(Invalid, "A name can't be empty, or start or end with a space.")
 			}
 		}
 		to := path.Join(home, name)

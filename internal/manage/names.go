@@ -14,13 +14,15 @@ const (
 	maxFolder = 1024
 )
 
+var errBlank = refuse(Invalid, "A name can't be empty, or start or end with a space.")
+
 // checkName checks a name that a user gave a file or a folder. It has to work
 // everywhere that the drive may be used from, and so on Windows too. The error
 // is for people.
 func checkName(name string) error {
 	switch {
 	case name == "" || strings.TrimSpace(name) != name:
-		return refuse(Invalid, "A name can't be empty, or start or end with a space.")
+		return errBlank
 	case !utf8.ValidString(name) || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }):
 		return refuse(Invalid, "A name can only have characters that can be seen.")
 	case strings.ContainsAny(name, `/\:*?"<>|`):

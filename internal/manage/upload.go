@@ -101,10 +101,8 @@ func (m *Manager) Start(ctx context.Context, u store.Upload) (store.Upload, erro
 		case u.Size > m.MaxUpload, !isMedia && u.Size > maxSubtitleSize:
 			return refuse(TooLarge, "That file is too large to upload.")
 		}
-		if there, err := p.taken(path.Join(folder, u.Name)); err != nil {
+		if err := p.vacant(folder, u.Name); err != nil {
 			return err
-		} else if there {
-			return errTaken(u.Name)
 		}
 		all, err := m.Store.Uploads(ctx)
 		if err != nil {
@@ -133,17 +131,34 @@ func errTaken(name string) error {
 	return refuse(Taken, "There's already something called “%s” there.", printable(name))
 }
 
-// taken reports whether a name can't be used, also if it only differs in case
-// on a drive that ignores that.
-func (p *place) taken(name string) (bool, error) {
-	_, err := p.root.Lstat(name)
+// vacant fails if a new file can't have this name in a folder, which needn't be
+// there yet. On a drive that ignores case, that also goes for a name that only
+// differs in case.
+func (p *place) vacant(folder, name string) error {
+	// Lstat follows links on the way, and one could lead out of the library.
+	for i, r := range folder + "/" {
+		if r != '/' || folder == "." {
+			continue
+		}
+		stat, err := p.root.Lstat(folder[:i])
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !stat.IsDir() {
+			return errNoFolder(folder[:i])
+		}
+	}
+	_, err := p.root.Lstat(path.Join(folder, name))
 	if err == nil {
-		return true, nil
+		return errTaken(name)
 	}
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return false, nil
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	return false, err
+	return err
 }
 
 func (p *place) roomFor(size int64) error {
@@ -377,10 +392,8 @@ func (m *Manager) check(ctx context.Context, u store.Upload) (c checked, err err
 
 func (m *Manager) add(ctx context.Context, p *place, u store.Upload, user string, ready checked) (itemID int64, err error) {
 	to := path.Join(u.Folder, u.Name)
-	if there, err := p.taken(to); err != nil {
+	if err := p.vacant(u.Folder, u.Name); err != nil {
 		return 0, err
-	} else if there {
-		return 0, errTaken(u.Name)
 	}
 	c := store.Change{LibraryID: p.lib.ID, Action: store.Add, Moves: []store.Move{{From: partial(u), To: to}}, Ref: u.ID, User: user}
 	var file store.ScannedFile

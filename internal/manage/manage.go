@@ -379,10 +379,14 @@ func (p *place) makeFolder(folder string) (made []string, err error) {
 			return made, err
 		}
 		if !p.isFolder(part) {
-			return made, refuse(Taken, "“%s” isn't a folder.", printable(path.Base(part)))
+			return made, errNoFolder(part)
 		}
 	}
 	return made, nil
+}
+
+func errNoFolder(name string) error {
+	return refuse(Taken, "“%s” isn't a folder.", printable(path.Base(name)))
 }
 
 // removeFolders removes folders that are empty, innermost first, and leaves

@@ -330,6 +330,11 @@ func TestMoveIsRefused(t *testing.T) {
 		what := fmt.Sprintf("%q %q", *cmpOr(tt.to.Folder), *cmpOr(tt.to.Name))
 		f.wantKind(what, f.Move(t.Context(), "Jo", a, tt.to), tt.kind)
 	}
+	for _, name := range []string{"", " ", "x "} {
+		if err := f.Move(t.Context(), "Jo", a, Target{Name: &name}); err == nil || !strings.Contains(err.Error(), "can't be empty") {
+			t.Errorf("renaming to %q says: %v", name, err)
+		}
+	}
 	f.wantTree(want)
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Errorf("something got out: %v", entries)

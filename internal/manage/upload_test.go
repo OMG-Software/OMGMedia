@@ -104,6 +104,9 @@ func (*failing) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 func TestUploadIsRefused(t *testing.T) {
 	f := newFixture(t, media.Videos, "a.mkv", "a.b/x.mkv")
 	f.MaxUpload = 1000
+	outside := t.TempDir()
+	f.must(os.Symlink(outside, filepath.Join(f.root, "out")))
+	f.must(os.Symlink("a.b", filepath.Join(f.root, "inner")))
 	for _, tt := range []struct {
 		folder, name string
 		size         int64
@@ -112,6 +115,7 @@ func TestUploadIsRefused(t *testing.T) {
 		{"", "a.mkv", 1, Taken}, {"", "a.exe", 1, Invalid}, {"", "a.mp3", 1, Invalid}, {"", "a.m3u8", 1, Invalid}, {"", "a", 1, Invalid},
 		{"", "../b.mkv", 1, Invalid}, {"", ".b.mkv", 1, Invalid}, {"..", "b.mkv", 1, Invalid}, {".omgmedia/trash", "b.mkv", 1, Invalid},
 		{"", "b.mkv", 0, Invalid}, {"", "b.mkv", -1, Invalid}, {"", "b.mkv", 1001, TooLarge}, {"", "nul.mkv", 1, Invalid},
+		{"out", "b.mkv", 1, Taken}, {"out/deeper", "b.mkv", 1, Taken}, {"inner", "b.mkv", 1, Taken}, {"a.mkv", "b.mkv", 1, Taken},
 	} {
 		_, err := f.Start(t.Context(), store.Upload{LibraryID: f.lib.ID, Folder: tt.folder, Name: tt.name, Size: tt.size})
 		f.wantKind(tt.folder+"/"+tt.name, err, tt.kind)
@@ -121,6 +125,20 @@ func TestUploadIsRefused(t *testing.T) {
 	f.wantKind("no room", err, NoSpace)
 	if all, err := f.Store.Uploads(t.Context()); err != nil || len(all) != 0 {
 		t.Errorf("uploads: %v, %v", all, err)
+	}
+}
+
+// The folder can be swapped for a link while the file arrives.
+func TestFinishingInALink(t *testing.T) {
+	f := newFixture(t, media.Videos, "a.mkv", "dir/x.mkv")
+	outside := t.TempDir()
+	u := f.send("dir/b.mkv", "hello")
+	f.must(os.RemoveAll(filepath.Join(f.root, "dir")))
+	f.must(os.Symlink(outside, filepath.Join(f.root, "dir")))
+	_, err := f.Finish(t.Context(), "Jo", u.ID, "")
+	f.wantKind("finish in a link", err, Taken)
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("something got out: %v", entries)
 	}
 }
 
