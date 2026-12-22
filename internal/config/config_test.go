@@ -51,6 +51,7 @@ func TestDefaults(t *testing.T) {
 		FFmpeg:  "ffmpeg",
 		Artwork: Artwork{CacheSize: 512 << 20},
 		Web:     Web{Listen: ":8080"},
+		DLNA:    DLNA{Enabled: true, Listen: ":8200"},
 		Library: Library{RescanInterval: time.Hour},
 		Log:     Log{Level: slog.LevelInfo, Format: "text"},
 	}
@@ -130,6 +131,10 @@ func TestErrorsNameTheKeyAndSource(t *testing.T) {
 		{name: "list of numbers", file: "web.allowed_hosts = [1]", want: []string{"web.allowed_hosts", "config.toml"}},
 		{name: "not a host", file: "web.allowed_hosts = ['http://media.example']", want: []string{"web.allowed_hosts", "http://media.example"}},
 		{name: "no port", args: []string{"-web-listen", "localhost"}, want: []string{"web.listen", "localhost"}},
+		{name: "no DLNA port", args: []string{"-dlna-listen", "192.168.1.5"}, want: []string{"dlna.listen", "192.168.1.5"}},
+		{name: "not yes or no", file: "dlna.enabled = 1", want: []string{"dlna.enabled", "true or false"}},
+		{name: "long name", args: []string{"-dlna-name", strings.Repeat("x", 64)}, want: []string{"dlna.name", "63"}},
+		{name: "empty interface", args: []string{"-dlna-interfaces", "eth0,"}, want: []string{"dlna.interfaces"}},
 		{name: "half of TLS", file: "web.tls_cert = 'x.pem'", want: []string{"web.tls_cert", "web.tls_key"}},
 		{name: "tiny cache", args: []string{"-artwork-cache-mb", "0"}, want: []string{"artwork.cache_mb"}},
 		{name: "unknown key", file: "[log]\nlevle = 'info'", want: []string{"log.levle", "unknown setting"}},
@@ -176,6 +181,19 @@ func TestAllowedHosts(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(cfg.Web.AllowedHosts, want) {
 			t.Errorf("%v: got %v, %v", args, cfg.Web.AllowedHosts, err)
 		}
+	}
+}
+
+func TestDLNA(t *testing.T) {
+	want := DLNA{Listen: "10.0.0.2:8200", Name: "Living room 📺", Interfaces: []string{"eth0", "wlan0"}}
+	cfg, err := load(t, []string{"-config", writeFile(t, `[dlna]
+enabled = false
+listen = "10.0.0.2:8200"
+name = " Living room 📺 "
+interfaces = ["eth0", "wlan0"]
+`)}, nil)
+	if err != nil || !reflect.DeepEqual(cfg.DLNA, want) {
+		t.Errorf("got %+v, %v", cfg.DLNA, err)
 	}
 }
 

@@ -1,0 +1,23 @@
+<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:dlna="urn:schemas-dlna-org:metadata-1-0/">
+<container id="l1" parentID="0" restricted="1">
+<dc:title>Films &amp; "Series" &lt;new&gt;</dc:title>
+<upnp:storageUsed>-1</upnp:storageUsed>
+<upnp:class>object.container.storageFolder</upnp:class>
+</container>
+<container id="c4" parentID="l1" restricted="1">
+<dc:title>Björk's album</dc:title>
+<upnp:class>object.container.album.musicAlbum</upnp:class>
+</container>
+<item id="i7" parentID="c9" restricted="1">
+<dc:title>عربي עברית</dc:title>
+<upnp:class>object.item.videoItem</upnp:class>
+</item>
+<item id="i8" parentID="c9" restricted="1">
+<dc:title>Emoji 🎬👨‍👩‍👧</dc:title>
+<upnp:class>object.item.audioItem.musicTrack</upnp:class>
+</item>
+<item id="i9" parentID="c9" restricted="1">
+<dc:title>bad��� text�</dc:title>
+<upnp:class>object.item.imageItem.photo</upnp:class>
+</item>
+</DIDL-Lite>

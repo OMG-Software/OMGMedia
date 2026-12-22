@@ -31,10 +31,16 @@ type Library struct {
 
 // AddLibrary saves a new library and returns it with its ID.
 func (s *Store) AddLibrary(ctx context.Context, l Library) (Library, error) {
-	err := s.db.QueryRowContext(ctx,
-		`INSERT INTO libraries (name, kind, root, writable, dlna_visible) VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT DO NOTHING RETURNING id`,
-		l.Name, l.Kind, l.Root, l.Writable, l.DLNAVisible).Scan(&l.ID)
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx,
+			`INSERT INTO libraries (name, kind, root, writable, dlna_visible) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT DO NOTHING RETURNING id`,
+			l.Name, l.Kind, l.Root, l.Writable, l.DLNAVisible).Scan(&l.ID)
+		if err != nil {
+			return err
+		}
+		return sharedChanged(ctx, tx, l.ID)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return Library{}, fmt.Errorf("%w: a %s library of %s", ErrExists, l.Kind, l.Root)
 	}
@@ -59,8 +65,16 @@ func (s *Store) Library(ctx context.Context, id int64) (Library, error) {
 
 // UpdateLibrary changes a library's name and sharing.
 func (s *Store) UpdateLibrary(ctx context.Context, l Library) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE libraries SET name = ?, dlna_visible = ? WHERE id = ?`, l.Name, l.DLNAVisible, l.ID)
-	return err
+	return s.write(ctx, func(tx *sql.Tx) error {
+		// Devices need to know if it's shared either before or after.
+		if err := sharedChanged(ctx, tx, l.ID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE libraries SET name = ?, dlna_visible = ? WHERE id = ?`, l.Name, l.DLNAVisible, l.ID); err != nil {
+			return err
+		}
+		return sharedChanged(ctx, tx, l.ID)
+	})
 }
 
 // DeleteLibrary forgets a library and everything known about its files,
@@ -68,6 +82,9 @@ func (s *Store) UpdateLibrary(ctx context.Context, l Library) error {
 // may be running.
 func (s *Store) DeleteLibrary(ctx context.Context, id int64) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
+		if err := sharedChanged(ctx, tx, id); err != nil {
+			return err
+		}
 		for _, stmt := range []string{
 			`DELETE FROM items_fts WHERE rowid IN (SELECT id FROM items WHERE library_id = ?)`,
 			`DELETE FROM files WHERE library_id = ?`,
@@ -125,11 +142,19 @@ const itemColumns = `i.id, i.library_id, i.kind, i.title, i.sort_title, i.artist
 func scanItem(rows *sql.Rows, i *Item) error {
 	var taken sql.NullString
 	var ms int64
-	err := rows.Scan(&i.ID, &i.LibraryID, &i.Kind, &i.Title, &i.SortTitle, &i.Artist, &i.AlbumArtist, &i.Album,
-		&i.Disc, &i.Track, &i.Series, &i.Season, &i.Episode, &i.Year, &taken, &ms)
-	if err != nil {
+	if err := rows.Scan(i.dest(&taken, &ms)...); err != nil {
 		return err
 	}
+	return i.finish(taken, ms)
+}
+
+// dest returns where to scan itemColumns to. Call finish afterwards.
+func (i *Item) dest(taken *sql.NullString, ms *int64) []any {
+	return []any{&i.ID, &i.LibraryID, &i.Kind, &i.Title, &i.SortTitle, &i.Artist, &i.AlbumArtist, &i.Album,
+		&i.Disc, &i.Track, &i.Series, &i.Season, &i.Episode, &i.Year, taken, ms}
+}
+
+func (i *Item) finish(taken sql.NullString, ms int64) (err error) {
 	i.Duration = time.Duration(ms) * time.Millisecond
 	if taken.Valid {
 		i.Taken, err = time.Parse(takenLayout, taken.String)
@@ -227,13 +252,17 @@ func (s *Store) Ancestors(ctx context.Context, id int64) ([]Container, error) {
 // Representatives returns a few playable items from a container, at any
 // depth, that could provide a picture for it.
 func (s *Store) Representatives(ctx context.Context, containerID int64) ([]int64, error) {
+	return representatives(ctx, s.db, "visible_items", containerID)
+}
+
+func representatives(ctx context.Context, db *sql.DB, view string, containerID int64) ([]int64, error) {
 	const enough = 4
-	return query(ctx, s.db, func(rows *sql.Rows, id *int64) error { return rows.Scan(id) }, `
+	return query(ctx, db, func(rows *sql.Rows, id *int64) error { return rows.Scan(id) }, `
 		WITH RECURSIVE inside (inside_id) AS (
 			SELECT ?
 			UNION ALL
 			SELECT id FROM containers JOIN inside ON parent_id = inside_id)
-		SELECT v.id FROM inside JOIN container_items ci ON ci.container_id = inside_id JOIN visible_items v ON v.id = ci.item_id
+		SELECT v.id FROM inside JOIN container_items ci ON ci.container_id = inside_id JOIN `+view+` v ON v.id = ci.item_id
 		ORDER BY ci.position, v.sort_title, v.id LIMIT ?`, containerID, enough)
 }
 
@@ -334,8 +363,12 @@ func (s *Store) ItemFile(ctx context.Context, itemID int64) (File, *media.Info, 
 
 // FileInfo returns what probing a file found, or nil if it was unreadable.
 func (s *Store) FileInfo(ctx context.Context, fileID int64) (*media.Info, error) {
+	return fileInfo(ctx, s.db, fileID)
+}
+
+func fileInfo(ctx context.Context, db *sql.DB, fileID int64) (*media.Info, error) {
 	var data sql.NullString
-	if err := s.db.QueryRowContext(ctx, `SELECT info FROM files WHERE id = ?`, fileID).Scan(&data); err != nil || !data.Valid {
+	if err := db.QueryRowContext(ctx, `SELECT info FROM files WHERE id = ?`, fileID).Scan(&data); err != nil || !data.Valid {
 		return nil, err
 	}
 	var info media.Info

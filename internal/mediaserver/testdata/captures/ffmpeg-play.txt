@@ -1,0 +1,8 @@
+GET /media/i10.mp4 HTTP/1.1
+User-Agent: Lavf/63.1.103
+Accept: */*
+Range: bytes=0-
+Connection: close
+Host: 127.0.0.1:8200
+Icy-MetaData: 1
+

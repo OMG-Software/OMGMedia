@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0" xmlns:dlna="urn:schemas-dlna-org:device-1-0">
+<specVersion>
+<major>1</major>
+<minor>0</minor>
+</specVersion>
+<device>
+<deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
+<friendlyName>Jo's &lt;TV&gt; &amp; more</friendlyName>
+<manufacturer>M</manufacturer>
+<manufacturerURL>http://m.example/</manufacturerURL>
+<modelDescription>D</modelDescription>
+<modelName>Model</modelName>
+<modelURL>http://m.example/m</modelURL>
+<UDN>uuid:00112233-4455-6677-8899-aabbccddeeff</UDN>
+<dlna:X_DLNADOC>DMS-1.50</dlna:X_DLNADOC>
+<iconList>
+<icon>
+<mimetype>image/png</mimetype>
+<width>48</width>
+<height>48</height>
+<depth>24</depth>
+<url>/icon.png</url>
+</icon>
+</iconList>
+<serviceList>
+<service>
+<serviceType>urn:schemas-upnp-org:service:Echo:1</serviceType>
+<serviceId>urn:upnp-org:serviceId:Echo</serviceId>
+<SCPDURL>/Echo/description.xml</SCPDURL>
+<controlURL>/Echo/control</controlURL>
+<eventSubURL>/Echo/events</eventSubURL>
+</service>
+</serviceList>
+</device>
+</root>

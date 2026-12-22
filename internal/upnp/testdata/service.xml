@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<scpd xmlns="urn:schemas-upnp-org:service-1-0">
+<specVersion>
+<major>1</major>
+<minor>0</minor>
+</specVersion>
+<actionList>
+<action>
+<name>Say</name>
+<argumentList>
+<argument>
+<name>What</name>
+<direction>in</direction>
+<relatedStateVariable>Text</relatedStateVariable>
+</argument>
+<argument>
+<name>Times</name>
+<direction>in</direction>
+<relatedStateVariable>Count</relatedStateVariable>
+</argument>
+<argument>
+<name>How</name>
+<direction>in</direction>
+<relatedStateVariable>Mode</relatedStateVariable>
+</argument>
+<argument>
+<name>Said</name>
+<direction>out</direction>
+<relatedStateVariable>Text</relatedStateVariable>
+</argument>
+<argument>
+<name>Total</name>
+<direction>out</direction>
+<relatedStateVariable>Count</relatedStateVariable>
+</argument>
+</argumentList>
+</action>
+</actionList>
+<serviceStateTable>
+<stateVariable sendEvents="no">
+<name>Text</name>
+<dataType>string</dataType>
+</stateVariable>
+<stateVariable sendEvents="yes">
+<name>Count</name>
+<dataType>ui4</dataType>
+</stateVariable>
+<stateVariable sendEvents="no">
+<name>Mode</name>
+<dataType>string</dataType>
+<allowedValueList>
+<allowedValue>Loud</allowedValue>
+<allowedValue>Quiet</allowedValue>
+</allowedValueList>
+</stateVariable>
+</serviceStateTable>
+</scpd>

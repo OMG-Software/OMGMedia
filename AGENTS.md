@@ -2,7 +2,7 @@
 
 A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs.
 
-**Status: M0 (foundations), M1 (library), M2 (API and streaming) and M3 (web UI) are built.** You can set up the server, browse libraries and play files the browser supports. There is no DLNA yet. The next step is M4 (DLNA server) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
+**Status: M0 (foundations), M1 (library), M2 (API and streaming), M3 (web UI) and M4 (DLNA server) are built.** You can set up the server, browse libraries, play files the browser supports, and find and play shared libraries from DLNA software. No real TV has been tried. The next step is M5 (Play to) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
 
 ## Before you start work
 
@@ -29,6 +29,8 @@ To try the server, add a library, then start it:
 go run ./cmd/omgmedia -data-dir .dev library add -kind videos -dlna no testdata/media
 ```
 
+Starting it also announces it to every device on the network. To keep an experiment to this machine, add `-dlna-listen 127.0.0.1:8200`, or `-dlna-enabled false`. Tests must always do one of these. To try discovery between machines, use a private network: `unshare -rn` and a `veth` pair.
+
 The web UI and API are on `:8080`. A plain `go run` or `go build` includes the web UI only if `make web` has been run. Creating the first account from another machine needs the `setup_code` in the log.
 
 `make check` needs Node, a C compiler for the race detector, and ffmpeg for the sample test, which is skipped without it except in CI.
@@ -48,11 +50,13 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 
 - **Two listeners.** Web (`:8080`) needs a login. DLNA (`:8200`) is plain HTTP, LAN only, with no login. Never put admin routes, API routes or permissive CORS on the DLNA listener.
 - **Every API route needs a login** unless `api.Handler` lists it as public. Changes need the admin role, apart from a user's own password and progress. Add new routes to `TestWhoMayDoWhat`.
+- **Devices only see `store.Shared`.** `internal/mediaserver` must never be given a `*store.Store`. Every query in `Shared` goes through the `shared_items` and `shared_containers` views, so guessing an ID finds nothing.
+- **Say when shared things change.** A write that alters what devices can see must call `sharedChanged` in the same transaction. It raises `SystemUpdateID`.
 - **One decision point.** Only `playback.Decide` chooses between direct play, remux and transcode. It does no I/O. Don't add format checks elsewhere.
 - **Workarounds are data.** Device-specific behaviour goes in a device profile, never `if samsung` in a handler.
 - **Protocol stays at the edge.** Sessions and the API use the `renderer.Renderer` interface and never see SOAP or DIDL-Lite.
 - **The server owns cast sessions and queues.** They must continue when every browser is closed.
-- **Object IDs are database keys, never paths.** TVs cache them, so they survive renames, rescans and restarts. The device UUID is persistent too.
+- **Object IDs are database keys, never paths.** TVs cache them, so they survive renames, rescans and restarts. Never change what a DLNA object ID means; `objectID` in `internal/mediaserver` lists them. The device UUID is persistent too.
 - **User metadata edits live in `metadata_overrides`.** A scan must never overwrite them.
 
 ## Safety rules
@@ -65,20 +69,21 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - Treat everything from the network as hostile, LAN included: SSDP packets, `LOCATION` URLs, SOAP bodies, device descriptions, event callbacks. Cap sizes, set timeouts, and only contact LAN addresses.
 - Accept a GENA callback only if it points back to the subscriber's own LAN address (CallStranger, CVE-2020-12695).
 - Media URLs for casting are signed and expire. Never log the full URL.
-- Read items for users and devices through the `visible_items` view, which leaves out missing and unreadable files.
+- Read items for users through the `visible_items` view, which leaves out missing and unreadable files.
+- The DLNA listener answers only local addresses, and only a `Host` that is an IP address or our own name. The second stops websites from reaching it through a visitor's browser.
 - Libraries with `dlna_visible` off must not appear in `Browse`, `Search`, artwork or direct URLs on the DLNA listener.
 - Don't commit copyrighted media. Remove serial numbers, UUIDs and private addresses from device captures.
 
 ## Protocol data
 
-Values marked † were checked against the [async_upnp_client source](https://github.com/StevenLooman/async_upnp_client/blob/development/async_upnp_client/profiles/dlna.py). The rest are from general knowledge: confirm them against the UPnP specs or a real device when you implement them.
+Values marked † were checked against the [async_upnp_client source](https://github.com/StevenLooman/async_upnp_client/blob/development/async_upnp_client/profiles/dlna.py). Those marked ‡ were checked against the UPnP specifications (Device Architecture 1.0, ContentDirectory:1 and ConnectionManager:1), and those marked § against the source of MiniDLNA or Gerbera. The rest are from general knowledge: confirm them when you implement them. None has been checked against a real TV.
 
 ### Discovery (SSDP)
 
 - Multicast `239.255.255.250`, UDP port `1900`.
-- Announce as UPnP 1.0 with `CACHE-CONTROL: max-age=1800`; repeat `ssdp:alive` well before half that time, and send `ssdp:byebye` on shutdown.
-- Announce each of: `upnp:rootdevice`, `uuid:<id>`, the device type, and every service type.
-- Reply to `M-SEARCH` by unicast after a random delay of up to `MX` seconds. Echo the requested `ST`. Include an empty `EXT:` header.
+- Announce as UPnP 1.0 with `CACHE-CONTROL: max-age=1800`; repeat `ssdp:alive` well before half that time, and send `ssdp:byebye` on shutdown. ‡
+- Announce each of: `upnp:rootdevice`, `uuid:<id>`, the device type, and every service type. ‡
+- Reply to `M-SEARCH` by unicast after a random delay of up to `MX` seconds. Echo the requested `ST`. Include an empty `EXT:` header. Ignore a search without `MX`. ‡
 - `LOCATION` must use the address of the interface the packet leaves by.
 
 ### Types
@@ -95,10 +100,12 @@ Values marked † were checked against the [async_upnp_client source](https://gi
 
 ### ContentDirectory
 
-- Root object ID is `0`; its parent is `-1`.
-- `RequestedCount=0` means all results. Always return a correct `TotalMatches`.
+- Root object ID is `0`; its parent is `-1`. ‡
+- `RequestedCount=0` means all results. Always return a correct `TotalMatches`. ‡
+- `dc:title` comes first in an object. A `storageFolder` must have `upnp:storageUsed`, where `-1` is unknown. ‡
+- `res@bitrate` is in bytes a second, whatever its name suggests. ‡
 - `Result` is DIDL-Lite XML escaped as text inside the SOAP response.
-- Errors use HTTP 500 with a `UPnPError` body: `401` invalid action, `402` invalid arguments, `701` no such object, `709` bad sort, `720` can't process.
+- Errors use HTTP 500 with a `UPnPError` body: `401` invalid action, `402` invalid arguments, `501` failed, `701` no such object, `708` bad search, `709` bad sort, `710` no such container, `720` can't process. ‡
 
 ### Media metadata
 
@@ -118,7 +125,9 @@ Audio and video use flags `01700000`: streaming (`01000000`), background (`00400
 | Original file | `01` | `0` | Yes |
 | Live transcode | `10` | `1` | No; seek with `TimeSeekRange.dlna.org: npt=…` |
 
-Response headers: `contentFeatures.dlna.org` (when asked with `getcontentFeatures.dlna.org: 1`) and `transferMode.dlna.org` (`Streaming`, `Interactive` or `Background`).
+Response headers: `contentFeatures.dlna.org` (required when asked with `getcontentFeatures.dlna.org: 1`; we always send it, as MiniDLNA does §) and `transferMode.dlna.org` (`Streaming`, `Interactive` or `Background`).
+
+Answer `406` to a transfer mode that doesn't suit the file, and to `TimeSeekRange.dlna.org` without `Range` on an original. §
 
 ### Controlling a renderer
 
@@ -131,15 +140,17 @@ Response headers: `contentFeatures.dlna.org` (when asked with `getcontentFeature
 
 ### Events (GENA)
 
-- `SUBSCRIBE` with `CALLBACK`, `NT: upnp:event` and `TIMEOUT: Second-1800`. Renew with only `SID` and `TIMEOUT`.
-- Send the full state as the first event with `SEQ: 0`. After the maximum, `SEQ` wraps to `1`.
+- `SUBSCRIBE` with `CALLBACK`, `NT: upnp:event` and `TIMEOUT: Second-1800`. Renew with only `SID` and `TIMEOUT`. ‡
+- Send the full state as the first event with `SEQ: 0`, after the reply to `SUBSCRIBE`. After the maximum, `SEQ` wraps to `1`. ‡
+- Answer `400` if `SID` comes with `NT` or `CALLBACK`, and `412` if `CALLBACK`, `NT` or `SID` is missing or wrong. ‡
 
 ## Go traps in this project
 
 - `Header.Set` changes case: `contentFeatures.dlna.org` becomes `Contentfeatures.dlna.org`, and some devices are case-sensitive. Assign to the map directly: `w.Header()["contentFeatures.dlna.org"] = []string{v}`. Reading with `Header.Get` works for incoming headers.
-- `encoding/xml` rewrites namespace prefixes, and TVs often expect the usual `dc:`, `upnp:` and `s:`. Use literal prefixes in struct tags for output, and compare with golden files.
+- `encoding/xml` rewrites namespace prefixes, and TVs often expect the usual `dc:`, `upnp:` and `s:`. It also writes quotes as `&#34;`, which simple parsers may not know. `internal/upnp` has its own writer for output; compare it with golden files (`go test ./internal/upnp ./internal/mediaserver -update`). Reading with `encoding/xml` is fine.
 - Don't set `WriteTimeout` on a server that streams media. Set `ReadHeaderTimeout`, and use `http.ResponseController` for per-write deadlines.
 - A write deadline stays on the connection after the handler returns. Clear it, or it can cut off the next film.
+- A read deadline that passes while a handler runs cancels the request. Clear it once the body has been read.
 - Use `http.ServeContent` for files. Set `Content-Type` yourself, since system MIME tables differ.
 - A closed connection must cancel its ffmpeg process and wait for it to exit.
 - `HEAD` on a transcode URL must never start ffmpeg.

@@ -102,7 +102,7 @@ func (s *Store) Reconcile(ctx context.Context, libraryID int64, r Reconcile, now
 				return err
 			}
 		}
-		return nil
+		return sharedChanged(ctx, tx, libraryID)
 	})
 }
 
@@ -117,7 +117,7 @@ func (s *Store) SaveScanned(ctx context.Context, libraryID int64, files []Scanne
 				return err
 			}
 		}
-		return nil
+		return sharedChanged(ctx, tx, libraryID)
 	})
 }
 
@@ -234,13 +234,19 @@ func saveItem(ctx context.Context, tx *sql.Tx, libraryID, id int64, d *Descripti
 // once at the end of a scan.
 func (s *Store) Prune(ctx context.Context, libraryID int64) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `
+		pruned, err := tx.ExecContext(ctx, `
 			WITH RECURSIVE used (id) AS (
 				SELECT container_id FROM container_items JOIN containers ON id = container_id WHERE library_id = ?1
 				UNION
 				SELECT parent_id FROM containers JOIN used USING (id) WHERE parent_id IS NOT NULL
 			)
 			DELETE FROM containers WHERE library_id = ?1 AND id NOT IN used`, libraryID)
-		return err
+		if err != nil {
+			return err
+		}
+		if n, err := pruned.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		return sharedChanged(ctx, tx, libraryID)
 	})
 }

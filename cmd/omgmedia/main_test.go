@@ -34,7 +34,7 @@ func TestSignalsStopTheServer(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-data-dir", dataDir, "-log-format", "json")
 			// Nothing is scanned, so any program will do.
 			cmd.Env = append(os.Environ(), "OMGMEDIA_TEST_RUN_MAIN=1", "XDG_CONFIG_HOME="+t.TempDir(), "OMGMEDIA_FFPROBE_PATH="+os.Args[0],
-				"OMGMEDIA_FFMPEG_PATH="+os.Args[0], "OMGMEDIA_WEB_LISTEN=127.0.0.1:0")
+				"OMGMEDIA_FFMPEG_PATH="+os.Args[0], "OMGMEDIA_WEB_LISTEN=127.0.0.1:0", "OMGMEDIA_DLNA_LISTEN=127.0.0.1:0")
 			stderr, err := cmd.StderrPipe()
 			if err != nil {
 				t.Fatal(err)
@@ -82,6 +82,8 @@ func TestSignalsStopTheServer(t *testing.T) {
 
 func TestExitCodes(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("OMGMEDIA_WEB_LISTEN", "127.0.0.1:0")
+	t.Setenv("OMGMEDIA_DLNA_LISTEN", "127.0.0.1:0") // announces it on this machine only
 	blocker := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -105,6 +107,7 @@ func TestExitCodes(t *testing.T) {
 		{"no ffprobe", []string{"-data-dir", t.TempDir(), "-ffprobe-path", "omgmedia-no-such-program"}, 1, "ffprobe_path"},
 		{"unusable data directory", []string{"-ffprobe-path", os.Args[0], "-ffmpeg-path", os.Args[0], "-data-dir", filepath.Join(blocker, "x")}, 1, "data directory"},
 		{"port in use", []string{"-ffprobe-path", os.Args[0], "-ffmpeg-path", os.Args[0], "-data-dir", t.TempDir(), "-web-listen", taken.Addr().String()}, 1, "web.listen"},
+		{"DLNA port in use", []string{"-ffprobe-path", os.Args[0], "-ffmpeg-path", os.Args[0], "-data-dir", t.TempDir(), "-dlna-listen", taken.Addr().String()}, 1, "dlna.enabled"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

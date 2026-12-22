@@ -1,0 +1,7 @@
+GET /media/i10.mp4 HTTP/1.1
+User-Agent: GStreamer souphttpsrc 1.28.10 libsoup/3.8.2
+Accept-Encoding: identity
+Connection: Keep-Alive
+Host: 127.0.0.1:8200
+icy-metadata: 1
+

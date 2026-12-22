@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 to M3 are built; M4 is next**. Last updated 2026-12-22.
+Status: **M0 to M4 are built, though M4 hasn't been tried on a real TV; M5 is next**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -35,9 +35,9 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 |---|---|---|---|---|
 | D1 | Go module path | `github.com/OMG-Software/OMGMedia` | Matches the sibling projects. Confirmed by the owner | Settled |
 | D2 | Web UI stack | React, TypeScript, Vite, embedded with `go:embed` | The player, queue and live cast state suit a client-side app; embedding keeps one binary. Accepted by the owner | Settled |
-| D3 | Target devices | **Open.** No physical devices named yet | Decides which workarounds matter | M4 exit |
+| D3 | Target devices | **Open.** No physical devices named yet | Decides which workarounds matter. M4 was built and tested without any, so nothing depends on this yet | M5 exit |
 | D4 | Changing files on disk | **Open.** Libraries are read-only unless write access is enabled for that library | Rename and delete bugs destroy user data | M8 |
-| D5 | Libraries visible over DLNA | Explicit choice when a library is created | DLNA has no login, so shared means visible to the whole LAN | M4 |
+| D5 | Libraries visible over DLNA | Explicit choice when a library is created | DLNA has no login, so shared means visible to the whole LAN. Built this way in M4 | Settled |
 | D6 | Online metadata (film posters, album data) | **Open.** Not included; use embedded tags and local artwork | Sends library contents to third parties and needs API keys | After M8 |
 | D7 | Project licence | GPLv3 | Chosen by the owner; matches TheWatcher and Merovingian. Dependencies must be compatible, as MIT, BSD and Apache 2.0 are | Settled |
 | D8 | Database | SQLite through `modernc.org/sqlite` | No separate service, no CGo, simple cross-compiling. FTS5 confirmed by a test | Settled |
@@ -50,6 +50,9 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D15 | Symbolic links inside a library | Ignored. The library's own folder may be one | They can lead outside the library or in circles | Settled |
 | D16 | Forgetting missing files | Never automatic | An unplugged drive looks the same as a deletion; M8 can offer it to an admin | M8 |
 | D17 | Password hashing | Argon2id, through `golang.org/x/crypto` | The standard library only has PBKDF2, which is easier to crack with graphics cards | Settled |
+| D18 | Multicast sockets | `golang.org/x/net/ipv4` | One socket has to join the group on several interfaces and say which one a packet came in by. The standard library can't without code for each system | Settled |
+| D19 | DLNA when first installed | On, on every local network | It's the point of the program, and shows only libraries that someone chose to share. `dlna.enabled` turns it off | Settled |
+| D20 | DLNA object IDs | `l3` for a library, `l3-album` for a view of it, `c42` for a container, `i99` for an item | Something keeps one ID wherever it's listed, instead of one for each place it can be found | Settled |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -100,6 +103,7 @@ internal/playback/    capability profiles and the Decide function
 internal/transcode/   ffmpeg supervisor, HLS, progressive streams, hardware detection
 internal/subtitle/    discovery, extraction, conversion
 internal/stream/      media handlers used by both listeners
+internal/lan/         network interfaces, and which addresses are local
 internal/ssdp/        discovery: advertise, respond, search
 internal/upnp/        device description, SOAP server, DIDL-Lite
 internal/gena/        event publisher and subscriber
@@ -164,7 +168,8 @@ type Renderer interface {
 | `libraries` | Root path, media kind, `writable`, `dlna_visible` |
 | `items` | One playable thing: kind, title, dates, duration |
 | `files` | Path relative to the library, size, mtime, fingerprint, artwork beside it, probe result with its tracks (JSON), `missing_since` |
-| `visible_items` | View of the items that can be played now. Anything shown to users or devices must use it |
+| `visible_items` | View of the items that can be played now. Anything shown to users must use it |
+| `shared_items`, `shared_containers` | Views of what devices may see: the same, but only in libraries with `dlna_visible` set. Read through `store.Shared` |
 | `containers`, `container_items` | Folders, albums, artists, series, photo albums |
 | `playlists`, `playlist_items` | User playlists, ordered |
 | `metadata_overrides` | User edits, kept apart so a rescan can't overwrite them |
@@ -295,7 +300,7 @@ Notes:
 
 **Exit check:** first-run setup to watching a film using only the browser. *Passed on 2026-12-22 in Chromium, as an automated test.* Firefox and WebKit are run by CI only. Real Safari and a real phone haven't been tried.
 
-### M4: DLNA media server
+### M4: DLNA media server (built)
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
@@ -314,8 +319,26 @@ Notes:
 - Announce as UPnP 1.0, `MediaServer:1` and version 1 services. Old devices handle these best.
 - Only send `DLNA.ORG_PN` when ffprobe data proves the profile. No profile is safer than a wrong one.
 - Thumbnails need JPEG versions in DLNA sizes.
+- Every file is listed and sent as it is, whatever the device can play. `playback.Decide` has no part in this until M6.
+- An answer holds at most 5,000 objects, even if everything was asked for. `TotalMatches` tells the device to ask for more.
+- `internal/gena` has only the publisher so far, and `internal/ssdp` only advertises. The subscriber and the search come with M5.
 
-**Exit check:** browse, play and seek from VLC, Kodi and at least one real TV. Capture the traffic into `testdata/`.
+**Exit check:** browse, play and seek from VLC, Kodi and at least one real TV. Capture the traffic into `testdata/`. *Only partly done, on 2026-12-22, with generated samples in a private network.*
+
+- GUPnP 1.6, a control point that isn't ours, found the server, read its descriptions, browsed every folder, fetched a range of every file, searched, and got an event when a file was added.
+- It also followed the server to a new address, and noticed it stopping.
+- ffmpeg played a film from its DLNA address and started another part-way through. GStreamer played it to the end.
+- Their requests are in `testdata/captures/` in `internal/mediaserver`, and `testdata/` in `internal/ssdp`. Tests replay them.
+- **Not tested:** VLC, Kodi, any TV or console, Windows, Wi-Fi, and a real computer going to sleep. Do these before relying on it, and fill in section 6.
+
+Known limits:
+
+- IPv4 only, as DLNA devices are.
+- Searching one view of a library, such as its albums, searches the whole library.
+- When a library stops being shared, a film that's already being sent carries on to its end. Everything else stops at once.
+- The LAN filter goes by address, so it can't tell visitors that a router disguises as local. Never forward the DLNA port from the internet.
+- Devices are told that something changed, but not which folder.
+- An album or artist with no picture still lists one, which answers 404.
 
 ### M5: Play to
 
@@ -458,8 +481,8 @@ Fill in with observed results only. Never infer a pass from a spec sheet.
 
 | Risk | Effect | Response |
 |---|---|---|
-| Devices depart from the standard | Works in VLC, fails on a TV | Test on a real TV by the end of M4; keep captures; profiles as data |
-| No target devices named | Profiles built on guesswork | Settle D3 before leaving M4 |
+| Devices depart from the standard | Works in VLC, fails on a TV | Test on a real TV before M5 is done, as M4 had none; keep captures; profiles as data |
+| No target devices named | Profiles built on guesswork | Settle D3 before leaving M5 |
 | Multicast blocked by VLANs, guest Wi-Fi, containers or firewalls | Server is invisible | Startup diagnostics, host networking docs, adding a renderer by address |
 | Transcoding overloads the machine | Stuttering for everyone | Job limits, hardware encoding, prefer remuxing |
 | File operations lose data | Unrecoverable | Read-only by default, trash, `os.Root`, fault-injection tests |
@@ -470,11 +493,12 @@ Fill in with observed results only. Never infer a pass from a spec sheet.
 
 Checked on 2026-12-22:
 
-- [ContentDirectory:1 specification](https://openconnectivity.org/wp-content/uploads/2015/11/UPnP-av-ContentDirectory-v1-Service.pdf) (contents page only; read it in full before M4.5)
+- [ContentDirectory:1 specification](https://openconnectivity.org/wp-content/uploads/2015/11/UPnP-av-ContentDirectory-v1-Service.pdf) (read for M4, along with ConnectionManager:1 and the UPnP Device Architecture 1.0)
 - [goupnp av1 package](https://pkg.go.dev/github.com/huin/goupnp/dcps/av1), v1.3.1
 - [anacrolix/dms](https://github.com/anacrolix/dms), v1.9.1
 - [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), v1.64.0
 - [async-upnp-client DLNA constants](https://github.com/StevenLooman/async_upnp_client/blob/development/async_upnp_client/profiles/dlna.py), for flag and seek bits
+- [MiniDLNA](https://sourceforge.net/projects/minidlna/) and [Gerbera](https://github.com/gerbera/gerbera), for how servers that work with TVs behave
 - [CallStranger, CVE-2020-12695](https://github.com/yunuscadirci/CallStranger), for event callback abuse
 
 The full DLNA guidelines are a paid standard and weren't consulted. DLNA-specific values in this project come from open-source implementations and general knowledge, so confirm them against real devices.

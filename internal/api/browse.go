@@ -4,16 +4,15 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
 	"github.com/OMG-Software/OMGMedia/internal/auth"
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/stream"
 )
 
 type libraryJSON struct {
@@ -430,29 +429,5 @@ func (s *Server) sendArtwork(w http.ResponseWriter, r *http.Request, itemID int6
 	if err != nil {
 		return err
 	}
-	full := func(name string) string {
-		if name == "" {
-			return ""
-		}
-		return filepath.Join(lib.Root, filepath.FromSlash(name))
-	}
-	src, err := artwork.Find(media.KindOf(f.Path), full(f.Path), f.Fingerprint, full(f.Sidecar), info)
-	if err != nil {
-		return err
-	}
-	path, err := s.Artwork.Get(r.Context(), src, size)
-	if err != nil {
-		return err
-	}
-	picture, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer picture.Close()
-	h := w.Header()
-	h.Set("Content-Type", "image/jpeg")
-	h.Set("Cache-Control", "private, no-cache") // keep it, but check it's still right
-	h.Set("ETag", `"`+strings.TrimSuffix(filepath.Base(path), ".jpg")+`"`)
-	http.ServeContent(w, r, "", time.Time{}, picture)
-	return nil
+	return stream.Artwork(w, r, s.Artwork, lib.Root, f, info, size)
 }

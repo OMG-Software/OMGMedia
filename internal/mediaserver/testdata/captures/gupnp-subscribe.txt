@@ -1,0 +1,9 @@
+SUBSCRIBE /ContentDirectory/events HTTP/1.1
+Accept-Encoding: gzip, deflate
+User-Agent:  GUPnP/1.6.10 DLNADOC/1.50
+Connection: Keep-Alive
+Host: 127.0.0.1:8200
+Callback: <http://127.0.0.1:49157/ServiceProxy2>
+NT: upnp:event
+Timeout: Second-1800
+

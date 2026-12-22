@@ -114,6 +114,7 @@ func describeVideo(d *store.Description, file string) {
 	m := episodePattern.FindStringSubmatchIndex(name)
 	if m == nil {
 		d.Title, d.Year = filmTitle(name)
+		d.Title = cmp.Or(d.Title, name) // it may be nothing but tags, as in "h264-test"
 		return
 	}
 	number := func(i int) int {

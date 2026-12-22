@@ -1,0 +1,6 @@
+GET /device.xml HTTP/1.1
+Accept-Encoding: gzip, deflate
+User-Agent:  GUPnP/1.6.10 DLNADOC/1.50
+Connection: Keep-Alive
+Host: 127.0.0.1:8200
+

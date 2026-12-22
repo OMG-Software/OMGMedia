@@ -1,7 +1,9 @@
 package media
 
 import (
+	"maps"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -50,6 +52,11 @@ var mimeTypes = map[string]string{
 
 	".bmp": "image/bmp", ".gif": "image/gif", ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".png": "image/png",
 	".tif": "image/tiff", ".tiff": "image/tiff", ".webp": "image/webp",
+}
+
+// MIMETypes returns every type that a library can hold, in order.
+func MIMETypes() []string {
+	return slices.Compact(slices.Sorted(maps.Values(mimeTypes)))
 }
 
 // MIMEType returns the type to serve a file as. The system's own table isn't

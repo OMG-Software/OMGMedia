@@ -23,7 +23,7 @@ import (
 const (
 	// scanVersion is stored with every file. Raise it when probing or
 	// describing files changes, and the next scan reads them all again.
-	scanVersion = 2
+	scanVersion = 3
 
 	// settleTime is how long a file must go unmodified before it's read, so
 	// that files still being copied are left alone.

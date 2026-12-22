@@ -120,7 +120,7 @@ func TestReadersDoNotWaitForAWriter(t *testing.T) {
 	}
 	defer read.Rollback()
 	var n int
-	if err := read.QueryRow("SELECT count(*) FROM server_state").Scan(&n); err != nil || n != 0 {
+	if err := read.QueryRow("SELECT count(*) FROM server_state WHERE key = 'k'").Scan(&n); err != nil || n != 0 {
 		t.Errorf("got %d rows, %v; want none before the commit", n, err)
 	}
 }

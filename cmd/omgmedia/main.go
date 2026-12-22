@@ -112,6 +112,11 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		return fmt.Errorf("web.listen: %w", err)
 	}
 	defer listener.Close()
+	devices, err := listenDLNA(ctx, cfg, db, pictures, log)
+	if err != nil {
+		return err
+	}
+	defer devices.close()
 
 	libraries := &library.Manager{
 		Scanner:  &library.Scanner{Store: db, Prober: probe.Prober{Program: ffprobe}, Log: log},
@@ -123,11 +128,11 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 	}
 	libraries.Changed = server.PublishScan
 
-	log.Info("started", "version", version(), "web", listener.Addr().String(), "data_dir", cfg.DataDir)
+	log.Info("started", "version", version(), "web", listener.Addr().String(), "dlna", devices.String(), "data_dir", cfg.DataDir)
 	if setup {
 		log.Info("no accounts yet; create the first one in the web interface", "setup_code", accounts.SetupCode())
 	}
-	return lifecycle.Run(ctx, log, lifecycle.ShutdownTimeout,
+	tasks := append(devices.tasks(),
 		lifecycle.Task{Name: "libraries", Run: libraries.Run},
 		lifecycle.Task{Name: "web", Run: func(ctx context.Context) error {
 			return httpserver.Run(ctx, httpserver.Config{
@@ -135,6 +140,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 			})
 		}},
 	)
+	return lifecycle.Run(ctx, log, lifecycle.ShutdownTimeout, tasks...)
 }
 
 func openStore(ctx context.Context, cfg config.Config) (*store.Store, error) {

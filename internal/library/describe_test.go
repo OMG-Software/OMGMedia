@@ -39,6 +39,8 @@ func TestDescribeVideo(t *testing.T) {
 		{"Blade.Runner.2049.2017.2160p.mkv", "Blade Runner 2049", 2017, ""},
 		{"2001 A Space Odyssey.mkv", "2001 A Space Odyssey", 0, ""},
 		{"Some.Film.1080p.x264-GRP.mkv", "Some Film", 0, ""},
+		{"h264-aac.mp4", "h264-aac", 0, ""}, // nothing else to go by
+		{"1080p.mkv", "1080p", 0, ""},
 		{"Charlotte's Web (2006).mkv", "Charlotte's Web", 2006, ""},
 		{"The.Wire.S03E11.Middle.Ground.WEB.x264.mkv", "Middle Ground", 0, "series:The Wire > season:Season 3 @11"},
 		{"Webster.mkv", "Webster", 0, ""},

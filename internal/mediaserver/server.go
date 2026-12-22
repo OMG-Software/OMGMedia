@@ -1,0 +1,175 @@
+// Package mediaserver lets devices on the local network browse and play the
+// shared libraries, over DLNA.
+//
+// Devices have no logins, so this package is only ever given store.Shared,
+// which can't see libraries that aren't shared.
+package mediaserver
+
+import (
+	"context"
+	"embed"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/OMG-Software/OMGMedia/internal/artwork"
+	"github.com/OMG-Software/OMGMedia/internal/gena"
+	"github.com/OMG-Software/OMGMedia/internal/httpserver"
+	"github.com/OMG-Software/OMGMedia/internal/lan"
+	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/upnp"
+)
+
+const (
+	// checkInterval is how often to look for changes that subscribers should
+	// hear about. UPnP allows no more than one event in this time.
+	checkInterval = 2 * time.Second
+
+	// maxQueries limits how many lists are being put together at once.
+	maxQueries = 4
+)
+
+// The icons are the web interface's, in the sizes and formats DLNA asks for.
+//
+//go:embed icons
+var iconFiles embed.FS
+
+func icons() []upnp.Icon {
+	var all []upnp.Icon
+	for _, size := range []int{120, 48} {
+		for _, format := range []struct{ ext, mimeType string }{{".png", "image/png"}, {".jpg", "image/jpeg"}} {
+			name := "icons/" + strconv.Itoa(size) + format.ext
+			data, err := iconFiles.ReadFile(name)
+			if err != nil {
+				panic(err) // it's part of the program
+			}
+			all = append(all, upnp.Icon{Path: "/" + name, MIMEType: format.mimeType, Size: size, Data: data})
+		}
+	}
+	return all
+}
+
+// Config is what a Server needs.
+type Config struct {
+	Library store.Shared
+	Artwork *artwork.Cache
+	UUID    string // must never change
+	Name    string // shown on devices
+	Log     *slog.Logger
+}
+
+// Server is a media server that devices can control.
+type Server struct {
+	Config
+	device  *upnp.Device
+	queries chan struct{}
+
+	directory, connections *gena.Publisher
+	published              uint32 // the last update ID that was sent; only Run uses it
+}
+
+// New makes a server. Subscriptions only work while Run does.
+func New(c Config) *Server {
+	s := &Server{Config: c, queries: make(chan struct{}, maxQueries)}
+	s.directory = &gena.Publisher{Log: c.Log, State: func(ctx context.Context) ([]gena.Variable, error) {
+		id, err := s.Library.UpdateID(ctx)
+		return updateID(id), err
+	}}
+	s.connections = &gena.Publisher{Log: c.Log, State: func(context.Context) ([]gena.Variable, error) {
+		return []gena.Variable{{Name: "SourceProtocolInfo", Value: formats()}, {Name: "SinkProtocolInfo"}, {Name: "CurrentConnectionIDs", Value: "0"}}, nil
+	}}
+	const home = "https://github.com/OMG-Software/OMGMedia"
+	s.device = &upnp.Device{
+		Type: "urn:schemas-upnp-org:device:MediaServer:1", UUID: c.UUID, Name: c.Name,
+		Manufacturer: "OMG Software", ManufacturerURL: "https://github.com/OMG-Software",
+		Description: "Media server", Model: "OMGMedia", ModelURL: home, DLNA: "DMS-1.50",
+		Icons:    icons(),
+		Services: []*upnp.Service{s.contentDirectory(), s.connectionManager(), registrar()},
+		Log:      c.Log,
+	}
+	return s
+}
+
+// Types returns the types of the device and its services, for announcing.
+func (s *Server) Types() []string { return s.device.Types() }
+
+// Run tells subscribers about changes until ctx is cancelled.
+func (s *Server) Run(ctx context.Context) error {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for _, p := range []*gena.Publisher{s.directory, s.connections} {
+		wg.Go(func() { _ = p.Run(ctx) }) // it never fails
+	}
+	ticker := time.NewTicker(checkInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if err := s.publish(ctx); err != nil && ctx.Err() == nil {
+				s.Log.Error("can't check for changes to tell devices about", "error", err)
+			}
+		}
+	}
+}
+
+// publish sends an event if anything has changed since the last one.
+func (s *Server) publish(ctx context.Context) error {
+	if !s.directory.Subscribed() {
+		return nil // whoever subscribes next will be told how things are then
+	}
+	id, err := s.Library.UpdateID(ctx)
+	if err != nil || id == s.published {
+		return err
+	}
+	s.directory.Publish(updateID(id)...)
+	s.published = id
+	return nil
+}
+
+// Handler serves everything that devices need, and nothing else.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	s.device.Register(mux)
+	mux.HandleFunc("GET /media/{name}", s.media)
+	mux.HandleFunc("GET /art/{size}/{name}", s.art)
+	return s.protect(mux)
+}
+
+// protect turns away requests from outside the local network, and those made
+// by websites through someone's browser.
+func (s *Server) protect(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.Log.Debug("request from a device", "method", r.Method, "path", r.URL.Path, "from", r.RemoteAddr)
+		from, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil || !lan.IsLocal(from.Addr()) {
+			http.Error(w, "only for the local network", http.StatusForbidden)
+			return
+		}
+		// Old devices may leave Host out, but browsers never do.
+		if r.Host != "" && !httpserver.Hosts(nil).Allow(r.Host) {
+			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
+			return
+		}
+		h := w.Header()
+		h.Set("Server", upnp.Product)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin") // only browsers look at this
+		next.ServeHTTP(w, r)
+	})
+}
+
+// limited runs something that uses the database heavily once there's room.
+func (s *Server) limited(ctx context.Context, do func() error) error {
+	select {
+	case s.queries <- struct{}{}:
+		defer func() { <-s.queries }()
+		return do()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

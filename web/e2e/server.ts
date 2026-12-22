@@ -22,7 +22,7 @@ export class Server {
   ) {}
 
   async start(listen = '127.0.0.1:0') {
-    const args = ['-data-dir', this.data, '-web-listen', listen, '-log-format', 'json'];
+    const args = ['-data-dir', this.data, '-web-listen', listen, '-dlna-enabled', 'false', '-log-format', 'json'];
     const child = spawn(resolve('../bin/omgmedia'), args, { stdio: ['ignore', 'pipe', 'pipe'] });
     this.child = child;
     let output = '';
