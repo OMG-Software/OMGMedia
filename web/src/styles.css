@@ -1,19 +1,23 @@
 :root {
   color-scheme: dark light;
-  --back: light-dark(#f6f7f6, #131615);
-  --raised: light-dark(#ffffff, #1d2221);
-  --sunken: light-dark(#e6eae8, #262c2a);
-  --line: light-dark(#d3d9d6, #333b38);
-  --field-line: light-dark(#7b8783, #75827d);
-  --text: light-dark(#18201d, #e9eeec);
-  --quiet: light-dark(#53605b, #a3b0ab);
-  --accent: light-dark(#0b6b54, #5fe0b7);
-  --on-accent: light-dark(#ffffff, #0d2b24);
-  --problem: light-dark(#a8261d, #ff9d93);
+  /* OMG Software's colours, and neutral ones to go with them. docs/brand has more. */
+  --brand: #ff761f; /* switch orange, only to fill things with */
+  --on-brand: #151515; /* charcoal */
+  --brand-hover: light-dark(#ff8a3d, #ff9a5c);
+  --frame: light-dark(#e9e4dc, #0e0e0e);
+  --back: light-dark(#fbfaf8, #151515);
+  --raised: light-dark(#ffffff, #202020);
+  --sunken: light-dark(#ebe6df, #262626);
+  --line: light-dark(#e0dad1, #2e2e2e);
+  --field-line: light-dark(#7e786f, #7a756d);
+  --text: light-dark(#151515, #f4f2ee);
+  --quiet: light-dark(#5f5a53, #a39e96);
+  --accent: light-dark(#a34000, #ff761f); /* on a light page, orange can't be read */
+  --problem: light-dark(#b42318, #ffb8af);
   --radius: 8px;
   --header: 61px;
   --bar: 0px; /* the height of whatever is along the bottom */
-  font: 16px/1.45 system-ui, sans-serif;
+  font: 16px/1.45 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   background: var(--back);
   color: var(--text);
 }
@@ -105,14 +109,15 @@ button:disabled {
 .button.primary,
 button.primary,
 button.primary:hover:not(:disabled) {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--on-brand);
   font-weight: 600;
 }
 .button.primary:hover,
 button.primary:hover:not(:disabled) {
-  filter: brightness(1.08);
+  background: var(--brand-hover);
+  border-color: var(--brand-hover);
 }
 /* Choosing a file: the label looks like a button, over the browser's own. */
 .button:has(input[type='file']) {
@@ -374,7 +379,7 @@ header {
   align-items: center;
   gap: 8px 16px;
   padding: 8px max(16px, env(safe-area-inset-left));
-  background: var(--back);
+  background: var(--frame);
   border-bottom: 1px solid var(--line);
 }
 .brand {
@@ -431,7 +436,7 @@ header [role='search'] svg {
 header [role='search'] input {
   padding-left: 40px;
   border-color: transparent;
-  background: var(--sunken);
+  background: var(--raised);
 }
 main {
   max-width: 1800px;
@@ -635,7 +640,7 @@ main {
   display: block;
   min-width: 5px;
   height: 100%;
-  background: #5fe0b7;
+  background: var(--brand);
 }
 
 .rows :is(a, button) {
@@ -963,7 +968,7 @@ label.check.wide > input {
   place-items: center;
   color: #fff;
   color-scheme: dark;
-  --accent: #5fe0b7;
+  --accent: var(--brand);
   background: #000;
 }
 .film.idle {
@@ -1066,7 +1071,7 @@ label.check.wide > input {
   z-index: 1;
   max-width: min(460px, calc(100vw - 32px));
   padding: 20px;
-  background: #1d2221;
+  background: #202020;
   border-radius: 12px;
 }
 .problems ul {

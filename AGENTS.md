@@ -288,6 +288,7 @@ Read in the documentation and in the source of the released receivers: [docs.fca
 - Wrap errors with `%w` and useful context. Log with `log/slog`, once, where the error is handled.
 - Migrations are `internal/store/migrations/NNNN_name.sql`, numbered without gaps, and only go forward. Never edit one that has been released.
 - The web UI is in `web/`: React, TypeScript, Vite and plain CSS. Server data lives in the query cache (`data.ts`) and live events keep it fresh (`live.ts`). The player (`player/player.ts`) is outside React. In converted films the media element's clock starts at `offset`, so take times from the player's state, never from the element.
+- Colours are OMG Software's brand, as variables at the top of `styles.css`. Write none elsewhere, except for what lies over a film. [docs/brand](docs/brand/README.md) says which to use for what. `checkAccessibility` checks the contrast in both themes.
 - An answer and a live event can arrive in either order. Casts carry a `revision`, and the web UI keeps the newer.
 - Lists can be huge, so refer to them by API path and index, as `Queue` does, and never load a whole one. The rules for what plays next are in both `internal/session/queue.go` and `web/src/player/queue.ts`: change them together.
 - The web UI must work over plain HTTP on a LAN address, which browsers don't treat as secure: no service workers, `crypto.randomUUID` or clipboard. The content policy also forbids inline scripts, styles, workers and `data:` addresses. `blob:` works for media only.

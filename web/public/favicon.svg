@@ -1,1 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#12433a"/><path d="M12 9.2v13.6a1 1 0 0 0 1.5.9l11.2-6.8a1 1 0 0 0 0-1.8L13.5 8.300a1 1 0 0 0-1.5.9Z" fill="#5fe0b7"/><path d="M7 9v14" stroke="#5fe0b7" stroke-width="2.500" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">OMGMedia icon</title>
+  <rect fill="#151515" x="3" y="3" width="122" height="122" rx="26"/>
+  <path fill="#FF761F" fill-rule="evenodd" transform="translate(15 15) scale(1.53125)" d="M64 32A32 32 0 1 1 0 32A32 32 0 1 1 64 32Z M17 16H47Q52 16 52 21V38Q52 43 47 43H17Q12 43 12 38V21Q12 16 17 16Z M28 22.5Q26 21.5 26 24V35Q26 37.5 28 36.5L39 30.75Q41 29.5 39 28.25Z M24 47H40Q42 47 42 49Q42 51 40 51H24Q22 51 22 49Q22 47 24 47Z"/>
+</svg>
