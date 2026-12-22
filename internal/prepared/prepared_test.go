@@ -35,6 +35,11 @@ type fixture struct {
 
 func newFixture(t *testing.T, change func(*Config)) *fixture {
 	t.Helper()
+	return newFixtureWith(t, "ffmpeg", change)
+}
+
+func newFixtureWith(t *testing.T, program string, change func(*Config)) *fixture {
+	t.Helper()
 	testmedia.Needed(t)
 	dir := t.TempDir()
 	log := slog.New(slog.NewTextHandler(t.Output(), &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -44,7 +49,7 @@ func newFixture(t *testing.T, change func(*Config)) *fixture {
 	}
 	t.Cleanup(func() { db.Close() })
 	convert, err := transcode.New(transcode.Config{
-		FFmpeg: "ffmpeg", FFprobe: "ffprobe", Dir: filepath.Join(dir, "transcode"), DiskLimit: 1 << 30, MaxJobs: 2, Encoder: transcode.Software, Log: log,
+		FFmpeg: program, FFprobe: "ffprobe", Dir: filepath.Join(dir, "transcode"), DiskLimit: 1 << 30, MaxJobs: 2, Encoder: transcode.Software, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -401,16 +406,20 @@ func TestDriveIsFull(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a shell script")
 	}
-	f := newFixture(t, nil)
-	film := f.film("a.mkv", 4)
 	real, err := exec.LookPath("ffmpeg")
-	f.must(err)
+	if err != nil {
+		t.Skip(err)
+	}
 	script := filepath.Join(t.TempDir(), "ffmpeg")
-	f.must(os.WriteFile(script, []byte(`#!/bin/sh
-case "$*" in *faststart*) echo "Error writing trailer: Disk quota exceeded" >&2; exit 134;; esac
+	full := script + ".full" // while it's there, so is the quota
+	if err := errors.Join(os.WriteFile(full, nil, 0o600), os.WriteFile(script, []byte(`#!/bin/sh
+case "$*" in *faststart*) if [ -e "`+full+`" ]; then echo "Error writing trailer: Disk quota exceeded" >&2; exit 134; fi;; esac
 exec "`+real+`" "$@"
-`), 0o700))
-	f.Convert.FFmpeg = script
+`), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixtureWith(t, script, nil)
+	film := f.film("a.mkv", 4)
 	f.ask(film)
 	f.work()
 	f.want(film, store.CopyWaiting)
@@ -425,7 +434,7 @@ exec "`+real+`" "$@"
 		t.Errorf("got %+v, %v", p, err)
 	}
 	// Once there is, someone can have it tried again.
-	f.Convert.FFmpeg = real
+	f.must(os.Remove(full))
 	f.ask(film)
 	f.work()
 	f.want(film, store.CopyReady)

@@ -60,12 +60,6 @@ if [[ $ffmpeg == basic ]]; then
     exit 0
 fi
 
-# If the film appeared between two of the requests below, we'd get a kind of file
-# that only a TV which asks for it gets, and that keeps the old picture.
-for _ in $(seq 60); do
-    grep -q 'files.added=1' "$work/log" && break
-    sleep 1
-done
 for _ in $(seq 60); do
     # As MPEG-TS, as an MP4 can hold this picture as it is.
     curl -fsS --max-time 60 -o "$work/converted" http://127.0.0.1:18200/converted/i1.ts 2>/dev/null && break
