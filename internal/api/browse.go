@@ -25,6 +25,8 @@ type libraryJSON struct {
 	Prepare     store.PrepareMode `json:"prepare"` // which films get a copy by themselves
 	Public      bool              `json:"public"`  // whether guests may see it, while guest access is on
 
+	OnlinePictures bool `json:"online_pictures"` // whether it gets posters or album covers from the internet
+
 	// Only admins are told these.
 	Root       string `json:"root,omitempty"`
 	Missing    *int   `json:"missing,omitempty"`
@@ -33,7 +35,7 @@ type libraryJSON struct {
 
 func (s *Server) toLibrary(ctx context.Context, l store.Library, admin bool) (libraryJSON, error) {
 	counts, err := s.Store.Counts(ctx, l.ID)
-	out := libraryJSON{ID: l.ID, Name: l.Name, Kind: l.Kind, DLNAVisible: l.DLNAVisible, Writable: l.Writable, Items: counts.Items, Prepare: l.Prepare, Public: l.Public}
+	out := libraryJSON{ID: l.ID, Name: l.Name, Kind: l.Kind, DLNAVisible: l.DLNAVisible, Writable: l.Writable, Items: counts.Items, Prepare: l.Prepare, Public: l.Public, OnlinePictures: l.OnlinePictures}
 	if admin {
 		out.Root, out.Missing, out.Unreadable = strings.ToValidUTF8(l.Root, "\uFFFD"), &counts.Missing, &counts.Unreadable
 	}
@@ -68,6 +70,9 @@ func (s *Server) addLibrary(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 		Prepare store.PrepareMode `json:"prepare"`
 		// Public lets guests see it, while guest access is on.
 		Public bool `json:"public"`
+		// OnlinePictures gets posters or album covers from the internet, which
+		// sends titles there.
+		OnlinePictures bool `json:"online_pictures"`
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
@@ -82,7 +87,10 @@ func (s *Server) addLibrary(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 	if err := s.clash(lib.Root); err != nil {
 		return err
 	}
-	lib.Public = in.Public
+	if in.OnlinePictures && lib.Kind == media.Photos {
+		return invalid(noPhotosOnline)
+	}
+	lib.Public, lib.OnlinePictures = in.Public, in.OnlinePictures
 	if lib.Prepare = in.Prepare; lib.Prepare != "" {
 		if err := checkPrepare(lib.Prepare); err != nil {
 			return err
@@ -148,6 +156,8 @@ func (s *Server) updateLibrary(w http.ResponseWriter, r *http.Request, _ auth.Se
 
 		Prepare *store.PrepareMode `json:"prepare"`
 		Public  *bool              `json:"public"` // lets guests see it
+
+		OnlinePictures *bool `json:"online_pictures"` // gets posters or album covers from the internet
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
@@ -156,6 +166,9 @@ func (s *Server) updateLibrary(w http.ResponseWriter, r *http.Request, _ auth.Se
 		if err := checkPrepare(*in.Prepare); err != nil {
 			return err
 		}
+	}
+	if in.OnlinePictures != nil && *in.OnlinePictures && lib.Kind == media.Photos {
+		return invalid(noPhotosOnline)
 	}
 	if in.Name != nil {
 		if lib.Name = strings.TrimSpace(*in.Name); lib.Name == "" {
@@ -185,6 +198,11 @@ func (s *Server) updateLibrary(w http.ResponseWriter, r *http.Request, _ auth.Se
 		}
 		s.PublishItems() // so that guests see it come or go
 	}
+	if in.OnlinePictures != nil && *in.OnlinePictures != lib.OnlinePictures {
+		if err := s.Online.SetLibrary(r.Context(), lib.ID, *in.OnlinePictures); err != nil {
+			return err
+		}
+	}
 	if lib, err = s.Store.Library(r.Context(), lib.ID); err != nil {
 		return err
 	}
@@ -212,6 +230,7 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request, _ auth.Se
 		return err
 	}
 	s.Copies.LeaveLibrary(lib.ID) // and its copies go
+	s.Online.Look()               // and its pictures from the internet
 	s.Log.Info("library removed", "library", lib.Name)
 	return done(w)
 }
@@ -515,9 +534,14 @@ func (s *Server) itemArtwork(w http.ResponseWriter, r *http.Request, _ auth.Sess
 	return s.sendArtwork(w, r, id)
 }
 
-// containerArtwork uses the picture of something inside.
+// containerArtwork uses the picture of something inside, or the poster of a
+// series.
 func (s *Server) containerArtwork(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
 	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	size, err := artworkSize(r)
 	if err != nil {
 		return err
 	}
@@ -525,17 +549,33 @@ func (s *Server) containerArtwork(w http.ResponseWriter, r *http.Request, _ auth
 	if err != nil {
 		return err
 	}
+	poster, err := s.Store.Poster(r.Context(), id, items)
+	if err != nil {
+		return err
+	}
+	if poster != "" && stream.Online(w, r, s.Artwork, poster, size) == nil {
+		return nil
+	}
 	return s.firstArtwork(w, r, items)
+}
+
+func artworkSize(r *http.Request) (artwork.Size, error) {
+	switch r.URL.Query().Get("size") {
+	case "", "small":
+		return artwork.Small, nil
+	case "thumbnail":
+		return artwork.Thumbnail, nil
+	case "medium":
+		return artwork.Medium, nil
+	}
+	return artwork.Size{}, invalid("The size must be thumbnail, small or medium.")
 }
 
 // sendArtwork answers with an item's picture, in the size asked for.
 func (s *Server) sendArtwork(w http.ResponseWriter, r *http.Request, itemID int64) error {
-	sizes := map[string]artwork.Size{
-		"": artwork.Small, "thumbnail": artwork.Thumbnail, "small": artwork.Small, "medium": artwork.Medium,
-	}
-	size, ok := sizes[r.URL.Query().Get("size")]
-	if !ok {
-		return invalid("The size must be thumbnail, small or medium.")
+	size, err := artworkSize(r)
+	if err != nil {
+		return err
 	}
 	lib, f, info, err := s.fileOf(r.Context(), itemID)
 	if err != nil {

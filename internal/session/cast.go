@@ -305,7 +305,7 @@ func (c *cast) loadAs(t track, at time.Duration, auto bool, already tried) error
 	if s := sent.Subtitle; s != nil {
 		text, webVTT, language = folder+mediaserver.CastSubtitles, folder+mediaserver.CastWebVTT, media.Language(s.Language)
 	}
-	if _, cover := info.CoverStream(); t.item.Kind != media.Video && !cover && f.Sidecar == "" && f.Picture == "" {
+	if _, cover := info.CoverStream(); t.item.Kind != media.Video && !cover && f.Sidecar == "" && f.Picture == "" && f.Online == "" {
 		picture = ""
 	}
 	c.save()

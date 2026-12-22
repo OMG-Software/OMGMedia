@@ -199,6 +199,10 @@ func (m *Manager) quiet(ctx context.Context, p *Preparation) error {
 	}
 }
 
+// Quiet waits until nothing is being converted for anyone. It's for other things
+// that are done in the background.
+func (m *Manager) Quiet(ctx context.Context) error { return m.quiet(ctx, &Preparation{}) }
+
 // copyQuietly copies what a process makes. While nobody reads that, the process
 // has to wait, which works on every system and loses nothing.
 func (m *Manager) copyQuietly(ctx context.Context, out io.Writer, in io.Reader, p *Preparation) error {

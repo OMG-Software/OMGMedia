@@ -17,18 +17,33 @@ import (
 type Pictures func(ctx context.Context, hash string) ([]byte, error)
 
 // Artwork answers a request with a JPEG picture for one of a library's files:
-// the one that a user chose, or else the best that there is. If it returns an
-// error, nothing has been sent.
+// the one that a user chose, or else one beside or in the file, then one from the
+// internet, and then a frame of the video. If it returns an error, nothing has
+// been sent.
 func Artwork(w http.ResponseWriter, r *http.Request, cache *artwork.Cache, chosen Pictures, root string, f store.File, info *media.Info, size artwork.Size) error {
-	var src artwork.Source
 	if f.Picture != "" {
-		src = artwork.Chosen(f.Picture, func(ctx context.Context) ([]byte, error) { return chosen(ctx, f.Picture) })
-	} else {
-		var err error
-		if src, err = artwork.Find(media.KindOf(f.Path), root, f.Path, f.Fingerprint, f.Sidecar, info); err != nil {
-			return err
-		}
+		return send(w, r, cache, artwork.Chosen(f.Picture, func(ctx context.Context) ([]byte, error) { return chosen(ctx, f.Picture) }), size)
 	}
+	src, err := artwork.Find(media.KindOf(f.Path), root, f.Path, f.Fingerprint, f.Sidecar, info)
+	if f.Online != "" && (err != nil || src.Frame()) {
+		sent := Online(w, r, cache, f.Online, size)
+		if sent == nil || r.Context().Err() != nil {
+			return sent
+		}
+		// It has just gone, so do without.
+	}
+	if err != nil {
+		return err
+	}
+	return send(w, r, cache, src, size)
+}
+
+// Online answers a request with a picture from the internet.
+func Online(w http.ResponseWriter, r *http.Request, cache *artwork.Cache, hash string, size artwork.Size) error {
+	return send(w, r, cache, cache.Online.Source(hash), size)
+}
+
+func send(w http.ResponseWriter, r *http.Request, cache *artwork.Cache, src artwork.Source, size artwork.Size) error {
 	path, err := cache.Get(r.Context(), src, size)
 	if err != nil {
 		return err

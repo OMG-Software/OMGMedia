@@ -334,6 +334,16 @@ func (s *Server) art(w http.ResponseWriter, r *http.Request) {
 	if !negotiate(w, r, scaled(r.PathValue("size"))) {
 		return
 	}
+	if id.what == 'c' {
+		poster, err := s.Library.Poster(r.Context(), id.key, items)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if poster != "" && stream.Online(w, r, s.Artwork, poster, size) == nil {
+			return
+		}
+	}
 	for _, item := range items {
 		lib, f, info, err := s.Library.ItemFile(r.Context(), item)
 		if err == nil {

@@ -96,6 +96,17 @@ func Run(ctx context.Context, limit int, program string, args ...string) ([]byte
 // OpenInput, and another, which they call OtherFile. Either can be nil. On some
 // systems, the other must be called OtherName.
 func RunOn(ctx context.Context, file, other *os.File, limit int, program string, args ...string) ([]byte, error) {
+	return output(ctx, (*exec.Cmd).Start, file, other, limit, program, args...)
+}
+
+// RunLow is RunOn for something that nobody is waiting for. The program only gets
+// the time that others leave.
+func RunLow(ctx context.Context, file *os.File, limit int, program string, args ...string) ([]byte, error) {
+	return output(ctx, startLow, file, nil, limit, program, args...)
+}
+
+// output is RunOn with a way to start the command.
+func output(ctx context.Context, start func(*exec.Cmd) error, file, other *os.File, limit int, program string, args ...string) ([]byte, error) {
 	stdout := capped{limit: limit, strict: true}
 	stderr := capped{limit: 2048}
 	cmd := lifecycle.Command(ctx, program, args...)
@@ -103,7 +114,10 @@ func RunOn(ctx context.Context, file, other *os.File, limit int, program string,
 	if err := hand(cmd, file, nil, other); err != nil {
 		return nil, err
 	}
-	err := cmd.Run()
+	err := start(cmd)
+	if err == nil {
+		err = cmd.Wait()
+	}
 	if stdout.exceeded && ctx.Err() == nil {
 		return nil, &ExitError{Program: program, err: errTooMuchOutput}
 	}

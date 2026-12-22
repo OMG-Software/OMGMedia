@@ -24,6 +24,7 @@ type File struct {
 	Fingerprint string
 	Sidecar     string           // relative path of an artwork file, or ""
 	Picture     string           // the hash of the picture that a user chose instead, or ""
+	Online      string           // the hash of the one from the internet, for when it has none of its own, or ""
 	Subtitles   []media.Subtitle // in files of their own
 	Error       string           // why it can't be played, or ""
 	ScanVersion int
@@ -34,7 +35,7 @@ type File struct {
 var fileColumns = `id, library_id, coalesce(item_id, 0), path, size, mtime_ns, fingerprint, sidecar, error,
 	scan_version, missing_since IS NOT NULL, ` + subtitlesOf + `files.id),
 	coalesce((SELECT p.hash FROM item_pictures p WHERE p.item_id = files.item_id), ''),
-	` + copyOf + `files.id` + endOfCopyOf(`files`)
+	coalesce((SELECT o.hash FROM item_online_pictures o WHERE o.item_id = files.item_id LIMIT 1), ''), ` + copyOf + `files.id` + endOfCopyOf(`files`)
 
 // subtitlesOf starts an expression that finds the subtitles beside a file.
 // Paths needn't be valid text, which JSON has to be.
@@ -85,7 +86,7 @@ func (l subtitleList) Scan(value any) error {
 
 func scanFile(rows *sql.Rows, f *File) error {
 	return rows.Scan(&f.ID, &f.LibraryID, &f.ItemID, &f.Path, &f.Size, &f.ModTime, &f.Fingerprint, &f.Sidecar, &f.Error,
-		&f.ScanVersion, &f.Missing, subtitleList{&f.Subtitles}, &f.Picture, copyInto{&f.Copy})
+		&f.ScanVersion, &f.Missing, subtitleList{&f.Subtitles}, &f.Picture, &f.Online, copyInto{&f.Copy})
 }
 
 // Files returns every file known in a library, including missing ones, but not

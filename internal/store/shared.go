@@ -134,7 +134,7 @@ type SharedItem struct {
 	FolderID  int64  // the folder the file is in
 	Path      string // relative to the library
 	Size      int64
-	Picture   bool             // there's one next to the file, or a user chose one
+	Picture   bool             // there's one next to the file, a user chose one, or there's one from the internet
 	Subtitles []media.Subtitle // in files of their own
 	Info      *media.Info
 	Copy      *Copy // the one that was prepared of it, or nil
@@ -347,7 +347,8 @@ func (s Shared) items(ctx context.Context, join, where string, args []any, order
 		SELECT `+itemColumns+`,
 			coalesce((SELECT c.id FROM container_items x JOIN containers c ON c.id = x.container_id
 				WHERE x.item_id = i.id AND c.kind = 'folder'), 0),
-			f.path, f.size, f.sidecar != '' OR EXISTS (SELECT 1 FROM item_pictures p WHERE p.item_id = i.id), coalesce(f.info, '{}'), `+subtitlesOf+`f.id), `+copyOf+`f.id`+endOfCopyOf(`f`)+`
+			f.path, f.size, f.sidecar != '' OR EXISTS (SELECT 1 FROM item_pictures p WHERE p.item_id = i.id)
+				OR EXISTS (SELECT 1 FROM item_online_pictures o WHERE o.item_id = i.id), coalesce(f.info, '{}'), `+subtitlesOf+`f.id), `+copyOf+`f.id`+endOfCopyOf(`f`)+`
 		FROM page JOIN items i ON i.id = page.item_id
 		JOIN files f ON f.id = (SELECT min(id) FROM files WHERE item_id = i.id AND missing_since IS NULL AND error = '')
 		ORDER BY place`, slices.Concat(args, []any{limit, offset})...)

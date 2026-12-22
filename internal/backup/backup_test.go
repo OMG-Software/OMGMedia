@@ -37,7 +37,7 @@ func server(t *testing.T) (dir string, db *store.Store) {
 	_, err = db.AddUser(t.Context(), store.User{Name: "Ann", PasswordHash: "hash", Role: store.Admin}, false)
 	must(t, err)
 	for name, text := range map[string]string{
-		AppKey: "secret\n", "profiles/tv.toml": "name = 'TV'", "profiles/notes.txt": "not one", "artwork/a.jpg": "made again", "prepared/x.mp4": "made again",
+		AppKey: "secret\n", TMDBKey: "another\n", "online/a.jpg": "fetched again", "profiles/tv.toml": "name = 'TV'", "profiles/notes.txt": "not one", "artwork/a.jpg": "made again", "prepared/x.mp4": "made again",
 	} {
 		must(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700))
 		must(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600))
@@ -86,7 +86,7 @@ func TestThereAndBack(t *testing.T) {
 	if err != nil || string(settings) != "[web]\n" || from == "" {
 		t.Fatalf("%q, %q, %v", settings, from, err)
 	}
-	if got := list(t, to); !slices.Equal(got, []string{AppKey, Database, "profiles/tv.toml"}) {
+	if got := list(t, to); !slices.Equal(got, []string{AppKey, Database, "profiles/tv.toml", TMDBKey}) {
 		t.Errorf("restored %v", got)
 	}
 	if key, err := os.ReadFile(filepath.Join(to, AppKey)); string(key) != "secret\n" || err != nil {
@@ -101,7 +101,7 @@ func TestThereAndBack(t *testing.T) {
 	}
 
 	// Nothing is ever put over what's there.
-	for _, name := range []string{AppKey, Database, "omgmedia.db-wal", Profiles} {
+	for _, name := range []string{AppKey, TMDBKey, Database, "omgmedia.db-wal", Profiles} {
 		used := t.TempDir()
 		must(t, os.WriteFile(filepath.Join(used, name), []byte("mine"), 0o600))
 		if _, _, err := Restore(t.Context(), file, used); err == nil || !strings.Contains(err.Error(), "already") {

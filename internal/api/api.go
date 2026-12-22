@@ -25,6 +25,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/events"
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/manage"
+	"github.com/OMG-Software/OMGMedia/internal/online"
 	"github.com/OMG-Software/OMGMedia/internal/prepared"
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
 	"github.com/OMG-Software/OMGMedia/internal/session"
@@ -66,6 +67,8 @@ type Server struct {
 	// Convert is for what a browser can't play as it is. It's nil if that's
 	// not done.
 	Convert *transcode.Manager
+	// Online gets posters and album covers from the internet.
+	Online *online.Manager
 	// Copies has films that were converted beforehand. It's nil if there are
 	// none, and none are made.
 	Copies *prepared.Manager
@@ -190,6 +193,15 @@ func (s *Server) Handler() http.Handler {
 	route(store.Admin, "GET "+v1+"/prepared", s.copies)
 	route(store.Admin, "GET "+v1+"/prepared/{state}", s.copyList)
 	route(store.Admin, "DELETE "+v1+"/prepared", s.deleteCopies)
+	route(store.Admin, "GET "+v1+"/online", s.online)
+	route(store.Admin, "PUT "+v1+"/online/key", s.setOnlineKey)
+	route(store.Admin, "DELETE "+v1+"/online/key", s.removeOnlineKey)
+	route(store.Admin, "POST "+v1+"/libraries/{id}/online", s.lookAgain)
+	for what, container := range map[string]bool{"items": false, "containers": true} {
+		route(store.Admin, "GET "+v1+"/"+what+"/{id}/online", onlineRoute(s.onlinePicture, container))
+		route(store.Admin, "DELETE "+v1+"/"+what+"/{id}/online", onlineRoute(s.refusePicture, container))
+		route(store.Admin, "POST "+v1+"/"+what+"/{id}/online", onlineRoute(s.findPicture, container))
+	}
 	route(store.Admin, "GET "+v1+"/trash", s.trash)
 	route(store.Admin, "POST "+v1+"/trash/restore", s.restoreTrash)
 	route(store.Admin, "POST "+v1+"/trash/delete", s.eraseTrash)
@@ -289,6 +301,7 @@ func (s *Server) explain(h http.Header, r *http.Request, err error) (status int,
 	failed, isDevice := errors.AsType[*session.DeviceError](err)
 	conversion, isConversion := errors.AsType[*transcode.FailedError](err)
 	change, isChange := errors.AsType[*manage.Error](err)
+	aboutKey, isKey := errors.AsType[online.KeyError](err)
 	aboutCopy, isCopy := errors.AsType[*prepared.Error](err)
 	_, isTooLarge := errors.AsType[*http.MaxBytesError](err)
 	switch {
@@ -304,6 +317,8 @@ func (s *Server) explain(h http.Header, r *http.Request, err error) (status int,
 		if err == prepared.ErrInUse {
 			code = "in_use"
 		}
+	case isKey:
+		status, code, message = http.StatusBadRequest, "key", aboutKey.Error()
 	case errors.Is(err, store.ErrFull):
 		status, code, message = http.StatusConflict, "full", "A playlist can't hold more than 10,000 things."
 	case isInvalid:

@@ -25,6 +25,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/events"
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/manage"
+	"github.com/OMG-Software/OMGMedia/internal/online"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
@@ -74,8 +75,11 @@ func (f *fixture) open() {
 	}
 	f.server = &Server{
 		Store: db, Auth: auth.New(db), Libraries: manager, Artwork: cache, Events: &events.Hub{},
+		// Nothing runs it, so it never asks anyone anything.
+		Online: online.New(online.Config{Store: db, Artwork: cache, KeyFile: filepath.Join(f.TempDir(), "tmdb.key"), Log: log}),
 		Manage: files, Uses: uses, Log: log, Hosts: []string{"media.example"},
 	}
+	cache.Online = artwork.Folder(f.TempDir())
 	apps, err := auth.NewApps(db, make([]byte, 32))
 	if err != nil {
 		f.Fatal(err)
@@ -85,6 +89,7 @@ func (f *fixture) open() {
 		Store: db, Apps: apps, Artwork: cache, Uses: uses, Version: "test", Log: log,
 		Progress: f.server.PublishProgress, Playlist: f.server.PublishPlaylist, Stars: f.server.PublishStars, Used: f.server.PublishApps,
 	}
+	f.server.Online.Changed = f.server.PublishOnline
 	manager.Changed, manager.Prepare, files.Changed = f.server.PublishScan, files.Prepare, f.server.PublishItems
 	f.handler = f.server.Handler()
 
@@ -200,6 +205,8 @@ func TestWhoMayDoWhat(t *testing.T) {
 		"GET /libraries/1/folders", "GET /items/1/edits", "PATCH /items/1", "PUT /items/1/artwork", "DELETE /items/1/artwork",
 		"POST /items/1/move", "DELETE /items/1", "POST /items/bulk", "GET /trash", "POST /trash/restore", "POST /trash/delete",
 		"GET /prepared", "GET /prepared/ready", "DELETE /prepared", "POST /items/1/prepared", "DELETE /items/1/prepared",
+		"GET /online", "PUT /online/key", "DELETE /online/key", "POST /libraries/1/online", "GET /items/1/online", "DELETE /items/1/online",
+		"POST /items/1/online", "GET /containers/1/online", "DELETE /containers/1/online", "POST /containers/1/online",
 		"GET /uploads", "POST /uploads", "GET /uploads/x", "PUT /uploads/x", "POST /uploads/x/finish", "DELETE /uploads/x",
 	}
 	forAll := []string{

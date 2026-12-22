@@ -186,6 +186,15 @@ func TestUpgrades(t *testing.T) {
 						t.Errorf("the copy is %+v, %v", p, err)
 					}
 				}
+				// Nobody has agreed to anything by upgrading.
+				if l, err := db.Library(ctx, 1); from >= 2 && (err != nil || l.OnlinePictures != (from >= 12)) {
+					t.Errorf("the library is %+v, %v", l, err)
+				}
+				if from >= 12 {
+					if q, err := db.OnlineQuestionOf(ctx, 0, 21); err != nil || q.ID != 81 || q.State != store.OnlineFound {
+						t.Errorf("the poster is %+v, %v", q, err)
+					}
+				}
 				must(t, db.Close())
 			}
 		})

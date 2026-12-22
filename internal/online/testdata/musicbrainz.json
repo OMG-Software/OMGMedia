@@ -1,0 +1,146 @@
+{
+ "count": 22,
+ "offset": 0,
+ "release-groups": [
+  {
+   "id": "9162580e-5df4-32de-80cc-f45a8d8a9b1d",
+   "score": 100,
+   "title": "Abbey Road",
+   "first-release-date": "1969-09-26",
+   "primary-type": "Album",
+   "artist-credit": [
+    {
+     "name": "The Beatles",
+     "artist": {
+      "id": "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+      "name": "The Beatles",
+      "aliases": [
+       {
+        "name": "ビートルズ"
+       },
+       {
+        "name": "ザ・ビートルズ"
+       },
+       {
+        "name": "비틀스"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "99a0636c-e69f-3099-85f1-e6049b24946c",
+   "score": 92,
+   "title": "Abbey Road Companion",
+   "primary-type": "Other",
+   "artist-credit": [
+    {
+     "name": "The Beatles",
+     "artist": {
+      "id": "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+      "name": "The Beatles",
+      "aliases": [
+       {
+        "name": "ビートルズ"
+       },
+       {
+        "name": "ザ・ビートルズ"
+       },
+       {
+        "name": "비틀스"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "42ef6001-3113-440c-ae7c-3667c7351e35",
+   "score": 92,
+   "title": "Abbey Road Remix",
+   "first-release-date": "2012",
+   "primary-type": "Album",
+   "secondary-types": [
+    "Remix"
+   ],
+   "artist-credit": [
+    {
+     "name": "The Beatles",
+     "artist": {
+      "id": "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+      "name": "The Beatles",
+      "aliases": [
+       {
+        "name": "ビートルズ"
+       },
+       {
+        "name": "ザ・ビートルズ"
+       },
+       {
+        "name": "비틀스"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "4b65927f-9611-48b2-a9da-61c72055683a",
+   "score": 92,
+   "title": "Abbey Road Interactions",
+   "first-release-date": "2020",
+   "primary-type": "Other",
+   "secondary-types": [
+    "Remix"
+   ],
+   "artist-credit": [
+    {
+     "name": "The Beatles",
+     "artist": {
+      "id": "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+      "name": "The Beatles",
+      "aliases": [
+       {
+        "name": "ビートルズ"
+       },
+       {
+        "name": "ザ・ビートルズ"
+       },
+       {
+        "name": "비틀스"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "a265b37e-9c6e-3c84-9acd-f95b9625988c",
+   "score": 86,
+   "title": "No. 3 Abbey Road NW8",
+   "first-release-date": "1991",
+   "primary-type": "Other",
+   "artist-credit": [
+    {
+     "name": "The Beatles",
+     "artist": {
+      "id": "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+      "name": "The Beatles",
+      "aliases": [
+       {
+        "name": "ビートルズ"
+       },
+       {
+        "name": "ザ・ビートルズ"
+       },
+       {
+        "name": "비틀스"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -28,6 +28,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
 	"github.com/OMG-Software/OMGMedia/internal/manage"
+	"github.com/OMG-Software/OMGMedia/internal/online"
 	"github.com/OMG-Software/OMGMedia/internal/prepared"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
 	"github.com/OMG-Software/OMGMedia/internal/store"
@@ -115,6 +116,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 	if err != nil {
 		return fmt.Errorf("open the artwork cache: %w", err)
 	}
+	pictures.Online = artwork.Folder(filepath.Join(cfg.DataDir, "online"))
 	texts, err := subtitle.OpenCache(filepath.Join(cfg.DataDir, "subtitles"), cfg.Subtitles.CacheSize, ffmpeg, log)
 	if err != nil {
 		return fmt.Errorf("open the cache of subtitles: %w", err)
@@ -129,6 +131,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 	copies := prepared.New(prepared.Config{
 		Store: db, Convert: converter, Prober: probe.Prober{Program: ffprobe}, Folder: copiesFolder(cfg),
 		Limit: cfg.Prepared.Limit, Leave: cfg.Prepared.Leave, Log: log,
+	})
+	posters := online.New(online.Config{
+		Store: db, Artwork: pictures, KeyFile: filepath.Join(cfg.DataDir, backup.TMDBKey), Quiet: converter.Quiet, Log: log,
 	})
 	accounts := auth.New(db)
 	apps, err := openApps(ctx, cfg, db, log)
@@ -171,7 +176,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 	libraries.Prepare = manager.Prepare
 	server := &api.Server{
 		Store: db, Auth: accounts, Libraries: libraries, Artwork: pictures, Events: &events.Hub{},
-		Convert: converter, Copies: copies, Subtitles: texts, Manage: manager, Uses: uses, UI: web.Handler(), Log: log, Hosts: cfg.Web.AllowedHosts, Stopping: ctx.Done(),
+		Convert: converter, Online: posters, Copies: copies, Subtitles: texts, Manage: manager, Uses: uses, UI: web.Handler(), Log: log, Hosts: cfg.Web.AllowedHosts, Stopping: ctx.Done(),
 	}
 	server.Apps, server.Addresses = apps, func() []string { return addresses(listener.Addr(), cfg.Web.TLSCert != "") }
 	server.Music = &subsonic.Server{
@@ -185,13 +190,16 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		server.PublishScan(s)
 		if !s.Scanning {
 			copies.Look() // some films may be new, changed or gone
+			posters.Look()
 		}
 	}
 	manager.Changed = func() {
 		server.PublishItems()
 		copies.Look()
+		posters.Look()
 	}
 	copies.Changed = server.PublishPrepared
+	posters.Changed = server.PublishOnline
 	devices.connect(server)
 
 	log.Info("started", "version", version.String(), "web", listener.Addr().String(), "dlna", devices.String(), "data_dir", cfg.DataDir)
@@ -204,6 +212,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		lifecycle.Task{Name: "converting", Run: converter.Run},
 		lifecycle.Task{Name: "prepared copies", Run: copies.Run},
 		lifecycle.Task{Name: "subtitles", Run: texts.Run},
+		lifecycle.Task{Name: "pictures from the internet", Run: posters.Run},
 		lifecycle.Task{Name: "web", Run: func(ctx context.Context) error {
 			return httpserver.Run(ctx, httpserver.Config{
 				Listener: httpserver.Limit(listener, 1024, 256), Handler: server.Handler(), Log: log, TLSCert: cfg.Web.TLSCert, TLSKey: cfg.Web.TLSKey,

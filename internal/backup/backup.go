@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/rootfile"
@@ -28,6 +29,7 @@ import (
 const (
 	Database = "omgmedia.db"
 	AppKey   = "app-passwords.key"
+	TMDBKey  = "tmdb.key" // see the online package
 	Profiles = "profiles"
 
 	label    = "omgmedia-backup.json" // always first
@@ -35,6 +37,9 @@ const (
 	format   = 1
 	maxSmall = 1 << 20 // bytes of anything but the database
 )
+
+// keys are secrets that aren't in the database.
+var keys = []string{AppKey, TMDBKey}
 
 var profileName = regexp.MustCompile(`^` + Profiles + `/[^/\\:.][^/\\:]{0,200}\.toml$`)
 
@@ -140,8 +145,10 @@ func pack(ctx context.Context, out io.Writer, dataDir, config, database string) 
 		}
 		return small(name, data)
 	}
-	if err := add(AppKey, dataDir, AppKey); err != nil {
-		return err
+	for _, name := range keys {
+		if err := add(name, dataDir, name); err != nil {
+			return err
+		}
 	}
 	profiles, err := os.ReadDir(filepath.Join(dataDir, Profiles))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -191,7 +198,7 @@ func Restore(ctx context.Context, file, dataDir string) (config []byte, from str
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, "", err
 	}
-	for _, name := range []string{Database, Database + "-wal", Database + "-shm", Database + "-journal", AppKey, Profiles} {
+	for _, name := range []string{Database, Database + "-wal", Database + "-shm", Database + "-journal", AppKey, TMDBKey, Profiles} {
 		if _, err := os.Lstat(filepath.Join(dataDir, name)); err == nil {
 			return nil, "", fmt.Errorf("there's a server's data in %s already (%s); stop the server and move that away first", dataDir, name)
 		} else if !errors.Is(err, fs.ErrNotExist) {
@@ -215,7 +222,7 @@ func Restore(ctx context.Context, file, dataDir string) (config []byte, from str
 	}
 	// The database comes last, as that's what makes it a server's data.
 	var placed []string
-	for _, name := range []string{Profiles, AppKey, Database} {
+	for _, name := range []string{Profiles, AppKey, TMDBKey, Database} {
 		at := filepath.Join(dataDir, name)
 		err := os.Rename(filepath.Join(work, name), at)
 		if errors.Is(err, fs.ErrNotExist) && name != Database {
@@ -260,7 +267,7 @@ func unpack(ctx context.Context, in io.Reader, into string) (config []byte, from
 		if err != nil {
 			return nil, "", fmt.Errorf("it's damaged: %w", err)
 		}
-		known := h.Name == label || h.Name == Database || h.Name == AppKey || h.Name == settings || profileName.MatchString(h.Name)
+		known := h.Name == label || h.Name == Database || slices.Contains(keys, h.Name) || h.Name == settings || profileName.MatchString(h.Name)
 		if !known || seen[h.Name] || h.Typeflag != tar.TypeReg || (h.Name == label) != (len(seen) == 0) || len(seen) > 10_000 {
 			return nil, "", errors.New("it isn't a backup of OMGMedia")
 		}

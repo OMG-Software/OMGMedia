@@ -45,6 +45,10 @@ const (
 // more than any thumbnail needs.
 var chosenSize = Size{1600, 1600}
 
+// onlineSize is the same for a picture from the internet: a little more than the
+// largest thumbnail.
+var onlineSize = Size{1024, 1024}
+
 var (
 	// ErrNone means an item has nothing to make a thumbnail from.
 	ErrNone = errors.New("no artwork")
@@ -59,9 +63,15 @@ type Source struct {
 	load        func(context.Context) ([]byte, error) // instead of path
 	identity    string                                // changes when the picture does
 	stream      int                                   // ffmpeg's number, or -1 to let it choose
-	at          time.Duration                         // position of the frame, in a video
+	frame       bool                                  // of a video, and not a picture that was made to stand for it
+	at          time.Duration                         // its position
 	orientation int                                   // EXIF orientation to correct
+	low         bool                                  // nobody is waiting for it
 }
+
+// Frame reports whether it's only a frame of a video, for want of anything
+// better.
+func (s Source) Frame() bool { return s.frame }
 
 // Find picks the best picture for a file: one beside it, one inside it, or
 // failing that a frame of the video. file and sidecar are in the folder root,
@@ -84,7 +94,7 @@ func Find(kind media.Kind, root, file, fingerprint, sidecar string, info *media.
 		return src, nil
 	}
 	if kind == media.Video {
-		src.at = info.Duration / 10 // past any black opening
+		src.frame, src.at = true, info.Duration/10 // past any black opening
 		return src, nil
 	}
 	return Source{}, ErrNone
@@ -99,6 +109,9 @@ func Chosen(hash string, load func(context.Context) ([]byte, error)) Source {
 // Cache holds thumbnails as JPEG files, dropping the least recently used when
 // they take up too much room.
 type Cache struct {
+	// Online is where pictures from the internet are kept.
+	Online Folder
+
 	dir     string
 	limit   int64
 	program string // ffmpeg
@@ -148,8 +161,7 @@ func OpenCache(dir string, limit int64, program string) (*Cache, error) {
 
 // Get returns the path of a JPEG thumbnail of src, making it if necessary.
 func (c *Cache) Get(ctx context.Context, src Source, size Size) (string, error) {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%d|%d|%d|%v", version, src.identity, src.stream, src.at, src.orientation, size))
-	name := hex.EncodeToString(sum[:16]) + ".jpg"
+	name := nameOf(src, size)
 	path := filepath.Join(c.dir, name)
 	for {
 		c.mu.Lock()
@@ -205,6 +217,11 @@ func (c *Cache) Get(ctx context.Context, src Source, size Size) (string, error) 
 	return path, nil
 }
 
+func nameOf(src Source, size Size) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%d|%d|%d|%v", version, src.identity, src.stream, src.at, src.orientation, size))
+	return hex.EncodeToString(sum[:16]) + ".jpg"
+}
+
 func (c *Cache) make(ctx context.Context, src Source, size Size) ([]byte, error) {
 	select {
 	case c.slots <- struct{}{}:
@@ -257,7 +274,13 @@ func (c *Cache) make(ctx context.Context, src Source, size Size) ([]byte, error)
 	filter += fmt.Sprintf("scale=w='max(1,round(iw*sar*%s))':h='max(1,round(ih*%s))',setsar=1,"+
 		"format=rgba,split[a][b];[a]drawbox=c=white:t=fill[w];[w][b]overlay=format=auto,format=yuvj420p", fit, fit)
 	args = append(args, "-an", "-sn", "-frames:v", "1", "-vf", filter, "-q:v", "4", "-f", "mjpeg", "pipe:1")
-	data, err := ffmpeg.RunOn(ctx, file, nil, 4<<20, c.program, args...)
+	const most = 4 << 20
+	var data []byte
+	if src.low {
+		data, err = ffmpeg.RunLow(ctx, file, most, c.program, args...)
+	} else {
+		data, err = ffmpeg.RunOn(ctx, file, nil, most, c.program, args...)
+	}
 	if err == nil && len(data) == 0 {
 		return nil, ErrNone // nothing could be decoded
 	}
@@ -268,6 +291,16 @@ func (c *Cache) make(ctx context.Context, src Source, size Size) ([]byte, error)
 // sensible size, the right way up, with nothing else in it. The error is
 // ErrNotPicture if it isn't one.
 func (c *Cache) Import(ctx context.Context, data []byte) ([]byte, error) {
+	return c.adopt(ctx, data, chosenSize, false)
+}
+
+// ImportOnline is Import for a picture from the internet, which nobody is
+// waiting for. As there may be thousands, they're smaller.
+func (c *Cache) ImportOnline(ctx context.Context, data []byte) ([]byte, error) {
+	return c.adopt(ctx, data, onlineSize, true)
+}
+
+func (c *Cache) adopt(ctx context.Context, data []byte, size Size, low bool) ([]byte, error) {
 	extension, ok := pictureTypes[http.DetectContentType(data)]
 	if !ok {
 		return nil, ErrNotPicture
@@ -277,7 +310,7 @@ func (c *Cache) Import(ctx context.Context, data []byte) ([]byte, error) {
 		return nil, err
 	}
 	defer remove()
-	jpeg, err := c.make(ctx, Source{root: c.dir, path: path, stream: -1, orientation: probe.Orientation(filepath.Join(c.dir, path))}, chosenSize)
+	jpeg, err := c.make(ctx, Source{root: c.dir, path: path, stream: -1, orientation: probe.Orientation(filepath.Join(c.dir, path)), low: low}, size)
 	if _, failed := errors.AsType[*ffmpeg.ExitError](err); failed || errors.Is(err, ErrNone) {
 		return nil, fmt.Errorf("%w: %w", ErrNotPicture, err)
 	}
