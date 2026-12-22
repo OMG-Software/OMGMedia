@@ -12,7 +12,8 @@ import (
 )
 
 // openToPages lets a web page from anywhere have what it's about to be sent. A
-// Chromecast plays things in one, from Google.
+// Chromecast plays things in one, from Google, and so do some FCast receivers,
+// from a file of their own.
 //
 // Only what's at an address with a valid token may have this. Whoever knows
 // that may have the file anyway. Everything else here stays closed to pages, or

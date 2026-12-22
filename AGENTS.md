@@ -1,8 +1,8 @@
 # OMGMedia
 
-A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs and Chromecasts. Music apps can use it too.
+A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs, Chromecasts and FCast receivers. Music apps can use it too.
 
-**Status: M0 to M10 and M12 are built**: libraries, API, web UI, DLNA server, "Play to", converting, subtitles, media management, device profiles, Chromecast, and OpenSubsonic for music apps. No real TV, Chromecast or music app has been tried. The next steps are M13 (FCast), M14 (prepared copies) and then M11 (hardening and release) in [docs/implementation-plan.md](docs/implementation-plan.md). AirPlay was looked into and left out ([docs/airplay.md](docs/airplay.md)). Update this line when that changes.
+**Status: M0 to M10, M12 and M13 are built**: libraries, API, web UI, DLNA server, "Play to", converting, subtitles, media management, device profiles, Chromecast, FCast, and OpenSubsonic for music apps. No real TV, Chromecast, FCast receiver or music app has been tried. The next steps are M14 (prepared copies) and then M11 (hardening and release) in [docs/implementation-plan.md](docs/implementation-plan.md). AirPlay was looked into and left out ([docs/airplay.md](docs/airplay.md)). Update this line when that changes.
 
 ## Before you start work
 
@@ -30,7 +30,7 @@ To try the server, add a library, then start it:
 go run ./cmd/omgmedia -data-dir .dev library add -kind videos -dlna no testdata/media
 ```
 
-Starting it also announces it to every device on the network. To keep an experiment to this machine, add `-dlna-listen 127.0.0.1:8200`, or `-dlna-enabled false`. Both keep the search for Chromecasts (mDNS) off the network too. Tests must always do one of these. To try discovery between machines, use a private network: `unshare -rn` and a `veth` pair.
+Starting it also announces it to every device on the network. To keep an experiment to this machine, add `-dlna-listen 127.0.0.1:8200`, or `-dlna-enabled false`. Both keep the search for Chromecasts and FCast receivers (mDNS) off the network too. Tests must always do one of these. To try discovery between machines, use a private network: `unshare -rn` and a `veth` pair.
 
 The web UI and API are on `:8080`. A plain `go run` or `go build` includes the web UI only if `make web` has been run. Creating the first account from another machine needs the `setup_code` in the log.
 
@@ -49,7 +49,7 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 
 ## Architecture rules
 
-- **Two listeners.** Web (`:8080`) needs a login. DLNA (`:8200`) is plain HTTP, LAN only, with no login. Never put admin routes, API routes or permissive CORS on the DLNA listener. The one exception to the last is what's at `/cast/<token>/` once the token has been found valid, through `openToPages`, as Chromecasts play things in a web page.
+- **Two listeners.** Web (`:8080`) needs a login. DLNA (`:8200`) is plain HTTP, LAN only, with no login. Never put admin routes, API routes or permissive CORS on the DLNA listener. The one exception to the last is what's at `/cast/<token>/` once the token has been found valid, through `openToPages`, as Chromecasts and some FCast receivers play things in a web page.
 - **Every API route needs a login** unless `api.Handler` lists it as public. Changes need the admin role, apart from a user's own password, progress, choice of sound and subtitles, and playlists. Add new routes to `TestWhoMayDoWhat`.
 - **Music apps only get in with app passwords,** and those only work at `/rest/` (`internal/subsonic`), on the web listener. A user's own password must never work there, nor an app password anywhere else. Add nothing to `/rest/` that isn't about music, and give nobody admin rights there.
 - **Never change what an ID at `/rest/` means.** Apps keep them. `ids.go` in `internal/subsonic` lists them.
@@ -60,7 +60,7 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - **One place that converts.** Only `internal/transcode` runs ffmpeg for playback. It limits how many run at once, shares them, holds them back and cleans up. Always give it an `Owner`, and never start a conversion for a `HEAD` request.
 - **Workarounds are data.** Device-specific behaviour goes in a device profile (`internal/device/profiles`), never `if samsung` in a handler. A profile says what its evidence is, and is `tested` only if someone tried it on the device. [docs/device-profiles.md](docs/device-profiles.md) explains the format to users, so change both together.
 - **Every request from a device goes through `welcome`** in `internal/mediaserver`, which finds its profile and turns away blocked ones. Get the profile from `visitor(r)`, never from the `User-Agent`. Add new routes to `TestBlockedDevices`. Sessions refuse blocked renderers.
-- **Protocol stays at the edge.** Sessions and the API use the `renderer.Renderer` interface and never see SOAP, DIDL-Lite or Cast messages.
+- **Protocol stays at the edge.** Sessions and the API use the `renderer.Renderer` interface and never see SOAP, DIDL-Lite, Cast or FCast messages.
 - **The server owns cast sessions and queues.** They must continue when every browser is closed. Every user sees and controls every session (D21).
 - **`internal/mediaserver` never gets the full store.** It reads shared libraries through `store.Shared`. Cast files come from `Config.Cast`, which needs a valid token.
 - **Subtitles are read in one place.** `subtitle.Cache` reads files and takes tracks out of films. Only its `Cue`s are written out again, so nothing in a file reaches a browser or TV as it was. Never pass on the bytes of a file.
@@ -86,8 +86,10 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - Music apps put their login in the address. Log a request to `/rest/` only by `subsonic.Name`, and never put a parameter in an error or a message. Methods get a request without them.
 - Any website may use `/rest/`, and none may use `/api/`. That's safe only while `/rest/` ignores cookies.
 - The key for app passwords (`app-passwords.key`) stays out of the database, the log and the API.
-- Contact DLNA renderers only through the client in `internal/upnp`, and Chromecasts only through `internal/castv2`. They keep to the device's own LAN address and limit size and time.
-- A Chromecast's certificate can't be checked, so `castv2.Dial` doesn't. That's the only place with `InsecureSkipVerify`. Never make it a setting or share its TLS configuration.
+- Contact DLNA renderers only through the client in `internal/upnp`, Chromecasts only through `internal/castv2`, and FCast receivers only through `internal/fcast`. They keep to the device's own LAN address and limit size and time.
+- `InsecureSkipVerify` is in two places, and no others: never make it a setting, or share the TLS configuration. A Chromecast's certificate can't be checked, so `castv2.Dial` doesn't. `fcast.Dial` compares the receiver's key with the one that it announced instead, in `VerifyConnection`. That keeps out people who listen, but not someone who announces a receiver of their own.
+- Never fall back to an older version of FCast with a receiver that announced version 4, as that turns encryption off.
+- Names that mDNS gives go through `nearby.Plain` before they're shown.
 - Never search for, or send commands to, real devices from tests or experiments. Listening on `127.0.0.1` keeps discovery on this machine; `unshare -rn` gives a private network.
 - Read items for users through the `visible_items` view, which leaves out missing and unreadable files.
 - The DLNA listener answers only local addresses, and only a `Host` that is an IP address or our own name. The second stops websites from reaching it through a visitor's browser.
@@ -195,6 +197,21 @@ Checked against the [OpenSubsonic documentation](https://opensubsonic.netlify.ap
 - `getOpenSubsonicExtensions` works without a login. List only what's built.
 - In JSON, a list that's empty is `[]`, never `null` or missing.
 
+### FCast
+
+Read in the documentation and in the source of the released receivers: [docs.fcast.org](https://docs.fcast.org/) and [futo-org/fcast](https://github.com/futo-org/fcast). No receiver has been tried.
+
+- mDNS: `_fcast._tcp.local`, usually with TCP port 46899. The name is all that stays the same. Version 4 has `v=4` and `fp`, the SHA-256 of the receiver's public key in Base64, which changes each time it starts. Older ones have `version`, `appName` and `appVersion`.
+- A packet is a 4-byte **little-endian** length that counts what follows, one byte for its kind, and a body. At most 32,000 bytes, or 512 KiB in version 4. Send each in one write, as some receivers misread parts.
+- Both sides send `Version` (11) first, and the older one is used. Then version 3 wants `Initial` (14), and version 4 starts TLS 1.3 on the same connection, where the sender is the client, and wants an introduction.
+- `Ping` (12) and `Pong` (13) are in every version from 2, and are answered in order.
+- Up to version 3: `Play` 1, `Pause` 2, `Resume` 3, `Stop` 4, `Seek` 5, `PlaybackUpdate` 6 (state 0 idle, 1 playing, 2 paused), `VolumeUpdate` 7, `SetVolume` 8, `PlaybackError` 9, `PlayUpdate` 15, `SubscribeEvent` 17 and `Event` 19, all with JSON. Times are in seconds, and the volume goes from 0 to 1.
+- The end of a film is only certain from the event `MediaItemEnd` (1), which has to be subscribed to. Android's says that it's paused just before.
+- In version 4 everything is `Flatbuf` (20). Pausing is `PlaybackStateChanged`, moving `ProgressChanged` in microseconds, and the same messages come back as news. `Error` names the packet that it's about, counted from 0, with those before TLS included.
+- `Load` and `Stop` are only told to others, never to who sent them. Older receivers tell nobody that they've stopped.
+- No version can mute, and only version 4 takes subtitles beside a film.
+- HLS is only recognised as `application/vnd.apple.mpegurl`. A start of `0` counts as none.
+
 ### Events (GENA)
 
 - `SUBSCRIBE` with `CALLBACK`, `NT: upnp:event` and `TIMEOUT: Second-1800`. Renew with only `SID` and `TIMEOUT`. ‡
@@ -203,6 +220,7 @@ Checked against the [OpenSubsonic documentation](https://opensubsonic.netlify.ap
 
 ## Go traps in this project
 
+- Google's Go library for FlatBuffers panics at a bad offset, as it has no verifier. Read what a device sends with `internal/fcast/flat`.
 - `Header.Set` changes case: `contentFeatures.dlna.org` becomes `Contentfeatures.dlna.org`, and some devices are case-sensitive. Assign to the map directly: `w.Header()["contentFeatures.dlna.org"] = []string{v}`. Reading with `Header.Get` works for incoming headers.
 - `encoding/xml` rewrites namespace prefixes, and TVs often expect the usual `dc:`, `upnp:` and `s:`. It also writes quotes as `&#34;`, which simple parsers may not know. `internal/upnp` has its own writer for output; compare it with golden files (`go test ./internal/upnp ./internal/mediaserver -update`). Reading with `encoding/xml` is fine.
 - Don't set `WriteTimeout` on a server that streams media. Set `ReadHeaderTimeout`, and use `http.ResponseController` for per-write deadlines.
@@ -238,9 +256,10 @@ Checked against the [OpenSubsonic documentation](https://opensubsonic.netlify.ap
 - Browser tests that run at once share `127.0.0.1`, and see each other's pretend TVs. A pretend device that browses needs an address of its own, such as `127.0.0.9`.
 - Browser tests are in `web/e2e`, each with its own server and generated media. Tests share that media, so one that changes files needs a copy: use `addWritable`. They also check accessibility, so call `checkAccessibility` on new screens. The controls over a film hide themselves, so use `pressControl` and `seek`.
 - The controls over a film hide after 3 s, and a click on a hidden one waits. Use `pressControl` in browser tests.
+- The connections of `internal/testnet` have no buffer, unlike real ones. If both sides write first, as in FCast, one has to read meanwhile.
 - Use `testing/synctest` for timers and expiry. No `time.Sleep` in tests.
 - Every `Renderer` implementation runs the shared contract tests in `internal/renderer/renderertest`.
-- `internal/fakerenderer` is a pretend TV and `internal/fakecast` a pretend Chromecast, which can be slow, silent, stubborn or gone. Browser tests run them as programs, `faketv` and `fakechromecast`; they must never be part of `omgmedia`.
+- `internal/fakerenderer` is a pretend TV, `internal/fakecast` a pretend Chromecast and `internal/fakefcast` a pretend FCast receiver, which can be slow, silent, stubborn or gone. Browser tests run them as programs, `faketv`, `fakechromecast` and `fakefcastreceiver`; they must never be part of `omgmedia`.
 - Real sockets don't work in a `synctest` bubble, as waiting on one stops the fake clock. Use `internal/testnet`.
 - Passing in VLC doesn't prove a TV works. Only record results in the plan's compatibility table after testing on that device, and say clearly what wasn't tested.
 

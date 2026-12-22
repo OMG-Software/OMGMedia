@@ -30,7 +30,7 @@ export function Devices() {
       <div className="narrow">
         <h1>Devices</h1>
         <Message title="DLNA is turned off">
-          <p>So no device can find this server, and nothing can be played on one, Chromecasts included. The setting is dlna.enabled.</p>
+          <p>So no device can find this server, and nothing can be played on one, Chromecasts and FCast receivers included. The setting is dlna.enabled.</p>
         </Message>
       </div>
     );
@@ -108,7 +108,7 @@ function Row({ device: d, profiles, recording }: { device: Device; profiles: Pro
             For at most 15 minutes, the server keeps what it and this device say to each other, so that someone can find out what goes wrong. Start it, and then do on the device what
             doesn't work.
           </p>
-          {d.id.startsWith('cast:') && <p>Of a Chromecast, that's only what it fetches. What it's told to do isn't kept.</p>}
+          {/^f?cast:/.test(d.id) && <p>Of a Chromecast or FCast receiver, that's only what it fetches. What it's told to do isn't kept.</p>}
           <p>It's only kept in memory, and takes the place of an earlier recording.</p>
         </Confirm>
       )}

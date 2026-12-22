@@ -4,12 +4,12 @@ OMGMedia is a media server for your home. It takes the films, music and photos o
 
 - **In a web browser**, on any computer, phone or tablet. This is also where you manage your media.
 - **On TVs, consoles and media players**, which find the server by themselves and browse it with their own menus. It's DLNA-compatible.
-- **Sent from the browser to a TV, speaker or Chromecast.** The web page becomes the remote control, and playing goes on when you close it.
+- **Sent from the browser to a TV, speaker, Chromecast or FCast receiver.** The web page becomes the remote control, and playing goes on when you close it.
 
 What a device can't play is converted as it plays, with your graphics card if it can help. Your media stays on your network, there's no subscription, and it's all one program.
 
 > [!IMPORTANT]
-> **OMGMedia is new, and hasn't been tried on a real TV, console, speaker or Chromecast yet.** It has only been tested with browsers, other software and pretend devices. [Tell us](https://github.com/OMG-Software/OMGMedia/issues) how it goes with yours.
+> **OMGMedia is new, and hasn't been tried on a real TV, console, speaker, Chromecast or FCast receiver yet.** It has only been tested with browsers, other software and pretend devices. [Tell us](https://github.com/OMG-Software/OMGMedia/issues) how it goes with yours.
 
 **Contents:** [What it does](#what-it-does) · [Set it up](#set-it-up) · [Use it on your devices](#use-it-on-your-devices) · [Privacy and safety](#privacy-and-safety) · [Settings](#settings) · [When something doesn't work](#when-something-doesnt-work) · [Development](#development)
 
@@ -174,9 +174,9 @@ If the computer has a firewall, open these ports to your home network:
 | Port | For |
 |---|---|
 | TCP 8080 | The web page |
-| TCP 8200 | TVs, speakers, consoles and Chromecasts |
+| TCP 8200 | TVs, speakers, consoles, Chromecasts and FCast receivers |
 | UDP 1900 | Being found by TVs, and finding them |
-| UDP 5353 | Finding Chromecasts |
+| UDP 5353 | Finding Chromecasts and FCast receivers |
 
 With `firewalld` (Fedora):
 
@@ -201,6 +201,7 @@ Find the server's address first. On the server, `hostname -I` shows it, for exam
 | Computer, phone or tablet | [Web browser](#computers-phones-and-tablets) |
 | Smart TV | [Its own media player](#tvs-consoles-and-media-players), or [send to it from the browser](#send-it-to-a-tv-speaker-or-chromecast) |
 | Chromecast, Google TV | [Send to it from the browser](#send-it-to-a-tv-speaker-or-chromecast) |
+| Computer, Android TV or other screen with an [FCast](https://fcast.org) receiver app | [Send to it from the browser](#send-it-to-a-tv-speaker-or-chromecast) |
 | Games console, streaming stick or box | [An app that supports DLNA](#tvs-consoles-and-media-players) |
 | Network speaker or receiver | [Send to it from the browser](#send-it-to-a-tv-speaker-or-chromecast), if it supports DLNA or Google Cast |
 | Music app on a phone or computer | [Apps for Subsonic servers](#music-apps) |
@@ -245,7 +246,11 @@ If the device has no such thing, install an app that supports DLNA or UPnP. **VL
 
 You can close the browser, and it plays on. Anyone who's logged in can control it. This works for libraries that aren't shared too: only the thing you play is made available to the device, for a limited time.
 
-Chromecasts need an internet connection to start, because they load their player from Google. The media itself stays on your network. Photos can't be sent to a device yet.
+Chromecasts need an internet connection to start, because they load their player from Google. The media itself stays on your network. FCast receivers don't need the internet for this.
+
+An **FCast receiver** is a free app that makes a computer or TV box a screen to send things to. Install it there and start it, and it appears in the list like a TV. The server connects to it on TCP port 46899, so a firewall on *that* machine has to let this in, along with UDP 5353. Older ones can't be sent subtitles, so those are drawn onto the picture. Like a TV, a receiver does as anyone on your network says.
+
+Photos can't be sent to a device yet.
 
 ### Music apps
 
@@ -307,7 +312,7 @@ omgmedia -help
 | "This server doesn't go by that name" | Use the IP address, or add the name to `web.allowed_hosts` |
 | The TV doesn't list the server | Is a library shared? Is the TV on the same network, not guest Wi-Fi? Is UDP 1900 open? Then turn the TV off and on |
 | The TV finds the server but can't open it | Open TCP 8200 |
-| A TV or Chromecast isn't under **Play on…** | Turn it on and wait two minutes. A strict firewall can also block its answers, as they come to a port that changes, so allow your whole home network |
+| A TV, Chromecast or FCast receiver isn't under **Play on…** | Turn it on and wait two minutes. A strict firewall can also block its answers, as they come to a port that changes, so allow your whole home network |
 | It worked in a container or virtual machine, but no devices are found | Use the host's network, or a bridged one. Devices are found with multicast, which others don't pass on |
 | `dlna.listen: address already in use` | Another media server is running. Stop it, or choose another port with `-dlna-listen :8201` |
 | "ffprobe is needed to read media" | Install ffmpeg, as described above. On Windows, then open a new window |
@@ -330,3 +335,5 @@ make dev     # run it, with its data in .dev/
 ## Licence
 
 [GPLv3](LICENSE). OMGMedia isn't certified by, or connected with, the DLNA organisation, Google or Apple.
+
+This application is an independent community implementation of the FCast protocol. It is not affiliated with FUTO. FCast is a registered trademark of FUTO.

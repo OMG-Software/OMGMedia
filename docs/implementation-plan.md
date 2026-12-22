@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 to M10 and M12 are built, though nothing since M4 has been tried on a real TV or Chromecast, nor M12 with a real music app, and the profiles for real devices (M9.2) wait for some; M13 is next, then M14, and M11 last**. Last updated 2026-12-22.
+Status: **M0 to M10, M12 and M13 are built, though nothing since M4 has been tried on a real TV, Chromecast or FCast receiver, nor M12 with a real music app, and the profiles for real devices (M9.2) wait for some; M14 is next, and M11 last**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -99,6 +99,12 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D64 | Windows | Supported, with an installer for one user and a zip. No service: it runs in a window | Asked for by the owner. Every Go test runs there too. ffmpeg gets the open file as its input, as Windows can't pass on more than that | If people ask for a service |
 | D65 | Converting ahead of time | A copy beside the original, only of films that need it, in our own data directory. The original is never changed or replaced. Converting while playing stays, for whatever has no copy that suits | Asked for by the owner on 2026-12-22. A copy can be sent like any file, so moving about works on every TV, and a slow computer can keep up. Replacing originals would lose HDR, 4K and surround sound for good, and libraries are read-only (D4) | Settled |
 | D66 | What prepared copies are | MP4 with H.264, 8-bit, at most 1080p, and AAC in stereo, with its index at the front. A picture that's already like that is copied, not converted again | Nearly everything plays it. Many 4K TVs play HEVC too, but older ones and some browsers don't, and those that do can have the original | After a real TV has been tried |
+| D67 | FCast versions | 4 for receivers that announce it, and else 3, or 2 for the oldest. Not 1. One that announces version 4 is never spoken to in an older one | On 2026-12-22 the released app for computers speaks 4 (3.0.3 and later) and still accepts 3. Those for Android (2.1.5) and webOS (2.0.1) and the older one for computers (2.2.4) speak 3, and Tizen's (1.0.0) speaks 2. So 3 alone would nearly do, but only 4 says what a receiver plays, takes subtitles beside a film, and encrypts. 1 has no way to tell whether something arrived. Going back to 3 would let anyone on the way turn encryption off | Settled |
+| D68 | FCast client | Our own: `internal/fcast` for the protocol, with a small reader and writer of FlatBuffers in `internal/fcast/flat`, and `internal/renderer/fcast` for the rest. No new dependency | There's no Go library for it. Google's for FlatBuffers has no check of what it reads, and stops the program at a bad offset. We need a dozen tables | Settled |
+| D69 | Proof that an FCast receiver is one | With version 4, the key in its certificate has to be the one that it announced. With 2 and 3, none, and nothing is encrypted | It's all that the protocol has. It keeps out those who only listen. Announcements are signed by nobody, so it doesn't keep out someone who announces a receiver of their own, who learns a title and an address for one file, as in D48 | Settled |
+| D70 | Which FCast receiver is which | By the name that it announces. A receiver with another name is another device, and what was chosen for it stays with the old name | Nothing else stays the same: it makes a new key each time it starts, and may get another address. A newcomer with the same name is only believed if the one that we know no longer answers | If the protocol gets an ID |
+| D71 | FCast receivers and the DLNA settings | As for Chromecasts (D49 to D51): no setting of their own, the same listener and networks, and HLS for what has to be converted | The same reasons. Receivers built on a browser also need what D50 allows | Settled |
+| D72 | Subtitles on FCast receivers | With version 4, sent as text if the receiver says that it takes them, and the remote control says that it isn't sure. With 2 and 3, drawn onto the picture | Only version 4 has a way to send them. A receiver can still turn them down once it knows the film, and does so for one that it takes for live | When there are receivers to try |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -154,15 +160,19 @@ internal/lan/         network interfaces, and which addresses are local
 internal/ssdp/        discovery: advertise, respond, search
 internal/mdns/        looks for services by multicast DNS
 internal/castv2/      connections to Google Cast devices, and their messages
+internal/fcast/       connections to FCast receivers, their messages, and flat/ for FlatBuffers
 internal/upnp/        device descriptions, SOAP server and client, DIDL-Lite
 internal/gena/        event publisher and subscriber
 internal/mediaserver/ ContentDirectory, ConnectionManager, MS registrar
 internal/renderer/    Renderer interface, registry
 internal/renderer/dlna/  AVTransport and RenderingControl
 internal/renderer/cast/  Chromecast
+internal/renderer/fcast/ FCast receivers
+internal/renderer/nearby/ keeps the list of devices that mDNS finds
 internal/renderer/renderertest/  the tests that every Renderer must pass
 internal/fakerenderer/   a pretend TV for tests, and faketv/, which runs it as a program
 internal/fakecast/    a pretend Chromecast for tests, and fakechromecast/, which runs it as a program
+internal/fakefcast/   a pretend FCast receiver for tests, and fakefcastreceiver/, which runs it as a program
 internal/testnet/     a network in memory, for tests with a fake clock
 internal/session/     cast sessions, queue, handoff
 internal/device/      device profiles, profiles/, and the book of devices that we've met
@@ -177,7 +187,7 @@ web/                  web UI source, embed.go and browser tests; dist/ is embedd
 testdata/             generated samples and captured device traffic
 ```
 
-Dependency rule: `playback` imports nothing that does I/O, `api` never imports `renderer/dlna` or `renderer/cast`, DLNA types never leave `upnp`, `mediaserver` and `renderer/dlna`, and those of Google Cast never leave `castv2` and `renderer/cast`.
+Dependency rule: `playback` imports nothing that does I/O, `api` never imports `renderer/dlna`, `renderer/cast` or `renderer/fcast`, DLNA types never leave `upnp`, `mediaserver` and `renderer/dlna`, those of Google Cast never leave `castv2` and `renderer/cast`, and those of FCast never leave `fcast` and `renderer/fcast`. The pretend devices are never part of the program.
 
 ### 3.4 Two interfaces that shape everything
 
@@ -774,21 +784,51 @@ An open alternative to Google Cast, behind the same `Renderer` interface. Asked 
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
-| M13.1 | Choose which protocol versions to speak | M10.2 | Choice recorded in section 2 with reasons |
-| M13.2 | Discovery through mDNS (`_fcast._tcp`), sharing M10's | M10.2 | Receivers appear and disappear in the UI without a refresh |
-| M13.3 | FCast renderer, with converted films and subtitles | M13.1, M13.2 | Passes the shared renderer tests against a fake receiver |
-| M13.4 | Try it with the official receiver | M13.3 | Play, pause, seek, volume, subtitles and end of film work |
+| M13.1 | Choose which protocol versions to speak | M10.2 | Choice recorded in section 2 with reasons. *Done: D67* |
+| M13.2 | Discovery through mDNS (`_fcast._tcp`), sharing M10's | M10.2 | Receivers appear and disappear in the UI without a refresh. *Done* |
+| M13.3 | FCast renderer, with converted films and subtitles | M13.1, M13.2 | Passes the shared renderer tests against a fake receiver. *Done* |
+| M13.4 | Try it with the official receiver. **Waiting for the owner's permission to download it** | M13.3 | Play, pause, seek, volume, subtitles and end of film work (*not known*) |
 
 Notes:
 
-- TCP port 46899. Up to version 3, messages are JSON and nothing is encrypted. Version 4 upgrades the connection to TLS 1.3, checks the receiver's key against its mDNS record, and uses FlatBuffers.
-- Receivers don't ask who is sending, so anyone on the network can control one. That's the protocol's design, and the same as DLNA.
-- The project's code is MIT-licensed. It has a trademark policy, so read that before using its name or logo in the UI.
-- Trying the official receiver means downloading a program, which needs the owner's permission first.
-- Not known yet: whether receivers with version 4 still accept version 3, how version 4 pauses, and whether receivers need CORS headers. M13.1 has to find out.
-- Sources: the [FCast documentation](https://docs.fcast.org/) and [repository](https://github.com/futo-org/fcast), read on 2026-12-22.
+- A packet is a length of 32 bits, one byte for its kind, and a body. Up to version 3 that's JSON, and nothing is encrypted. In version 4 both sides say their version in the open, and then the same connection goes on with TLS 1.3 and FlatBuffers.
+- Receivers don't ask who is sending, so anyone on the network can control one. That's the protocol's design, and the same as DLNA. Others who are connected are also told the address of what's playing. That's good for one file and a limited time.
+- Everything a receiver says is limited: 32,000 bytes for a packet (512 KiB in version 4), 200 packets a second, 15 s of silence, and time limits for connecting (8 s) and for commands (10 s). Only LAN addresses are contacted, and only the one that an announcement came from. The relaxed TLS setting is in one function, `fcast.Dial`, which compares the key instead, and nothing else can use it.
+- The answer to a `Ping` comes after the receiver has read all that was sent before. So each command is followed by one, and what's heard before the answer is about how things were.
+- The code that lists devices, and keeps impostors out, is now `internal/renderer/nearby`, and serves Chromecasts too.
+- Older receivers tell nobody when they're stopped, and only say how far they are while something moves. After 3 s without news from one that should be playing, we connect again, as it says what it has when it's greeted.
+- "Another app" means that the receiver has another address than the one we gave it. We never stop what someone else started.
+- The protocol has no mute, so it's volume 0, and we remember what it was. The volume goes along with each film, as some receivers go to their loudest without it.
+- A converted film is told to start at 1 ms, not 0, which some receivers take for "nowhere in particular" and begin a growing playlist near its end.
+- Receivers of version 4 say what they can play, as one list of containers and one of codecs. Which go together is our own knowledge. Older ones get what browsers and Android's player have in common.
+- Receivers built on a browser (the older one for computers, webOS and Tizen) need the CORS headers that Chromecasts do, and the others don't mind them.
+- The project's code is MIT-licensed, and we took only facts from it. Its trademark policy allows the name to describe what something works with, so that's all we use it for, with its notice in the README and without the logo.
+- Tested without a receiver: the shared renderer tests, against a pretend one in versions 3 and 4 that's perfect, slow, or says that it's paused at the end; one that refuses, turns down subtitles, has another key or an older version, hangs up, moves or vanishes; version 2 apart from being taken over, which it can't tell; whole sessions with converted films, subtitles and albums; and fuzzing of packets, FlatBuffers and news. In browsers, a film moves to it and back, a converted one takes its subtitles along, an album plays on with every browser closed, another app takes over, and it's renamed and blocked. By hand, with the real server on `127.0.0.1` and receivers of versions 2, 3 and 4: finding, playing, pausing, moving, volume, mute, subtitles, a converted film, a playlist to its end without any browser, being taken over, vanishing and blocking.
+- **Not tried with a real receiver.** The pretend one was built from the documentation and source of the real ones, so it shares whatever we've misunderstood. The messages of version 4 were checked by hand against the field numbers in the receiver's own code, but never read by another program. Most in doubt: whether receivers play our growing playlists from the start and to the end, whether they take subtitles for these, and what a receiver on a Mac or Windows announces.
+- Sources: the [FCast documentation](https://docs.fcast.org/) and [repository](https://github.com/futo-org/fcast), read on 2026-12-22 at the tags `desktop-receiver-3.0.4`, `electron-v2.2.4`, `android-v2.1.5`, `android-v42`, `webOS-v2.0.1` and `tizen-v1.0.0`.
 
-**Exit check:** as for M5, with the official FCast receiver in place of the TV.
+**To try a real one:** the owner has to agree to the download first. Use a test library as for the Chromecast in M10, on the same network.
+
+1. Get the receiver for your computer from [fcast.org](https://fcast.org), and check the file against the checksum there if it has one. Start it, and let TCP 46899 and UDP 5353 in through the firewall of the computer that it's on.
+2. Start the server with `-log-level debug`. Is the receiver in the list of "Play on…", with the computer's name? The log says "found a device to play on", or "can't reach a device" and why. An error about TLS or its key means that our reading of version 4 is wrong.
+3. Play an MP4 with H.264 and AAC, from the middle. Is there a picture, the right place and a title? Pause, move, mute, and change the volume, from here and on the receiver.
+4. Do the same with a film that has to be converted. Does it begin where it should, and not later? Does it play on for longer than 10 minutes?
+5. Turn on subtitles in both. Do they appear, and in time? If the receiver turns them down, the log says so, and "Draw them onto the picture" should help.
+6. Play an album, close the browser, and see that the next song starts, and that the cast ends after the last.
+7. Play something on it from another FCast sender, and see that the cast ends here and the other goes on. Then start again, and close the receiver during a film. Does the cast end within half a minute, and does the receiver come back when it's started again?
+8. Do it all again with an app that speaks version 3, such as the one for Android TV.
+9. Write what you saw in section 6, and correct `internal/renderer/fcast/capabilities.go`, or add a profile.
+
+Known limits:
+
+- A receiver of version 4 doesn't say so when a sender with an older version takes it over, and one of version 2 never does. The cast then goes on here until that ends.
+- A blocked receiver that gets both another name and another address is no longer recognised, so it has to be blocked again.
+- Receivers on another network segment (VLAN) aren't found, and it's IPv4 only, as for Chromecasts.
+- Recordings from the Devices page have what a receiver fetches, but not what it's told.
+- Photos can't be cast, though receivers could show them.
+- As for all devices, blocking one blocks its address, so two receivers on one computer are blocked together.
+
+**Exit check:** as for M5, with the official FCast receiver in place of the TV. *Passed with the pretend receiver only, on 2026-12-22. Open until step 8 above is done.*
 
 ### M14: Prepared copies
 
@@ -822,7 +862,7 @@ Built last, after M12, M13 and M14, although its number is lower.
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
-| M11.1 | Security review and fuzzing of SSDP, SOAP, DIDL-Lite, mDNS, Cast messages and range parsing | M4–M10, M12–M14 | Findings fixed or recorded; fuzz targets run in CI |
+| M11.1 | Security review and fuzzing of SSDP, SOAP, DIDL-Lite, mDNS, Cast and FCast messages, and range parsing | M4–M10, M12–M14 | Findings fixed or recorded; fuzz targets run in CI |
 | M11.2 | Load and soak tests | M6 | 72 h of browsing and casting with flat memory, goroutines and file handles |
 | M11.3 | Packages: static binary, systemd unit, container image | M0.7 | Each installs on a clean machine; container docs require host networking. *The packages and the user unit are done, and CI installs each and converts a film with it. The container image is still to do* |
 | M11.4 | Backup, restore and upgrade path | M0.4 | A database from each earlier release upgrades in CI |
@@ -879,6 +919,7 @@ Checked on 2026-12-22:
 - [async-upnp-client DLNA constants](https://github.com/StevenLooman/async_upnp_client/blob/development/async_upnp_client/profiles/dlna.py), for flag and seek bits
 - [MiniDLNA](https://sourceforge.net/projects/minidlna/) (as copied at [azatoth/minidlna](https://github.com/azatoth/minidlna), commit eff7761) and [Gerbera](https://github.com/gerbera/gerbera) (commit c175b48), for how servers that work with TVs behave. Only facts were taken from them, no code
 - Google's [supported media](https://developers.google.com/cast/docs/media) and [media messages](https://developers.google.com/cast/docs/media/messages) for Cast, [openscreen](https://chromium.googlesource.com/openscreen/) for the limit on messages, and [pychromecast](https://github.com/home-assistant-libs/pychromecast) for how a sender that works behaves. Only facts were taken from them, no code
+- The [FCast documentation](https://docs.fcast.org/) and [source](https://github.com/futo-org/fcast), for M13. Only facts were taken from them, no code
 - The [OpenSubsonic documentation](https://opensubsonic.netlify.app/docs/) and the [Subsonic API](https://www.subsonic.org/pages/api.jsp), for M12
 - [CallStranger, CVE-2020-12695](https://github.com/yunuscadirci/CallStranger), for event callback abuse
 

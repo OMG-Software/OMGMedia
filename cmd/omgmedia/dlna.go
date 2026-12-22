@@ -29,6 +29,8 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
 	"github.com/OMG-Software/OMGMedia/internal/renderer/cast"
 	controller "github.com/OMG-Software/OMGMedia/internal/renderer/dlna"
+	"github.com/OMG-Software/OMGMedia/internal/renderer/fcast"
+	"github.com/OMG-Software/OMGMedia/internal/renderer/nearby"
 	"github.com/OMG-Software/OMGMedia/internal/session"
 	"github.com/OMG-Software/OMGMedia/internal/ssdp"
 	"github.com/OMG-Software/OMGMedia/internal/store"
@@ -43,8 +45,8 @@ import (
 const maxConnections = 256
 
 // dlna is the part of the server that deals with devices. It's nil if that's
-// turned off. Then nothing can be played on them either, Chromecasts included:
-// they fetch what they play from the same listener.
+// turned off. Then nothing can be played on them either, Chromecasts and
+// FCast receivers included: they fetch what they play from the same listener.
 type dlna struct {
 	listener  net.Listener
 	server    *mediaserver.Server
@@ -52,13 +54,13 @@ type dlna struct {
 
 	renderers renderer.Registry
 	finder    *controller.Finder
-	// Chromecasts are found in another way.
-	castFinder *cast.Finder
-	browser    *mdns.Browser
-	casts      *session.Manager
-	devices    *device.Book
-	recorder   *diagnostics.Recorder
-	log        *slog.Logger
+	// Chromecasts and FCast receivers are found in another way.
+	castFinder, fcastFinder   *nearby.Finder
+	castBrowser, fcastBrowser *mdns.Browser
+	casts                     *session.Manager
+	devices                   *device.Book
+	recorder                  *diagnostics.Recorder
+	log                       *slog.Logger
 }
 
 func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, pictures *artwork.Cache, converter *transcode.Manager, texts *subtitle.Cache, uses *stream.Uses, log *slog.Logger) (*dlna, error) {
@@ -99,10 +101,12 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 	profile := func(i renderer.Info) *device.Profile { return d.devices.Renderer(i).Profile }
 	d.finder = controller.NewFinder(controller.Config{Client: &upnp.Client{HTTP: client}, Events: events, Here: here, Log: log, Profile: profile}, &d.renderers)
 	d.castFinder = cast.NewFinder(cast.Config{Log: log, Profile: profile}, &d.renderers)
+	d.fcastFinder = fcast.NewFinder(fcast.Config{Log: log, Profile: profile}, &d.renderers)
 	d.casts = &session.Manager{
 		Store: db, Renderers: &d.renderers, Devices: d.devices, Signer: auth.NewSigner(key), Log: log,
-		// A Chromecast plays things in a kind of browser.
-		Outputs: func(i renderer.Info) []string { return converter.Outputs(i.Kind == renderer.Cast) },
+		// Chromecasts play things in a kind of browser, and so do many FCast
+		// receivers. The others know the same formats.
+		Outputs: func(i renderer.Info) []string { return converter.Outputs(i.Kind != renderer.DLNA) },
 		Release: converter.Release,
 		Convert: func(ctx context.Context, q transcode.Request) (string, time.Duration, error) {
 			job, err := converter.Open(ctx, q)
@@ -129,7 +133,8 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 	// If it only listens on one address, that's the only one to announce, and
 	// to look for devices from.
 	networks := func() ([]lan.Network, error) { return lan.Announceable(cfg.DLNA.Interfaces, address.Addr().Unmap()) }
-	d.browser = &mdns.Browser{Service: cast.Service, Networks: networks, Found: d.castFinder.Heard, Log: log}
+	d.castBrowser = &mdns.Browser{Service: cast.Service, Networks: networks, Found: d.castFinder.Heard, Log: log}
+	d.fcastBrowser = &mdns.Browser{Service: fcast.Service, Networks: networks, Found: d.fcastFinder.Heard, Log: log}
 	d.discovery = &ssdp.Server{
 		UUID: uuid, Types: d.server.Types(), Product: upnp.Product, Log: log,
 		Watch: []string{controller.Type}, Heard: d.finder.Heard,
@@ -212,8 +217,10 @@ func (d *dlna) tasks() []lifecycle.Task {
 		{Name: "dlna events", Run: d.server.Run},
 		{Name: "discovery", Run: d.discovery.Run},
 		{Name: "renderers", Run: d.finder.Run},
-		{Name: "chromecast discovery", Run: d.browser.Run},
+		{Name: "chromecast discovery", Run: d.castBrowser.Run},
 		{Name: "chromecasts", Run: d.castFinder.Run},
+		{Name: "fcast discovery", Run: d.fcastBrowser.Run},
+		{Name: "fcast receivers", Run: d.fcastFinder.Run},
 		{Name: "casting", Run: d.casts.Run},
 		{Name: "devices", Run: d.devices.Run},
 	}

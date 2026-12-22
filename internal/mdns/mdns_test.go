@@ -17,8 +17,8 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"github.com/OMG-Software/OMGMedia/internal/fakecast"
 	"github.com/OMG-Software/OMGMedia/internal/lan"
+	"github.com/OMG-Software/OMGMedia/internal/mdns/fakeannouncer"
 )
 
 const service = "_googlecast._tcp"
@@ -28,7 +28,9 @@ var (
 	text = []string{"id=0011", "fn=Living room", "md=Chromecast"}
 )
 
-func answer(ttl uint32) []byte { return fakecast.Answer("Chromecast-0011", 8009, text, tv, 0, ttl) }
+func answer(ttl uint32) []byte {
+	return fakeannouncer.Answer(service, "Chromecast-0011", 8009, text, tv, 0, ttl)
+}
 
 func TestQuery(t *testing.T) {
 	const name = "\x0b_googlecast\x04_tcp\x05local\x00"
@@ -68,8 +70,8 @@ func TestParse(t *testing.T) {
 	}{
 		"a Chromecast": {answer(120), []Instance{found}, false},
 		"goodbye":      {answer(0), []Instance{{Name: "Chromecast-0011", Gone: true}}, false},
-		"strange text": {fakecast.Answer("a.b", 1, odd, tv, 0, 1), []Instance{{Name: "a.b", Port: 1, Text: map[string]string{"id": "xy[1m", "flag": "", "fn": "Tom’s “TV”"}}}, false},
-		"no port":      {fakecast.Answer("a", 0, text, tv, 0, 1), nil, false},
+		"strange text": {fakeannouncer.Answer(service, "a.b", 1, odd, tv, 0, 1), []Instance{{Name: "a.b", Port: 1, Text: map[string]string{"id": "xy[1m", "flag": "", "fn": "Tom’s “TV”"}}}, false},
+		"no port":      {fakeannouncer.Answer(service, "a", 0, text, tv, 0, 1), nil, false},
 		"another service": {pack(dnsmessage.Message{Header: dnsmessage.Header{Response: true}, Answers: []dnsmessage.Resource{
 			ptr("_airplay._tcp.local.", "a._airplay._tcp.local."), ptr("_googlecast._tcp.local.", "a._airplay._tcp.local."), ptr("_googlecast._tcp.local.", "_googlecast._tcp.local."),
 		}}), nil, false},
@@ -347,13 +349,13 @@ func TestRealSockets(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the pretend device only works on Linux")
 	}
-	loopback, err := fakecast.Loopback()
+	loopback, err := fakeannouncer.Loopback()
 	if err != nil {
 		t.Skip(err)
 	}
 	log := slog.New(slog.DiscardHandler)
 	id := fmt.Sprintf("%016x", time.Now().UnixNano()) // other tests may run at the same time
-	device := &fakecast.Announcer{ID: id, Name: "Living room", Model: "Chromecast", Port: 8010, Network: loopback, Log: log}
+	device := &fakeannouncer.Announcer{Service: service, Instance: "Pretend-" + id, Text: []string{"id=" + id, "fn=Living room", "md=Chromecast"}, Port: 8010, Network: loopback, Log: log}
 	found := make(chan Instance, 100)
 	b := &Browser{Service: service, Log: log, Networks: func() ([]lan.Network, error) { return []lan.Network{loopback}, nil }, Found: func(i Instance) {
 		if strings.HasSuffix(i.Name, id) {

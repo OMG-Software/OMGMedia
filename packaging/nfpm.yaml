@@ -15,8 +15,8 @@ license: GPL-3.0-only
 description: |-
   DLNA-compatible media server with a web interface.
   OMGMedia shares the films, music and photos on this computer with browsers,
-  TVs, consoles, speakers and Chromecasts on the same network, and converts
-  what they can't play. Start it with "systemctl --user enable --now omgmedia".
+  TVs, consoles, speakers, Chromecasts and FCast receivers on the same
+  network, and converts what they can't play. Start it with "systemctl --user enable --now omgmedia".
 
 # It's one static program. ffmpeg reads and converts the media.
 depends:

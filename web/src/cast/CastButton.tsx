@@ -29,9 +29,12 @@ export function CastButton({ start, text, kind }: Props) {
   );
 }
 
-/** The model, and that it's a Chromecast if that isn't clear. Many TVs are one too, and are listed twice. */
+const protocols = { dlna: undefined, cast: 'Chromecast', fcast: 'FCast' };
+
+/** The model, and what else it is if that isn't clear. Many TVs are a Chromecast too, and are listed twice. */
 function describe({ model, kind }: Renderer) {
-  return [model, kind === 'cast' && !model?.includes('Chromecast') && 'Chromecast'].filter(Boolean).join(' · ');
+  const protocol = protocols[kind];
+  return [model, protocol && !model?.includes(protocol) && protocol].filter(Boolean).join(' · ');
 }
 
 function Devices({ start, kind, close }: Omit<Props, 'text'> & { close: () => void }) {

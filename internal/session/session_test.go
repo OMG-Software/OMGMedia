@@ -151,7 +151,7 @@ func newFixture(t *testing.T) *fixture {
 // places: here, every ten seconds.
 func (f *fixture) converts() {
 	f.Outputs = func(i renderer.Info) []string {
-		if i.Kind == renderer.Cast {
+		if i.Kind != renderer.DLNA {
 			return []string{media.HLS}
 		}
 		return []string{media.MPEGTS, media.MP3}

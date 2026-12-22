@@ -22,6 +22,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/fakecast"
 	"github.com/OMG-Software/OMGMedia/internal/httpserver"
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
+	"github.com/OMG-Software/OMGMedia/internal/mdns/fakeannouncer"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
 )
 
@@ -48,14 +49,14 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	loopback, err := fakecast.Loopback()
+	loopback, err := fakeannouncer.Loopback()
 	if err != nil {
 		return err
 	}
 	device := fakecast.New(fakecast.Config{HTTP: upnp.NewHTTPClient(nil), Log: log})
-	announcer := &fakecast.Announcer{
-		ID: strings.ReplaceAll(uuid.NewV4().String(), "-", ""), Name: *name, Model: *model, Screen: *screen,
-		Port: uint16(l.Addr().(*net.TCPAddr).Port), Network: loopback, Log: log,
+	instance, text := fakecast.Announcement(strings.ReplaceAll(uuid.NewV4().String(), "-", ""), *name, *model, *screen)
+	announcer := &fakeannouncer.Announcer{
+		Service: "_googlecast._tcp", Instance: instance, Text: text, Port: uint16(l.Addr().(*net.TCPAddr).Port), Network: loopback, Log: log,
 	}
 	// The address of the remote control, for whoever started this.
 	fmt.Printf("http://%s\n", remote.Addr())

@@ -25,6 +25,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
+	"github.com/OMG-Software/OMGMedia/internal/renderer/nearby"
 	"github.com/OMG-Software/OMGMedia/internal/renderer/renderertest"
 	"github.com/OMG-Software/OMGMedia/internal/testnet"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
@@ -43,7 +44,7 @@ type home struct {
 	network  *testnet.Network
 	tv       *fakecast.Device
 	registry renderer.Registry
-	finder   *Finder
+	finder   *nearby.Finder
 	items    int
 }
 
@@ -185,7 +186,7 @@ func TestDevicesComeAndGo(t *testing.T) {
 		expect("without an ID", "")
 		h.announce(about("192.168.1.66"))
 		expect("nothing at that address", "")
-		time.Sleep(againAfter)
+		time.Sleep(nearby.AgainAfter)
 		h.announce(about(tvAddress))
 		expect("announced", "Living room")
 		first, _ := h.registry.Get("cast:" + tvID)
@@ -212,7 +213,7 @@ func TestDevicesComeAndGo(t *testing.T) {
 		time.Sleep(time.Hour)
 		expect("an hour later", "Living room")
 		h.Unplug()
-		time.Sleep(unheardFor + 2*checkInterval + 2*checkTimeout)
+		time.Sleep(nearby.UnheardFor + 2*nearby.CheckInterval + 2*nearby.CheckTimeout)
 		expect("unplugged", "")
 		h.network.Unplug(tvAddress, false)
 		h.announce(about(tvAddress))
@@ -227,16 +228,16 @@ func TestDeviceMoves(t *testing.T) {
 		// Another machine says that it's the same device. As the real one is
 		// still there, nothing changes.
 		h.addTV("192.168.1.66:8009")
-		time.Sleep(againAfter)
+		time.Sleep(nearby.AgainAfter)
 		h.announce(about("192.168.1.66"))
 		if now, _ := h.registry.Get(before.Info().ID); now != before {
 			t.Error("an impostor replaced a device")
 		}
 		// The device gets a new address.
 		h.Unplug()
-		time.Sleep(againAfter)
+		time.Sleep(nearby.AgainAfter)
 		h.announce(about("192.168.1.66"))
-		time.Sleep(checkTimeout)
+		time.Sleep(nearby.CheckTimeout)
 		synctest.Wait()
 		if now, ok := h.registry.Get(before.Info().ID); !ok || now.Info().Addr != netip.MustParseAddr("192.168.1.66") {
 			t.Error("a device that has moved wasn't found")
@@ -271,10 +272,10 @@ func TestTooManyDevices(t *testing.T) {
 			h.finder.Heard(i)
 		}
 		synctest.Wait()
-		if n := connected.Load(); n != maxChecks {
+		if n := connected.Load(); n != nearby.MaxChecks {
 			t.Errorf("connected to %d at once", n)
 		}
-		time.Sleep(forgetAfter + 2*checkInterval) // and then they're forgotten
+		time.Sleep(nearby.ForgetAfter + 2*nearby.CheckInterval) // and then they're forgotten
 		h.announce(about(tvAddress))
 		if got := h.names(); got != "Living room" {
 			t.Errorf("then found %q", got)
@@ -529,8 +530,8 @@ func TestSoundOnly(t *testing.T) {
 	} {
 		i := about(tvAddress)
 		i.Text["ca"] = ca
-		if _, info, ok := describe(i); !ok || info.SoundOnly != want {
-			t.Errorf("%q: %+v", ca, info)
+		if d, ok := describe(i); !ok || d.Info.SoundOnly != want {
+			t.Errorf("%q: %+v", ca, d.Info)
 		}
 	}
 }

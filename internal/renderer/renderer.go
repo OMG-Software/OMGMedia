@@ -61,8 +61,9 @@ type Info struct {
 type Kind string
 
 const (
-	DLNA Kind = "dlna" // a MediaRenderer, such as most TVs
-	Cast Kind = "cast" // a Chromecast, or something with one built in
+	DLNA  Kind = "dlna"  // a MediaRenderer, such as most TVs
+	Cast  Kind = "cast"  // a Chromecast, or something with one built in
+	FCast Kind = "fcast" // a receiver of the FCast protocol
 )
 
 // Playable is an item in the form that a device can be given.

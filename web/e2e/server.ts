@@ -48,7 +48,7 @@ interface Status {
   uri: string;
 }
 
-/** A pretend TV or Chromecast, which only this machine can see. */
+/** A pretend TV, Chromecast or FCast receiver, which only this machine can see. */
 export class TV {
   private child?: ChildProcess;
   private remote = '';
@@ -241,7 +241,7 @@ async function borrow(tv: TV, use: (tv: TV) => Promise<void>) {
   await tv.stop();
 }
 
-export const test = base.extend<{ server: Server; tv: TV; chromecast: TV; speaker: TV; folder: string }, { media: Record<Kind, string>; pretend: (program: 'faketv' | 'fakechromecast', ...args: string[]) => TV }>({
+export const test = base.extend<{ server: Server; tv: TV; chromecast: TV; speaker: TV; receiver: TV; olderReceiver: TV; folder: string }, { media: Record<Kind, string>; pretend: (program: 'faketv' | 'fakechromecast' | 'fakefcastreceiver', ...args: string[]) => TV }>({
   media: [
     // eslint-disable-next-line no-empty-pattern -- Playwright insists on the braces
     async ({}, use) => {
@@ -264,11 +264,11 @@ export const test = base.extend<{ server: Server; tv: TV; chromecast: TV; speake
     // eslint-disable-next-line no-empty-pattern -- Playwright insists on the braces
     async ({}, use) => {
       const folder = mkdtempSync(join(tmpdir(), 'omgmedia-e2e-tv-'));
-      const programs = ['./internal/fakerenderer/faketv', './internal/fakecast/fakechromecast'];
+      const programs = ['./internal/fakerenderer/faketv', './internal/fakecast/fakechromecast', './internal/fakefcast/fakefcastreceiver'];
       execFileSync('go', ['build', '-o', folder + '/', ...programs], { cwd: resolve('..'), stdio: 'inherit' });
       let made = 0;
       // Tests that run at the same time see each other's devices.
-      await use((program, ...args) => new TV(join(folder, program), `${args.length ? 'Speaker' : 'TV'} ${process.pid}-${++made}`, args));
+      await use((program, ...args) => new TV(join(folder, program), `${args.includes('-screen=false') ? 'Speaker' : 'TV'} ${process.pid}-${++made}`, args));
       rmSync(folder, { recursive: true });
     },
     { scope: 'worker', timeout: 180_000 },
@@ -276,6 +276,8 @@ export const test = base.extend<{ server: Server; tv: TV; chromecast: TV; speake
   tv: ({ pretend }, use) => borrow(pretend('faketv'), use),
   chromecast: ({ pretend }, use) => borrow(pretend('fakechromecast'), use),
   speaker: ({ pretend }, use) => borrow(pretend('fakechromecast', '-screen=false', '-model', 'Google Home Mini'), use),
+  receiver: ({ pretend }, use) => borrow(pretend('fakefcastreceiver'), use),
+  olderReceiver: ({ pretend }, use) => borrow(pretend('fakefcastreceiver', '-version', '3'), use),
   // For files that a test makes or changes.
   // eslint-disable-next-line no-empty-pattern -- Playwright insists on the braces
   folder: async ({}, use) => {

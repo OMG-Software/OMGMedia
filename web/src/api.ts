@@ -294,7 +294,7 @@ export interface Renderer {
   id: string;
   name: string;
   model?: string;
-  kind: 'dlna' | 'cast';
+  kind: 'dlna' | 'cast' | 'fcast';
   sound_only?: boolean; // it's a speaker, so not for films
 }
 
@@ -364,7 +364,7 @@ export interface Recording {
 }
 
 export interface Devices {
-  available: boolean; // false if DLNA is turned off, and Chromecasts with it
+  available: boolean; // false if DLNA is turned off, and all other ways to play on a device with it
   devices: Device[];
   recording: Recording | null;
 }

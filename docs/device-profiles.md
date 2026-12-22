@@ -12,6 +12,10 @@ A file with the ID of a built-in profile takes its place. If several fit a devic
 
 Whatever a profile leaves out is taken from `default`. You can replace that too.
 
+### FCast receivers
+
+The newest say themselves what they can play, and that stands unless a profile is explicit about it. Older ones don't, so they're sent what both browsers and Android play: H.264 or VP9 with 8 bits, and common sound. If yours can do more, make a profile that matches its `name`, or the `model`, which is what the app calls itself. None is included, as no real one has been tried. A profile can't have subtitles sent to an older receiver, as the protocol had no way to.
+
 ### Chromecasts
 
 They don't say what they can play, so their profiles come from [Google's list](https://developers.google.com/cast/docs/media). No real one has been tried. Several models only call themselves "Chromecast", and are treated like the oldest, which gets H.264 at up to 1080p. If yours can do more, such as a Chromecast with Google TV (4K), choose its profile by hand.

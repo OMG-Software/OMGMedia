@@ -764,3 +764,13 @@ func (d *Device) HangUp() {
 		c.close()
 	}
 }
+
+// Announcement returns the name that a device announces itself by, and what it
+// says about itself.
+func Announcement(id, name, model string, screen bool) (instance string, text []string) {
+	can := "4100"
+	if screen {
+		can = "4101"
+	}
+	return "Pretend-" + id, []string{"id=" + id, "ve=05", "md=" + model, "fn=" + name, "ca=" + can, "st=0", "rs="}
+}
