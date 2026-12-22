@@ -2,6 +2,9 @@
 
 The image is `ghcr.io/omg-software/omgmedia`, for x86_64 and aarch64 processors. It's Alpine Linux with OMGMedia and an ffmpeg that can make H.264. Each change to the project that passes its tests makes a new `latest`. There's also a tag for each version, such as `0.1.0-123`.
 
+> [!NOTE]
+> If Docker answers `denied` or `unauthorized`, the image isn't public yet. Until it is, use [a package or the tgz](../README.md#install-it).
+
 It has only been tested with Docker on Linux, on GitHub's computers. No TV has been tried.
 
 ## Start it
@@ -101,4 +104,4 @@ It's only built again when OMGMedia changes, so between two builds it doesn't ge
 
 CI publishes the image in the job **Publish the container image**, after the release. A new package on GitHub starts out private, whatever the repository is. Until it's made public, only people with access can fetch it: open the package's page under the organisation's **Packages**, then **Package settings → Change visibility → Public**. If that's greyed out, an owner of the organisation has to allow public packages first, under **Settings → Packages**.
 
-If GitHub refuses to publish, the job says so in a warning, and the release isn't affected. Then check under the organisation's **Settings → Actions → General** that workflows may be given write access, and in the package's settings, under **Manage Actions access**, that this repository has the role **Write**.
+If GitHub refuses to publish, the job says so in a warning, and the release isn't affected. That happened the first time, on 2026-12-22, and running the job again was enough. If it isn't, check under the organisation's **Settings → Actions → General** that workflows may be given write access, and in the package's settings, under **Manage Actions access**, that this repository has the role **Write**.

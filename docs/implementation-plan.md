@@ -997,7 +997,7 @@ Run so far, on 2026-12-22, for 30 minutes (`-time 30m -round 150s -songs 10000`)
 | ffmpeg and ffprobe | none | 5, with 475 MB |
 | Caches, in MB | 20, 20, 20, 20, 20 | 36 |
 
-The slowest answer for browsing took 1.1 s, and a TV waited 2.8 s at most for a converted film to start. Browsers only fetched 39 pieces of converted films, as most films had a copy by then, so that part has had little load. No leak was found.
+The slowest answer for browsing took 1.1 s, and a TV waited 2.8 s at most for a converted film to start. Browsers only fetched 39 pieces of converted films, as most films had a copy by then, so that part has had little load. No leak was found. The test as it is now, whose own library doesn't grow, then passed for as long with 151,881 requests and much the same figures.
 
 **Upgrades.** `TestUpgrades` fills a database of each earlier version with the SQL in `internal/store/testdata/upgrade`, brings it up to date, and compares every row. A new migration needs a file there too.
 
@@ -1013,7 +1013,7 @@ Tested:
 
 1. **Try real devices** (D3): a TV, a Chromecast, an FCast receiver and a music app. Fill in section 6, and add profiles where they're needed (M9.2).
 2. **Run the 72 hours,** as described above.
-3. **Make the container image public,** if it isn't. [How](container.md#for-the-owner-of-the-repository).
+3. **Make the container image public.** It's published, but on 2026-12-22 nobody could fetch it without logging in. [How](container.md#for-the-owner-of-the-repository).
 4. **Decide about signing** the packages and the Windows installer, which needs keys and a certificate that only the owner can have.
 5. **Judge what SonarCloud still reports.** Why it's accepted is above.
 6. **Decide about online metadata** (D6).
