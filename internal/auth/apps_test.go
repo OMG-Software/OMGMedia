@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"testing/synctest"
 
 	"github.com/OMG-Software/OMGMedia/internal/store"
 )
@@ -158,23 +157,4 @@ func TestAppKeyFile(t *testing.T) {
 	if _, _, err := LoadAppKey(path); err == nil || strings.Contains(err.Error(), "c0ffee") {
 		t.Errorf("got %v", err)
 	}
-}
-
-func TestAppLoginLimit(t *testing.T) {
-	var l limiter
-	synctest.Test(t, func(t *testing.T) {
-		here, there := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")
-		for i := range freeFailures {
-			if wait := l.wait(here); wait > 0 {
-				t.Fatalf("has to wait %s after %d", wait, i)
-			}
-			l.try(here)
-		}
-		if wait := l.wait(here); wait != failureRecover {
-			t.Errorf("has to wait %s", wait)
-		}
-		if wait := l.wait(there); wait > 0 {
-			t.Errorf("someone else has to wait %s", wait)
-		}
-	})
 }

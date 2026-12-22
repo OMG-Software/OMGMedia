@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	mostAlbums = 500    // as the API says
+	mostAlbums = 500 // as the API says
+	maxQuery   = 200
 	mostFound  = 10_000 // which it doesn't limit, and apps ask for a lot to keep a copy
 )
 
@@ -410,6 +411,9 @@ func (s *Server) find(r *request, starred bool) (artists []store.MusicArtist, al
 	if !starred {
 		if !r.params.Has("query") {
 			return nil, nil, nil, missing("query")
+		}
+		if len(text) > maxQuery {
+			return nil, nil, nil, problem(codeGeneric, "That's too much to search for.")
 		}
 		for name := range pages {
 			if pages[name], err = r.page(name+"Count", name+"Offset", 20, mostFound); err != nil {

@@ -95,6 +95,9 @@ func (s *Server) setItemArtwork(w http.ResponseWriter, r *http.Request, _ auth.S
 	if err != nil {
 		return err
 	}
+	if _, err := s.allowed(w, r, store.Admin); err != nil { // still, as that may have taken a while
+		return err
+	}
 	picture, err := s.Manage.ReadPicture(r.Context(), data)
 	if err != nil {
 		return err

@@ -230,9 +230,19 @@ func (s *Server) unstar(_ http.ResponseWriter, r *request) (*response, error) {
 	return s.setStars(r, false)
 }
 
+// mostAtOnce is how many things can be given a star, or be played, in one
+// request, as each has to be looked up.
+const mostAtOnce = 1000
+
+var errTooMany = problem(codeGeneric, "That's too many at once.")
+
 func (s *Server) setStars(r *request, on bool) (*response, error) {
 	var items, containers []int64
-	for _, text := range slices.Concat(r.params["id"], r.params["albumId"], r.params["artistId"]) {
+	all := slices.Concat(r.params["id"], r.params["albumId"], r.params["artistId"])
+	if len(all) > mostAtOnce {
+		return nil, errTooMany
+	}
+	for _, text := range all {
 		id, ok := parseID(text)
 		switch {
 		case ok && id.what == 'i':
@@ -285,6 +295,9 @@ func (s *Server) scrobble(_ http.ResponseWriter, r *request) (*response, error) 
 	}
 	if len(songs) == 0 {
 		return nil, missing("id")
+	}
+	if len(songs) > mostAtOnce {
+		return nil, errTooMany
 	}
 	submission, err := r.yes("submission", true)
 	if err != nil {

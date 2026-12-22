@@ -81,9 +81,9 @@ func (s *Store) AddUser(ctx context.Context, u User, first bool) (User, error) {
 }
 
 // UpdateUser changes an account's role, its password, or both. Zero values
-// leave them alone. A new password ends all the user's sessions but keep,
-// which may be nil.
-func (s *Store) UpdateUser(ctx context.Context, id int64, role Role, passwordHash string, keep []byte) error {
+// leave them alone. A new password ends all the user's sessions, and removes
+// the passwords of their music apps, as it may be there to keep someone out.
+func (s *Store) UpdateUser(ctx context.Context, id int64, role Role, passwordHash string) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, `UPDATE users SET role = coalesce(nullif(?, ''), role),
 			password_hash = coalesce(nullif(?, ''), password_hash) WHERE id = ?`, role, passwordHash, id)
@@ -94,11 +94,32 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, role Role, passwordHas
 			return errors.Join(err, ErrNotFound)
 		}
 		if passwordHash != "" {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id = ? AND token_hash IS NOT ?`, id, keep); err != nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id = ?`, id); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM app_passwords WHERE user_id = ?`, id); err != nil {
 				return err
 			}
 		}
 		return needAdmin(ctx, tx)
+	})
+}
+
+// ChangePassword is for a user who gave their current password, with the hash
+// was. It ends their other sessions. It fails with ErrNotFound if the password
+// has been changed since that was checked, or if the session has ended.
+func (s *Store) ChangePassword(ctx context.Context, id int64, was, passwordHash string, session []byte) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?
+			AND EXISTS (SELECT 1 FROM web_sessions WHERE token_hash = ? AND user_id = users.id)`, passwordHash, id, was, session)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n == 0 {
+			return errors.Join(err, ErrNotFound)
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id = ? AND token_hash IS NOT ?`, id, session)
+		return err
 	})
 }
 
@@ -130,15 +151,22 @@ func needAdmin(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// AddSession saves a login, and clears out old ones.
-func (s *Store) AddSession(ctx context.Context, tokenHash []byte, userID int64, expires time.Time) error {
+// AddSession saves a login, and clears out old ones. It fails with ErrNotFound
+// if the user has gone, or has another password than u by now.
+func (s *Store) AddSession(ctx context.Context, tokenHash []byte, u User, expires time.Time) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE expires_at <= ?`, time.Now().Unix()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO web_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)`,
-			tokenHash, userID, expires.Unix())
-		return err
+		result, err := tx.ExecContext(ctx, `INSERT INTO web_sessions (token_hash, user_id, expires_at)
+			SELECT ?, id, ? FROM users WHERE id = ? AND password_hash = ?`, tokenHash, expires.Unix(), u.ID, u.PasswordHash)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n == 0 {
+			return errors.Join(err, ErrNotFound)
+		}
+		return nil
 	})
 }
 

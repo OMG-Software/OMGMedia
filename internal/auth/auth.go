@@ -105,13 +105,10 @@ func validateRole(role store.Role) error {
 	return nil
 }
 
-// UpdateUser changes a role, a password, or both. Empty values leave them
-// alone.
+// UpdateUser changes a role, a password, or both, as an admin. Empty values
+// leave them alone. A new password logs the user out everywhere, and their
+// music apps too.
 func (s *Service) UpdateUser(ctx context.Context, id int64, role store.Role, password string) error {
-	return s.update(ctx, id, role, password, nil)
-}
-
-func (s *Service) update(ctx context.Context, id int64, role store.Role, password string, keep []byte) error {
 	hash := ""
 	if password != "" {
 		if err := validatePassword(password); err != nil {
@@ -124,7 +121,7 @@ func (s *Service) update(ctx context.Context, id int64, role store.Role, passwor
 			return err
 		}
 	}
-	return s.store.UpdateUser(ctx, id, role, hash, keep)
+	return s.store.UpdateUser(ctx, id, role, hash)
 }
 
 // ChangePassword lets a user change their own password. Their other sessions
@@ -133,10 +130,16 @@ func (s *Service) ChangePassword(ctx context.Context, from netip.Addr, session S
 	if err := s.check(ctx, from, session.User, current); err != nil {
 		return err
 	}
-	if password == "" {
-		return validatePassword(password)
+	if err := validatePassword(password); err != nil {
+		return err
 	}
-	return s.update(ctx, session.User.ID, "", password, session.hash)
+	// Checking took a while. If an admin has set another password meanwhile,
+	// that one counts.
+	err := s.store.ChangePassword(ctx, session.User.ID, session.User.PasswordHash, hashPassword(password), session.hash)
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrNoSession
+	}
+	return err
 }
 
 // check verifies a password, counting failures against from.
@@ -181,15 +184,19 @@ func (s *Service) Login(ctx context.Context, from netip.Addr, name, password str
 		return "", store.User{}, err
 	}
 	token, err := s.StartSession(ctx, u)
+	if errors.Is(err, store.ErrNotFound) {
+		err = ErrLogin // the password was changed while it was being checked
+	}
 	return token, u, err
 }
 
-// StartSession returns a token for a new session.
+// StartSession returns a token for a new session. It fails with
+// store.ErrNotFound if the user's password isn't that of u any more.
 func (s *Service) StartSession(ctx context.Context, u store.User) (string, error) {
 	raw := make([]byte, 32)
 	rand.Read(raw) // never fails
 	token := base64.RawURLEncoding.EncodeToString(raw)
-	return token, s.store.AddSession(ctx, hashToken(token), u.ID, time.Now().Add(SessionLength))
+	return token, s.store.AddSession(ctx, hashToken(token), u, time.Now().Add(SessionLength))
 }
 
 // Session returns the login a token stands for, or ErrNoSession.

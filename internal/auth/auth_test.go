@@ -177,13 +177,23 @@ func TestLimiter(t *testing.T) {
 			l.refund(ok)
 		}
 
-		// One device can't dodge the limit with new IPv6 addresses.
-		a, b := netip.MustParseAddr("fd00::1"), netip.MustParseAddr("fd00::2")
-		for range freeFailures {
+		// With IPv6, everyone at home is in the same network, and one of them
+		// can't lock out the others.
+		a, b := netip.MustParseAddr("fd00::bad"), netip.MustParseAddr("fd00::600d")
+		for range 2 * freeFailures {
 			l.try(a)
 		}
-		if l.try(b) == 0 {
-			t.Error("a neighbouring IPv6 address was treated as someone else")
+		if l.try(a) == 0 || l.try(b) != 0 {
+			t.Error("the wrong one was locked out")
+		}
+		l.refund(b)
+		// But one device can't dodge the limit for ever with new addresses.
+		tries := 0
+		for addr := netip.MustParseAddr("fd00::1:0"); l.try(addr) == 0; addr = addr.Next() {
+			tries++
+		}
+		if tries != 9*freeFailures {
+			t.Errorf("could try %d times", tries)
 		}
 	})
 }

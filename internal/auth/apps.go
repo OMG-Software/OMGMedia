@@ -186,14 +186,14 @@ type App struct {
 
 // Login lets an app in. It counts failures against from.
 func (a *Apps) Login(ctx context.Context, from netip.Addr, l AppLogin) (App, error) {
-	// Apps send many requests at once, so only charge for those that fail. Some
-	// more can slip through that way, but not enough to guess 100 bits.
-	if wait := a.limit.wait(from); wait > 0 {
-		return App{}, WaitError{wait}
-	}
+	// Apps send many requests at once, so only charge for those that fail. A
+	// password that's right always works, or an app with an old one could lock
+	// out another. Nobody guesses 100 bits, however many tries they get.
 	u, p, err := a.find(ctx, l)
 	if errors.Is(err, ErrAppLogin) || errors.Is(err, ErrAppKey) {
-		a.limit.try(from)
+		if wait := a.limit.try(from); wait > 0 {
+			err = WaitError{wait}
+		}
 	}
 	if err != nil {
 		return App{}, err

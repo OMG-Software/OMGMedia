@@ -25,6 +25,7 @@ func (s *Server) setupState(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) error {
 	var in struct{ Code, Name, Password string }
+	r.Body = http.MaxBytesReader(w, r.Body, maxLogin)
 	if err := receive(w, r, &in); err != nil {
 		return err
 	}
@@ -43,6 +44,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	var in struct{ Name, Password string }
+	r.Body = http.MaxBytesReader(w, r.Body, maxLogin)
 	if err := receive(w, r, &in); err != nil {
 		return err
 	}
@@ -118,6 +120,10 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, session auth
 	}
 	if err := s.Auth.UpdateUser(r.Context(), id, in.Role, in.Password); err != nil {
 		return err
+	}
+	if in.Password != "" && s.Music != nil {
+		s.Music.DisconnectUser(id)
+		s.PublishApps(id)
 	}
 	return done(w)
 }

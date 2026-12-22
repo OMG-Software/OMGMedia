@@ -307,11 +307,11 @@ func TestAppLoginThrottled(t *testing.T) {
 	for range 10 {
 		bad.refused(40, "ping")
 	}
-	bad.refused(0, "ping")
-	if w := a.raw("GET", "ping"); w.Header().Get("Retry-After") == "" || f.decode(w).Error == nil {
-		t.Errorf("the right password gets in: %s", w.Body)
+	if w := bad.raw("GET", "ping"); w.Header().Get("Retry-After") == "" || f.decode(w).Error == nil {
+		t.Errorf("no need to wait: %s", w.Body)
 	}
-	// Someone else isn't kept out, and nor is the web interface.
+	// Nobody else is kept out: not another app, nor the web interface.
+	a.ask("ping")
 	b := *a
 	b.client = f.client()
 	b.from = "192.168.1.99:5000"

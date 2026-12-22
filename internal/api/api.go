@@ -2,6 +2,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"mime"
 	"net/http"
 	"net/netip"
+	"os"
 	"strconv"
 	"sync"
 	"time"
@@ -36,8 +38,10 @@ import (
 const (
 	cookieName  = "omgmedia_session"
 	maxBody     = 1 << 20
+	maxLogin    = 4 << 10 // for whoever isn't logged in
 	defaultPage = 100
 	maxPage     = 500
+	sendTimeout = time.Minute
 )
 
 // Server answers API requests.
@@ -107,12 +111,19 @@ func (s *Server) Handler() http.Handler {
 	// Everything below needs a login, and most changes need an admin.
 	route := func(role store.Role, pattern string, h handler) {
 		public(pattern, func(w http.ResponseWriter, r *http.Request) error {
-			session, err := s.session(w, r)
+			session, err := s.allowed(w, r, role)
 			if err != nil {
 				return err
 			}
-			if role == store.Admin && session.User.Role != store.Admin {
-				return &requestError{http.StatusForbidden, "admin_only", "Only an admin can do that."}
+			if isJSON(r) {
+				// Someone could hold back the end of a request until they aren't
+				// allowed to make it any more.
+				if err := buffer(w, r); err != nil {
+					return err
+				}
+				if session, err = s.allowed(w, r, role); err != nil {
+					return err
+				}
 			}
 			return h(w, r, session)
 		})
@@ -368,9 +379,16 @@ func send(w http.ResponseWriter, status int, body any) error {
 	if err != nil {
 		return err
 	}
+	data = append(data, '\n')
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	// Someone who doesn't read the answer would keep it in memory.
+	control := http.NewResponseController(w)
+	_ = control.SetWriteDeadline(time.Now().Add(sendTimeout))
+	defer func() { _ = control.SetWriteDeadline(time.Time{}) }() // or it could cut off a film later
 	w.WriteHeader(status)
-	_, _ = w.Write(append(data, '\n')) // if this fails, there's nobody to tell
+	_, _ = w.Write(data) // if this fails, there's nobody to tell
+	_ = control.Flush()
 	return nil
 }
 
@@ -383,7 +401,7 @@ func done(w http.ResponseWriter) error {
 // usually mistakes.
 func receive(w http.ResponseWriter, r *http.Request, into any) error {
 	// Requiring this also means that a plain HTML form can't send one.
-	if t, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || t != "application/json" {
+	if !isJSON(r) {
 		return &requestError{http.StatusUnsupportedMediaType, "not_json", "Send JSON, with the Content-Type application/json."}
 	}
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
@@ -395,6 +413,23 @@ func receive(w http.ResponseWriter, r *http.Request, into any) error {
 	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); err != nil && !tooLarge {
 		return invalid("The JSON isn't right: %v", err)
 	}
+	return err
+}
+
+func isJSON(r *http.Request) bool {
+	t, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && t == "application/json"
+}
+
+// buffer reads the whole body of a request, so that nothing has to wait for it
+// any more.
+func buffer(w http.ResponseWriter, r *http.Request) error {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		w.Header().Set("Connection", "close")
+		return &requestError{http.StatusRequestTimeout, "too_slow", "The request took too long to arrive."}
+	}
+	r.Body = io.NopCloser(bytes.NewReader(data))
 	return err
 }
 
@@ -428,6 +463,15 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return send(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// allowed finds who is making a request, and checks that they may.
+func (s *Server) allowed(w http.ResponseWriter, r *http.Request, role store.Role) (auth.Session, error) {
+	session, err := s.session(w, r)
+	if err == nil && role == store.Admin && session.User.Role != store.Admin {
+		err = &requestError{http.StatusForbidden, "admin_only", "Only an admin can do that."}
+	}
+	return session, err
 }
 
 // session finds who is making a request.

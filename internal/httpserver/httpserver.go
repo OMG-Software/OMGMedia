@@ -27,7 +27,7 @@ type Config struct {
 // connection.
 func Run(ctx context.Context, c Config) error {
 	server := &http.Server{
-		Handler:           c.Handler,
+		Handler:           timely(c.Handler),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,

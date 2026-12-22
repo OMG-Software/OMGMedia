@@ -237,7 +237,7 @@ function EditUser({ user, onDone, onClose }: { user?: User; onDone: () => void; 
       {!user && (
         <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" required />
       )}
-      <Field label={user ? 'New password' : 'Password'} hint={user ? 'Leave empty to keep the old one. A new one logs them out.' : 'At least 8 characters.'} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required={!user} />
+      <Field label={user ? 'New password' : 'Password'} hint={user ? 'Leave empty to keep the old one. A new one logs them out, and removes the passwords of their music apps.' : 'At least 8 characters.'} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required={!user} />
       <fieldset className="choices stacked">
         <legend>What can they do?</legend>
         <label>
