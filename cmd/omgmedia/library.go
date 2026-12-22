@@ -78,6 +78,9 @@ func libraryAdd(ctx context.Context, cfg config.Config, args []string, stdout, s
 	if err != nil {
 		return wrong(err.Error())
 	}
+	if copies := copiesFolder(cfg); copies.Inside(lib.Root) {
+		return fmt.Errorf("prepared copies are kept in %s, which can't be in a library: choose another folder, or set prepared.dir to one elsewhere", copies.Path)
+	}
 	db, err := openStore(ctx, cfg)
 	if err != nil {
 		return err

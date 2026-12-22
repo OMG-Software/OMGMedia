@@ -168,6 +168,7 @@ function Film({ state }: { state: State }) {
           <h2>{item.title}</h2>
           <p>{subtitle(item)}</p>
           {state.decision && isConverted(state.decision) && <p>Converted: {state.decision.reasons.join(', ')}</p>}
+          {state.decision?.method === 'prepared' && <p>Prepared copy: {state.decision.reasons.join(', ')}</p>}
         </div>
       </div>
       {state.loading && !state.problems.length && <div className="spinner" role="status" aria-label="Loading" />}

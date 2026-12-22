@@ -327,13 +327,13 @@ func TestDefaultTrackDecides(t *testing.T) {
 		{Type: media.AudioStream, Codec: "dts"},
 		{Type: media.AudioStream, Codec: "aac", Default: true},
 	}}
-	if d := Decide(Media{media.Video, media.MP4, info}, Browser, Preferences{}); d.Method != Direct {
+	if d := Decide(Media{Kind: media.Video, Container: media.MP4, Info: info}, Browser, Preferences{}); d.Method != Direct {
 		t.Errorf("got %+v", d)
 	}
 }
 
 func TestAny(t *testing.T) {
-	film := Media{media.Video, "avi", &media.Info{Streams: []media.Stream{
+	film := Media{Kind: media.Video, Container: "avi", Info: &media.Info{Streams: []media.Stream{
 		{Type: media.VideoStream, Codec: "mpeg4"}, {Type: media.AudioStream, Codec: "dts", Channels: 6},
 	}}}
 	for name, tt := range map[string]struct {
@@ -346,8 +346,8 @@ func TestAny(t *testing.T) {
 		"another":         {film, Capabilities{Containers: []ContainerSupport{{"mp4", []string{Any}, []string{Any}}}}, None},
 		"not the sound":   {film, Capabilities{Containers: []ContainerSupport{{"avi", []string{Any}, []string{"mp3"}}}}, None},
 		"up to a limit":   {film, Capabilities{Containers: []ContainerSupport{{Any, []string{Any}, []string{Any}}}, Audio: map[string]AudioLimits{"dts": {2}}}, None},
-		"any picture":     {Media{media.Photo, "tiff", &media.Info{}}, Capabilities{Photos: []string{Any}}, Direct},
-		"not any picture": {Media{media.Photo, "tiff", &media.Info{}}, Capabilities{Photos: []string{"jpeg"}}, None},
+		"any picture":     {Media{Kind: media.Photo, Container: "tiff", Info: &media.Info{}}, Capabilities{Photos: []string{Any}}, Direct},
+		"not any picture": {Media{Kind: media.Photo, Container: "tiff", Info: &media.Info{}}, Capabilities{Photos: []string{"jpeg"}}, None},
 	} {
 		if d := Decide(tt.m, tt.caps, Preferences{}); d.Method != tt.want {
 			t.Errorf("%s: %+v", name, d)
@@ -363,7 +363,7 @@ func TestReasonsAreGivenOnce(t *testing.T) {
 	caps := Capabilities{Containers: []ContainerSupport{
 		{Name: media.Matroska, Video: []string{Any}, Audio: []string{"aac"}}, {Name: "wav", Audio: []string{Any}},
 	}}
-	d := Decide(Media{media.Video, media.Matroska, info}, caps, Preferences{Outputs: []string{media.MPEGTS, media.Matroska}})
+	d := Decide(Media{Kind: media.Video, Container: media.Matroska, Info: info}, caps, Preferences{Outputs: []string{media.MPEGTS, media.Matroska}})
 	if d.Method != Transcode || !d.Video.Copy || d.Audio.Copy || strings.Join(d.Reasons, "; ") != "DTS sound isn't supported in MKV files" {
 		t.Errorf("got %+v", d)
 	}

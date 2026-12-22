@@ -246,6 +246,7 @@ func (j *Job) idle(now time.Time) bool {
 // run converts everything, and then waits until nobody wants the result.
 func (j *Job) run(before []*Job) {
 	defer j.m.forget(j)
+	defer j.m.live.set(j, false)
 	defer close(j.done)
 	defer j.cancel(nil)
 	for _, other := range before {
@@ -271,6 +272,7 @@ func (j *Job) run(before []*Job) {
 		return
 	}
 	j.change(func() { j.ended = true })
+	j.m.live.set(j, false)
 	<-j.ctx.Done()
 }
 
@@ -435,6 +437,7 @@ func (j *Job) hold() error {
 		}
 		changed := j.changed
 		j.mu.Unlock()
+		j.m.live.set(j, !wait)
 		for _, n := range drop {
 			_ = os.Remove(j.file(n)) // if not now, then with the rest
 		}

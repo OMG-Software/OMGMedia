@@ -27,6 +27,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
 	"github.com/OMG-Software/OMGMedia/internal/manage"
+	"github.com/OMG-Software/OMGMedia/internal/prepared"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
@@ -121,6 +122,10 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 	if err != nil {
 		return fmt.Errorf("prepare to convert media: %w", err)
 	}
+	copies := prepared.New(prepared.Config{
+		Store: db, Convert: converter, Prober: probe.Prober{Program: ffprobe}, Folder: copiesFolder(cfg),
+		Limit: cfg.Prepared.Limit, Leave: cfg.Prepared.Leave, Log: log,
+	})
 	accounts := auth.New(db)
 	apps, err := openApps(ctx, cfg, db, log)
 	if err != nil {
@@ -136,7 +141,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 	}
 	defer listener.Close()
 	uses := &stream.Uses{}
-	devices, err := listenDLNA(ctx, cfg, db, pictures, converter, texts, uses, log)
+	devices, err := listenDLNA(ctx, cfg, db, pictures, converter, copies, texts, uses, log)
 	if err != nil {
 		return err
 	}
@@ -144,23 +149,25 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 
 	prober := probe.Prober{Program: ffprobe}
 	libraries := &library.Manager{Scanner: &library.Scanner{Store: db, Prober: prober, Log: log}, Interval: cfg.Library.RescanInterval}
+	using := func(file string) []string {
+		using := uses.Of(file)
+		for _, name := range converter.Using(file) {
+			using = append(using, "converted for "+name)
+		}
+		for _, name := range devices.using(file) {
+			using = append(using, "played on "+name)
+		}
+		return using
+	}
+	copies.Using = using
 	manager := &manage.Manager{
 		Store: db, Libraries: libraries, Prober: prober, Artwork: pictures, Log: log, MaxUpload: cfg.Library.MaxUpload,
-		Using: func(file string) []string {
-			using := uses.Of(file)
-			for _, name := range converter.Using(file) {
-				using = append(using, "converted for "+name)
-			}
-			for _, name := range devices.using(file) {
-				using = append(using, "played on "+name)
-			}
-			return using
-		},
+		Using: using, LetGo: copies.LetGo,
 	}
 	libraries.Prepare = manager.Prepare
 	server := &api.Server{
 		Store: db, Auth: accounts, Libraries: libraries, Artwork: pictures, Events: &events.Hub{},
-		Convert: converter, Subtitles: texts, Manage: manager, Uses: uses, UI: web.Handler(), Log: log, Hosts: cfg.Web.AllowedHosts, Stopping: ctx.Done(),
+		Convert: converter, Copies: copies, Subtitles: texts, Manage: manager, Uses: uses, UI: web.Handler(), Log: log, Hosts: cfg.Web.AllowedHosts, Stopping: ctx.Done(),
 	}
 	server.Apps, server.Addresses = apps, func() []string { return addresses(listener.Addr(), cfg.Web.TLSCert != "") }
 	server.Music = &subsonic.Server{
@@ -170,7 +177,17 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		},
 		Progress: server.PublishProgress, Playlist: server.PublishPlaylist, Stars: server.PublishStars, Used: server.PublishApps,
 	}
-	libraries.Changed, manager.Changed = server.PublishScan, server.PublishItems
+	libraries.Changed = func(s library.Status) {
+		server.PublishScan(s)
+		if !s.Scanning {
+			copies.Look() // some films may be new, changed or gone
+		}
+	}
+	manager.Changed = func() {
+		server.PublishItems()
+		copies.Look()
+	}
+	copies.Changed = server.PublishPrepared
 	devices.connect(server)
 
 	log.Info("started", "version", version.String(), "web", listener.Addr().String(), "dlna", devices.String(), "data_dir", cfg.DataDir)
@@ -181,6 +198,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		lifecycle.Task{Name: "libraries", Run: libraries.Run},
 		lifecycle.Task{Name: "uploads", Run: manager.Run},
 		lifecycle.Task{Name: "converting", Run: converter.Run},
+		lifecycle.Task{Name: "prepared copies", Run: copies.Run},
 		lifecycle.Task{Name: "subtitles", Run: texts.Run},
 		lifecycle.Task{Name: "web", Run: func(ctx context.Context) error {
 			return httpserver.Run(ctx, httpserver.Config{
@@ -189,6 +207,15 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		}},
 	)
 	return lifecycle.Run(ctx, log, lifecycle.ShutdownTimeout, tasks...)
+}
+
+// copiesFolder returns where prepared copies are kept.
+func copiesFolder(cfg config.Config) prepared.Folder {
+	usual := filepath.Join(cfg.DataDir, "prepared")
+	if cfg.Prepared.Dir == "" || cfg.Prepared.Dir == usual {
+		return prepared.Folder{Path: usual, Own: true}
+	}
+	return prepared.Folder{Path: cfg.Prepared.Dir}
 }
 
 func openStore(ctx context.Context, cfg config.Config) (*store.Store, error) {

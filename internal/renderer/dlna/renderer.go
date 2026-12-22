@@ -206,6 +206,9 @@ func (r *Renderer) Load(ctx context.Context, item renderer.Playable) error {
 // metadata describes an item. Many TVs refuse an address without this.
 func metadata(item renderer.Playable, profile *device.Profile) string {
 	resource := upnp.OriginalResource(item.URL, item.Name, item.Size, item.Info)
+	if item.Prepared {
+		resource = upnp.PreparedResource(item.URL, item.Name, item.Size, item.Info)
+	}
 	if item.Duration > 0 {
 		resource.Duration = item.Duration
 	}

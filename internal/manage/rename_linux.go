@@ -3,7 +3,6 @@ package manage
 import (
 	"errors"
 	"io/fs"
-	"math"
 	"os"
 	"path"
 
@@ -53,23 +52,4 @@ func linkNew(source int, from string, target int, to string) error {
 		return errors.Join(err, unix.Unlinkat(target, to, 0))
 	}
 	return nil
-}
-
-// free returns how many bytes can still be written to the drive that a folder
-// is on.
-func free(folder *os.File) (int64, error) {
-	var s unix.Statfs_t
-	if err := unix.Fstatfs(int(folder.Fd()), &s); err != nil {
-		return 0, err
-	}
-	blocks, size := s.Bavail, uint64(max(s.Bsize, 1))
-	if blocks > math.MaxInt64/size {
-		return math.MaxInt64, nil
-	}
-	return int64(blocks * size), nil
-}
-
-// driveFull reports whether something couldn't be written for lack of room.
-func driveFull(err error) bool {
-	return errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT)
 }

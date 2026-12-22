@@ -16,11 +16,13 @@ import { StarButton } from '../parts/StarButton';
 import { useTitle } from '../parts/useTitle';
 import { resumePosition } from '../player/player';
 import { pageState, useOpen } from '../player/usePlayer';
+import { ItemCopy } from './Copies';
 
 export function ItemPage() {
   const id = Number(useParams().id);
   const { queue } = pageState(useLocation());
-  const query = useQuery(itemQuery(id));
+  // How far its copy has got isn't among the live updates.
+  const query = useQuery({ ...itemQuery(id), refetchInterval: (q) => (q.state.data?.prepared?.copy?.making ? 2000 : false) });
   const open = useOpen();
   const mark = useMutation({
     mutationFn: (completed: boolean) => call<Progress>('PUT', `/items/${id}/progress`, { completed }),
@@ -103,6 +105,7 @@ export function ItemPage() {
             </>
           )}
         </dl>
+        <ItemCopy item={item} />
       </div>
     </article>
   );

@@ -1,6 +1,7 @@
 package mediaserver
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -23,23 +24,27 @@ const guestJobs = 2
 
 // alternative decides what to offer a device that browses, besides the
 // original. first is set if that's what to try first.
-func alternative(p *device.Profile, kind media.Kind, name string, info *media.Info, outputs []string) (plan playback.Decision, first, ok bool) {
-	if kind == media.Photo || len(outputs) == 0 {
-		return playback.Decision{}, false, false
+//
+// prepared is the copy that there is, or nil. failed is what the decision was
+// made with: that the device can't play the original.
+func alternative(p *device.Profile, kind media.Kind, name string, info *media.Info, prepared *playback.Copy, outputs []string) (plan playback.Decision, failed, first, ok bool) {
+	if kind == media.Photo || (len(outputs) == 0 && prepared == nil) {
+		return playback.Decision{}, false, false, false
 	}
-	m := playback.Media{Kind: kind, Container: media.Container(name, info), Info: info}
+	m := playback.Media{Kind: kind, Container: media.Container(name, info), Info: info, Copy: prepared}
 	prefs := playback.Preferences{Outputs: outputs}
 	plan = playback.Decide(m, p.Capabilities(), prefs)
 	suits := plan.Method == playback.Direct
 	if suits {
 		if kind == media.Audio {
-			return playback.Decision{}, false, false // it's as plain as can be
+			return playback.Decision{}, false, false, false // it's as plain as can be
 		}
 		// It's only for a device that can't play the original after all.
-		plan = playback.Decide(m, p.Capabilities(), playback.Preferences{Outputs: outputs, Failed: true})
+		prefs.Failed = true
+		plan = playback.Decide(m, p.Capabilities(), prefs)
 	}
 	first = p.First == device.Converted || (p.First == device.Suitable && !suits)
-	return plan, first, plan.Method == playback.Remux || plan.Method == playback.Transcode
+	return plan, prefs.Failed, first, plan.Method == playback.Prepared || plan.Method == playback.Remux || plan.Method == playback.Transcode
 }
 
 // remembered is for an address of something converted that isn't what a device
@@ -74,7 +79,9 @@ func (s *Server) converted(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who, outputs, extension := visitor(r), s.Convert.Outputs(false), path.Ext(r.PathValue("name"))
-	plan, _, ok := alternative(who.Profile, i.Kind, f.Path, info, outputs)
+	// The device may remember this address from before there was a copy, so
+	// that makes no difference here.
+	plan, failed, _, ok := alternative(who.Profile, i.Kind, f.Path, info, nil, outputs)
 	if !ok || extension != media.Extension(plan.Container) {
 		if plan, ok = remembered(i.Kind, f.Path, info, outputs, extension); !ok {
 			http.NotFound(w, r)
@@ -87,6 +94,12 @@ func (s *Server) converted(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	address := from.Addr().Unmap().WithZone("").String()
+	if r.Method == http.MethodGet && s.Copies != nil && f.Copy == nil {
+		film := playback.Media{Kind: i.Kind, Container: media.Container(f.Path, info), Info: info}
+		defer s.watched(r.Context(), func(ctx context.Context) {
+			s.Copies.Missed(ctx, f, film, who.Profile.Capabilities(), playback.Preferences{Outputs: outputs, Failed: failed})
+		})()
+	}
 	s.play(w, r, transcode.Request{
 		Owner:  transcode.Owner{ID: "guest:" + address, Name: who.Name, Jobs: guestJobs, Guest: true},
 		Source: transcode.Source{ItemID: i.ID, Title: i.Title, Root: lib.Root, Path: f.Path, Info: info},

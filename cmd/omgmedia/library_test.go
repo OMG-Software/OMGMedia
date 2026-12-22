@@ -26,6 +26,8 @@ func TestLibraryCommands(t *testing.T) {
 	try(0, `"Tunes"`, "add", "-kind", "music", "-dlna", "no", "-name", "Tunes", folder)
 	try(1, "already", "add", "-kind", "music", "-dlna", "no", folder)
 	try(0, "Tunes", "list")
+	// Copies of films go into the data folder, and must never be taken for films.
+	try(1, "prepared copies", "add", "-kind", "videos", "-dlna", "no", data)
 	try(0, "Usage", "add", "-help")
 	try(2, "unknown command", "remove")
 }

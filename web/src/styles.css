@@ -896,6 +896,10 @@ label.check.wide > input {
   width: 32px;
   height: 32px;
 }
+.item-copy {
+  margin-top: 24px;
+}
+.making progress,
 .settings-list progress {
   margin-top: 6px;
 }

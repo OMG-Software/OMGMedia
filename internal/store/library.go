@@ -27,15 +27,20 @@ type Library struct {
 	Writable    bool   // whether we may change the files, which an admin has to choose
 	DLNAVisible bool
 	Marker      string // the file that shows that it's the right folder; see the manage package
+	Prepare     PrepareMode
 }
 
-// AddLibrary saves a new library and returns it with its ID.
+// AddLibrary saves a new library and returns it with its ID. Unless it says
+// otherwise, it prepares copies of what had to be converted.
 func (s *Store) AddLibrary(ctx context.Context, l Library) (Library, error) {
+	if l.Prepare == "" {
+		l.Prepare = PreparePlayed
+	}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx,
-			`INSERT INTO libraries (name, kind, root, writable, dlna_visible, marker) VALUES (?, ?, ?, ?, ?, ?)
+			`INSERT INTO libraries (name, kind, root, writable, dlna_visible, marker, prepare) VALUES (?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT DO NOTHING RETURNING id`,
-			l.Name, l.Kind, l.Root, l.Writable, l.DLNAVisible, l.Marker).Scan(&l.ID)
+			l.Name, l.Kind, l.Root, l.Writable, l.DLNAVisible, l.Marker, l.Prepare).Scan(&l.ID)
 		if err != nil {
 			return err
 		}
@@ -52,10 +57,10 @@ func (s *Store) Libraries(ctx context.Context) ([]Library, error) {
 	return query(ctx, s.db, scanLibrary, `SELECT `+libraryColumns+` FROM libraries ORDER BY id`)
 }
 
-const libraryColumns = `id, name, kind, root, writable, dlna_visible, marker`
+const libraryColumns = `id, name, kind, root, writable, dlna_visible, marker, prepare`
 
 func scanLibrary(rows *sql.Rows, l *Library) error {
-	return rows.Scan(&l.ID, &l.Name, &l.Kind, &l.Root, &l.Writable, &l.DLNAVisible, &l.Marker)
+	return rows.Scan(&l.ID, &l.Name, &l.Kind, &l.Root, &l.Writable, &l.DLNAVisible, &l.Marker, &l.Prepare)
 }
 
 // Library returns one library.

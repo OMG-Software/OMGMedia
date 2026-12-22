@@ -88,6 +88,8 @@ type Manager struct {
 	// candidates lists the encoders to try. Tests supply their own.
 	candidates func() []*encoder
 	recheck    chan struct{} // holds one signal to try the encoders again
+	checked    chan struct{} // closed once it's known what ffmpeg can do
+	live       gate          // open while nothing is converted for anyone
 
 	mu       sync.Mutex
 	ctx      context.Context // nil unless running
@@ -99,11 +101,13 @@ type Manager struct {
 	toneMap  bool                 // whether ffmpeg can
 	cantDraw bool                 // whether ffmpeg can't draw text
 	proved   bool                 // whether the last three are known
+	// noSoftware means that ffmpeg can't convert pictures without hardware.
+	noSoftware bool
 }
 
 // New makes a manager, and clears away anything that a crash left behind.
 func New(c Config) (*Manager, error) {
-	m := &Manager{Config: c, recheck: make(chan struct{}, 1), refused: map[string]time.Time{}, stopped: map[string]time.Time{}, toneMap: true}
+	m := &Manager{Config: c, recheck: make(chan struct{}, 1), checked: make(chan struct{}), refused: map[string]time.Time{}, stopped: map[string]time.Time{}, toneMap: true}
 	m.candidates = func() []*encoder { return candidates(c.Encoder) }
 	// Only what we made ourselves, in case the setting is wrong.
 	old, err := filepath.Glob(filepath.Join(c.Dir, jobPrefix+"*"))
@@ -259,6 +263,7 @@ func (m *Manager) join(r Request, key string) (*Job, error) {
 	ending := slices.DeleteFunc(slices.Clone(m.jobs), func(j *Job) bool { return j.ctx.Err() == nil })
 	j := newJob(m, r, key)
 	m.jobs = append(m.jobs, j)
+	m.live.set(j, true)
 	m.wg.Go(func() { j.run(ending) })
 	return j, nil
 }
@@ -267,7 +272,7 @@ func (m *Manager) join(r Request, key string) (*Job, error) {
 // may have, counting keep or one that's about to start. Call it with mu held.
 func (m *Manager) disown(o Owner, keep *Job) {
 	var its []*Job
-	for _, j := range m.live() {
+	for _, j := range m.current() {
 		if j != keep && j.ownedBy(o.ID) {
 			its = append(its, j)
 		}
@@ -278,15 +283,15 @@ func (m *Manager) disown(o Owner, keep *Job) {
 	}
 }
 
-// live returns the jobs that haven't been told to end. Call it with mu held.
-func (m *Manager) live() []*Job {
+// current returns the jobs that haven't been told to end. Call it with mu held.
+func (m *Manager) current() []*Job {
 	return slices.DeleteFunc(slices.Clone(m.jobs), func(j *Job) bool { return j.ctx.Err() != nil })
 }
 
 // makeRoom ends whatever has gone unused the longest, if there's no room for
 // one more. Call it with mu held.
 func (m *Manager) makeRoom(o Owner) error {
-	live := m.live()
+	live := m.current()
 	guests := slices.DeleteFunc(slices.Clone(live), func(j *Job) bool { return !j.forGuests() })
 	from := live
 	if o.Guest && len(guests) >= max(1, m.MaxJobs-1) {
@@ -329,7 +334,7 @@ func (m *Manager) Find(id string) (*Job, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, j := range m.live() {
+	for _, j := range m.current() {
 		if j.ID == id {
 			return j, nil
 		}
@@ -366,7 +371,7 @@ func (m *Manager) List() []Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var all []Status
-	for _, j := range m.live() {
+	for _, j := range m.current() {
 		all = append(all, j.status())
 	}
 	return all
@@ -385,7 +390,7 @@ func (m *Manager) Using(file string) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var all []string
-	for _, j := range m.live() {
+	for _, j := range m.current() {
 		if filepath.Join(j.source.Root, filepath.FromSlash(j.source.Path)) != file || j.unused(time.Now()) >= wantedFor {
 			continue
 		}
@@ -402,7 +407,7 @@ func (m *Manager) Using(file string) []string {
 func (m *Manager) sweep(now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, j := range m.live() {
+	for _, j := range m.current() {
 		if j.idle(now) {
 			m.Log.Debug("ending a conversion that nobody is using", "item", j.source.ItemID)
 			j.cancel(errUnwanted)

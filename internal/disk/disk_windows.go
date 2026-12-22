@@ -1,4 +1,4 @@
-package manage
+package disk
 
 import (
 	"errors"
@@ -8,9 +8,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// free returns how many bytes can still be written to the drive that a folder
+// Free returns how many bytes can still be written to the drive that a folder
 // is on.
-func free(folder *os.File) (int64, error) {
+func Free(folder *os.File) (int64, error) {
 	name, err := windows.UTF16PtrFromString(folder.Name())
 	if err != nil {
 		return 0, err
@@ -22,7 +22,7 @@ func free(folder *os.File) (int64, error) {
 	return int64(min(left, math.MaxInt64)), nil
 }
 
-// driveFull reports whether something couldn't be written for lack of room.
-func driveFull(err error) bool {
+// Full reports whether something couldn't be written for lack of room.
+func Full(err error) bool {
 	return errors.Is(err, windows.ERROR_DISK_FULL) || errors.Is(err, windows.ERROR_HANDLE_DISK_FULL)
 }

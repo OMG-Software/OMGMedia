@@ -198,8 +198,9 @@ func (m *Manager) complete(ctx context.Context, p *place, c store.Change) error 
 	return errors.New("no such change: " + string(c.Action))
 }
 
-// current returns an item's file, if it's what we think it is.
-func (m *Manager) current(ctx context.Context, p *place, itemID int64) (store.File, error) {
+// current returns an item's file, if it's what we think it is and nobody uses
+// it. staying means that it's only about to get another name.
+func (m *Manager) current(ctx context.Context, p *place, itemID int64, staying bool) (store.File, error) {
 	f, _, err := m.Store.ItemFile(ctx, itemID)
 	if err != nil {
 		return f, err
@@ -212,7 +213,7 @@ func (m *Manager) current(ctx context.Context, p *place, itemID int64) (store.Fi
 		m.Libraries.Scan(p.lib.ID)
 		return f, refuse(Changed, "The file has changed since it was last looked at. Try again once the library has been scanned.")
 	}
-	return f, m.unused(p, f.Path)
+	return f, m.unused(p, f.Path, staying)
 }
 
 // libraryOf returns the library that an item is in.
@@ -241,7 +242,7 @@ func (m *Manager) Move(ctx context.Context, user string, itemID int64, t Target)
 		}
 	}
 	err = m.with(ctx, id, func(ctx context.Context, p *place) error {
-		f, err := m.current(ctx, p, itemID)
+		f, err := m.current(ctx, p, itemID, true)
 		if err != nil {
 			return err
 		}
@@ -298,7 +299,7 @@ func (m *Manager) Trash(ctx context.Context, user string, itemID int64) error {
 		return err
 	}
 	err = m.with(ctx, id, func(ctx context.Context, p *place) error {
-		f, err := m.current(ctx, p, itemID)
+		f, err := m.current(ctx, p, itemID, false)
 		if err != nil {
 			return err
 		}

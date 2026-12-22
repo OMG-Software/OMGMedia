@@ -81,6 +81,9 @@ type Playable struct {
 	// begins. Without a plan, it's the file as it is.
 	Plan  *playback.Decision
 	Start time.Duration
+	// Prepared means that it's a copy that was made of the file beforehand.
+	// Name, Size and Info are those of the copy.
+	Prepared bool
 
 	// Subtitles is the URL of a file with the text to show, as SRT, or "". Its
 	// times count from Start. WebVTT is the URL of the same in that form, for

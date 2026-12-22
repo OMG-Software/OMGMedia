@@ -1,6 +1,7 @@
 package upnp
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +70,21 @@ func TestConvertedResource(t *testing.T) {
 		if got != tt.want || got.ProtocolInfo.String() != tt.info {
 			t.Errorf("%s: got %+v, %s", tt.plan.Container, got, got.ProtocolInfo)
 		}
+	}
+}
+
+func TestPreparedResource(t *testing.T) {
+	info := &media.Info{Format: "mov,mp4,m4a,3gp,3g2,mj2", Duration: time.Minute, Streams: []media.Stream{
+		{Type: media.VideoStream, Codec: "h264", Width: 1280, Height: 720}, {Type: media.AudioStream, Codec: "aac", Channels: 2},
+	}}
+	got := PreparedResource("u", "prepared.mp4", 1000, info)
+	want := OriginalResource("u", "prepared.mp4", 1000, info)
+	want.ProtocolInfo.Converted = true
+	if got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	if said := got.ProtocolInfo.String(); !strings.HasPrefix(said, "http-get:*:video/mp4:") || !strings.Contains(said, "DLNA.ORG_OP=01;DLNA.ORG_CI=1;") {
+		t.Error(said)
 	}
 }
 

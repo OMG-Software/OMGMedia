@@ -69,6 +69,7 @@ func TestDefaults(t *testing.T) {
 		Artwork:   Artwork{CacheSize: 512 << 20},
 		Subtitles: Subtitles{CacheSize: 128 << 20},
 		Transcode: Transcode{MaxJobs: 3, CacheSize: 4 << 30, Encoder: "auto"},
+		Prepared:  Prepared{Limit: 100 * gigabyte, Leave: 10 * gigabyte},
 		Web:       Web{Listen: ":8080"},
 		DLNA:      DLNA{Enabled: true, Listen: ":8200"},
 		Library:   Library{RescanInterval: time.Hour, MaxUpload: 100 << 30},
@@ -134,6 +135,21 @@ func TestRelativeDataDirBecomesAbsolute(t *testing.T) {
 	}
 	if !filepath.IsAbs(cfg.DataDir) || filepath.Base(cfg.DataDir) != ".dev" {
 		t.Errorf("got %q", cfg.DataDir)
+	}
+}
+
+func TestPrepared(t *testing.T) {
+	cfg, err := load(t, []string{"-prepared-dir", "copies", "-prepared-max-gb", "0", "-prepared-leave-gb", "3"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := cfg.Prepared; !filepath.IsAbs(p.Dir) || filepath.Base(p.Dir) != "copies" || p.Limit != 0 || p.Leave != 3*gigabyte {
+		t.Errorf("got %+v", p)
+	}
+	for _, args := range [][]string{{"-prepared-dir", ""}, {"-prepared-dir", "~/copies"}, {"-prepared-max-gb", "-1"}, {"-prepared-leave-gb", "some"}} {
+		if _, err := load(t, args, nil); err == nil {
+			t.Errorf("%q is accepted", args)
+		}
 	}
 }
 

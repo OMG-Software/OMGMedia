@@ -93,9 +93,10 @@ type loaded struct {
 	given  bool // it couldn't be played, and we've given up
 	notice bool // the problem is about something else, so playing doesn't solve it
 
-	converted bool          // it isn't the original
+	converted bool          // it's made while it plays
+	prepared  bool          // it's a copy that was made beforehand
 	start     time.Duration // the place in the item where what the device has starts
-	failed    bool          // it wouldn't play the original
+	tried     tried         // what it wouldn't play
 	plan      playback.Decision
 	again     bool // it has to be loaded again before it goes on, at seek.to
 
@@ -241,15 +242,18 @@ func (c *cast) tell() {
 
 // load gives the device something to play. If the device can't play it, nothing
 // changes.
-func (c *cast) load(t track, at time.Duration, auto bool) error { return c.loadAs(t, at, auto, false) }
+func (c *cast) load(t track, at time.Duration, auto bool) error {
+	return c.loadAs(t, at, auto, tried{})
+}
 
 // loadAs is load for something that the device may already have failed to play.
-func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
-	want := c.wish(t.item.ID, failed)
-	f, info, plan, err := c.m.playable(c.ctx, t.item, c.caps, want)
+func (c *cast) loadAs(t track, at time.Duration, auto bool, already tried) error {
+	want := c.wish(t.item.ID, already)
+	send, err := c.m.playable(c.ctx, t.item, c.caps, want)
 	if err != nil {
 		return err
 	}
+	f, info, plan := send.file, send.info, send.plan
 	lib, err := c.m.Store.Library(c.ctx, f.LibraryID)
 	if err != nil {
 		return err
@@ -257,16 +261,23 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 	if track := plan.Subtitle; track != nil && !c.readable(subtitle.Film{Root: lib.Root, Path: f.Path, Info: info}, track) {
 		// The film matters more.
 		want.subtitle = media.NoSubtitles
-		if f, info, plan, err = c.m.playable(c.ctx, t.item, c.caps, want); err != nil {
+		if send, err = c.m.playable(c.ctx, t.item, c.caps, want); err != nil {
 			return err
 		}
+		f, info, plan = send.file, send.info, send.plan
 		plan.Subtitle = &playback.Subtitle{Track: track.Track, How: playback.Hidden, Reason: "these subtitles can't be read"}
 	}
 	if t.item.Duration > 0 && at >= t.item.Duration {
 		at = 0
 	}
 	sent := mediaserver.Cast{ID: c.id(), Device: c.snapshot().Renderer.Name, Item: t.item, Library: lib, File: f, Info: info, Subtitle: plan.Beside(), Profile: c.m.Devices.Renderer(c.r.Info()).Profile}
-	if plan.Method != playback.Direct {
+	name, size, details := f.Path, f.Size, info
+	switch plan.Method {
+	case playback.Direct:
+	case playback.Prepared:
+		sent.Copy = f.Copy
+		name, size, details = f.Copy.Name, f.Copy.Size, f.Copy.Info
+	default:
 		sent.Plan, sent.Start = &plan, at
 		// Start now, so that the device doesn't have to wait. From here on it
 		// can't go on with what it had, if that was converted as well.
@@ -281,6 +292,9 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 			return err
 		}
 		at = sent.Start
+		if c.m.Missed != nil {
+			c.m.Missed(c.ctx, f, send.what, c.caps, send.prefs)
+		}
 	}
 	token := c.m.Signer.Sign(t.item.ID, time.Now().Add(t.item.Duration+tokenSlack))
 	folder, err := c.m.Address(c.r.Info().Addr, token)
@@ -300,7 +314,7 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 		c.m.Release(sent.Owner())
 	}
 
-	c.loaded = loaded{id: rand.Text(), at: time.Now(), auto: auto, converted: sent.Plan != nil, start: sent.Start, failed: failed, plan: plan}
+	c.loaded = loaded{id: rand.Text(), at: time.Now(), auto: auto, converted: sent.Plan != nil, prepared: sent.Copy != nil, start: sent.Start, tried: already, plan: plan}
 	if at > 0 && sent.Plan == nil {
 		c.loaded.seek = &seek{to: at}
 	}
@@ -316,7 +330,7 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 	c.tell()
 
 	err = c.r.Load(c.ctx, renderer.Playable{
-		ID: c.loaded.id, URL: file, Picture: picture, Kind: t.item.Kind, Name: f.Path, Size: f.Size, Info: info, Duration: t.item.Duration,
+		ID: c.loaded.id, URL: file, Picture: picture, Kind: t.item.Kind, Name: name, Size: size, Info: details, Prepared: sent.Copy != nil, Duration: t.item.Duration,
 		Title: t.item.Title, Artist: t.item.Artist, AlbumArtist: t.item.AlbumArtist, Album: t.item.Album, Track: t.item.Track,
 		Plan: sent.Plan, Start: sent.Start, Subtitles: text, WebVTT: webVTT, Language: language,
 	})
@@ -325,8 +339,8 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 	}
 	if err != nil {
 		if renderer.Refused(err) && c.canTryAgain() {
-			c.m.Log.Info("a device refused something, so converting it", "device", sent.Device, "item", t.item.ID, "error", err)
-			if c.loadAs(t, at, auto, true) == nil {
+			c.m.Log.Info("a device refused something, so trying another way", "device", sent.Device, "item", t.item.ID, "error", err)
+			if c.loadAs(t, at, auto, c.triedThis()) == nil {
 				return nil
 			}
 		}
@@ -350,10 +364,10 @@ func (s *Session) describe(plan playback.Decision) {
 }
 
 // wish returns how to play an item.
-func (c *cast) wish(item int64, failed bool) wish {
+func (c *cast) wish(item int64, already tried) wish {
 	s := c.snapshot()
 	quality, _ := playback.QualityNamed(s.Quality)
-	w := wish{outputs: c.m.outputs(c.r), quality: quality, failed: failed, choice: c.choice, language: c.language, draw: s.DrawSubtitles}
+	w := wish{outputs: c.m.outputs(c.r), quality: quality, tried: already, choice: c.choice, language: c.language, draw: s.DrawSubtitles}
 	if s.Item.ID == item {
 		w.subtitle, w.sound = c.subtitle, c.sound
 	}
@@ -394,13 +408,28 @@ func explainConversion(title string, plan playback.Decision, err error) error {
 // canTryAgain reports whether there's another way to send what the device has
 // failed to play.
 func (c *cast) canTryAgain() bool {
-	return !c.loaded.converted && !c.loaded.failed && len(c.m.outputs(c.r)) > 0
+	c.mu.Lock()
+	hasCopy := c.sent.File.Copy != nil
+	c.mu.Unlock()
+	return !c.loaded.converted && c.triedThis() != c.loaded.tried && (hasCopy || len(c.m.outputs(c.r)) > 0)
+}
+
+// triedThis returns what the device has failed to play, now that what it has
+// doesn't work either.
+func (c *cast) triedThis() tried {
+	all := c.loaded.tried
+	if c.loaded.prepared {
+		all.copy = true
+	} else if !c.loaded.converted {
+		all.original = true
+	}
+	return all
 }
 
 // reload loads the same item again, to go on from somewhere else or in another
 // way.
-func (c *cast) reload(at time.Duration, failed bool) error {
-	err := c.loadAs(c.track(), at, c.loaded.auto, failed)
+func (c *cast) reload(at time.Duration, already tried) error {
+	err := c.loadAs(c.track(), at, c.loaded.auto, already)
 	c.look()
 	return err
 }
@@ -449,10 +478,11 @@ func (c *cast) adjust(change func(*Session)) error {
 	if c.loaded.given {
 		return nil
 	}
-	_, _, plan, err := c.m.playable(c.ctx, was.Item, c.caps, c.wish(was.Item.ID, c.loaded.failed))
+	send, err := c.m.playable(c.ctx, was.Item, c.caps, c.wish(was.Item.ID, c.loaded.tried))
 	if err != nil {
 		return err
 	}
+	plan := send.plan
 	switch {
 	case sameResult(c.loaded.plan, plan):
 		c.loaded.again = c.loaded.again && c.loaded.converted
@@ -463,7 +493,7 @@ func (c *cast) adjust(change func(*Session)) error {
 		c.change(func(s *Session) { s.describe(plan) })
 		return nil
 	}
-	return c.reload(was.Now(), c.loaded.failed)
+	return c.reload(was.Now(), c.loaded.tried)
 }
 
 // sameResult reports whether two decisions lead to the same, whatever the
@@ -558,7 +588,7 @@ func (c *cast) play() error {
 		return err
 	}
 	if c.loaded.again {
-		return c.reload(c.loaded.seek.to, c.loaded.failed)
+		return c.reload(c.loaded.seek.to, c.loaded.tried)
 	}
 	return c.r.Play(c.ctx)
 }
@@ -577,7 +607,7 @@ func (c *cast) seekTo(to time.Duration) error {
 	if c.loaded.converted && s.Status != renderer.Paused {
 		// Few devices can move around in something that has no size, so give
 		// it another that starts there.
-		return c.reload(to, c.loaded.failed)
+		return c.reload(to, c.loaded.tried)
 	}
 	c.loaded.seek, c.loaded.again = &seek{to: to}, c.loaded.again || c.loaded.converted
 	if s.Status == renderer.Playing {
@@ -640,7 +670,7 @@ func (c *cast) observe(s renderer.State) Reason {
 	}
 	if s.Status == renderer.Playing && l.again {
 		// Someone pressed play on the device itself.
-		if err := c.reload(l.seek.to, l.failed); err != nil {
+		if err := c.reload(l.seek.to, l.tried); err != nil {
 			c.m.Log.Info("can't go on with something", "error", err)
 			c.giveUp(c.explain(err).Error())
 		}
@@ -736,7 +766,7 @@ func (c *cast) stopped(now time.Time, length time.Duration) Reason {
 func (c *cast) unplayable() Reason {
 	s := c.snapshot()
 	c.m.Log.Info("a device stopped without playing something", "device", s.Renderer.Name, "item", s.Item.ID)
-	if c.canTryAgain() && c.reload(s.Position, true) == nil {
+	if c.canTryAgain() && c.reload(s.Position, c.triedThis()) == nil {
 		return ""
 	}
 	if c.loaded.auto {

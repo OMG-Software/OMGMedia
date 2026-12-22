@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/OMG-Software/OMGMedia/internal/disk"
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
@@ -167,7 +168,7 @@ func (p *place) roomFor(size int64) error {
 		return err
 	}
 	defer dir.Close()
-	left, err := free(dir)
+	left, err := disk.Free(dir)
 	if err != nil {
 		return err
 	}
@@ -247,7 +248,7 @@ func receive(f *os.File, u store.Upload, part Part) (checksum uint32, err error)
 	sum, total := crc32.NewIEEE(), &running{u.Checksum}
 	n, err := io.CopyBuffer(io.MultiWriter(io.NewOffsetWriter(f, u.Received), sum, total), io.LimitReader(part.Body, part.Size), make([]byte, 256<<10))
 	switch {
-	case driveFull(err):
+	case disk.Full(err):
 		return 0, refuse(NoSpace, "There isn't enough room on the library's drive.")
 	case errors.Is(err, syscall.EFBIG):
 		return 0, refuse(TooLarge, "The library's drive can't hold a file that large.")

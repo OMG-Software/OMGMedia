@@ -312,7 +312,7 @@ var (
 	// homes finds the paths of files on someone's computer.
 	homes     = regexp.MustCompile(`(?i)^(.*?)/((?:home|users|mnt|volumes?\d*|shares?)/.*)$`)
 	files     = regexp.MustCompile(`(?i)^(.*)\.(mp4|m4v|mkv|avi|mov|ts|m2ts|mpe?g|wmv|flv|webm|mp3|flac|m4a|aac|ogg|opus|wav|wma|jpe?g|png|gif|bmp|webp|srt|vtt|ass|smi)$`)
-	plainName = regexp.MustCompile(`(?i)^(?:[a-z]{0,3}\d{0,12}|media|converted|subtitles|icon.{0,12}|logo.{0,12})$`)
+	plainName = regexp.MustCompile(`(?i)^(?:[a-z]{0,3}\d{0,12}|media|converted|prepared|subtitles|icon.{0,12}|logo.{0,12})$`)
 )
 
 // url replaces what's private in an address, or only a path.

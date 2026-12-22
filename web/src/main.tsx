@@ -6,6 +6,7 @@ import { RouterProvider } from 'react-router/dom';
 import { client } from './data';
 import { Apps } from './pages/Apps';
 import { ContainerPage } from './pages/ContainerPage';
+import { CopiesPage } from './pages/Copies';
 import { Devices } from './pages/Devices';
 import { Home } from './pages/Home';
 import { ItemPage } from './pages/ItemPage';
@@ -40,6 +41,7 @@ const router = createBrowserRouter([
               { path: 'playlist/:id', element: <PlaylistPage /> },
               { path: 'upload', element: <UploadPage /> },
               { path: 'trash', element: <Trash /> },
+              { path: 'copies', element: <CopiesPage /> },
               { path: 'apps', element: <Apps /> },
               { path: 'devices', element: <Devices /> },
               { path: 'settings', element: <Settings /> },

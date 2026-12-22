@@ -10,8 +10,10 @@ import { Dialog } from '../parts/Dialog';
 import { Field } from '../parts/Field';
 import { Confirm, FormDialog } from '../parts/FormDialog';
 import { Problem } from '../parts/Message';
+import { PrepareChoice } from '../parts/PrepareChoice';
 import { useTitle } from '../parts/useTitle';
 import { Converting } from './Converting';
+import { CopiesSummary } from './Copies';
 
 export function Settings() {
   useTitle('Settings');
@@ -23,6 +25,7 @@ export function Settings() {
       {me.role === 'admin' && <Libraries />}
       {me.role === 'admin' && <People me={me} />}
       {me.role === 'admin' && <Converting />}
+      {me.role === 'admin' && <CopiesSummary />}
       {me.role === 'admin' && <DevicesLink />}
       <AppsLink />
       <Account me={me} />
@@ -127,6 +130,7 @@ function state(library: Library, scan: Scan | undefined): string {
   if (library.unreadable) facts.push(`${library.unreadable.toLocaleString()} unreadable`);
   facts.push(library.dlna_visible ? 'shared with devices' : 'not shared with devices');
   facts.push(library.writable ? 'admins can change its files' : 'read-only');
+  if (library.kind !== 'music') facts.push({ off: 'makes no copies of films', played: 'copies films that had to be converted', all: 'copies every film that needs it' }[library.prepare]);
   if (scan?.scanning) facts.push('scanning…');
   else if (scan?.unavailable) facts.push('folder unavailable');
   else if (scan?.failed) facts.push("the last scan failed; see the server's log");
@@ -138,11 +142,12 @@ function EditLibrary({ library, onClose }: { library: Library; onClose: () => vo
   const [name, setName] = useState(library.name);
   const [visible, setVisible] = useState(library.dlna_visible);
   const [writable, setWritable] = useState(library.writable);
+  const [prepare, setPrepare] = useState(library.prepare);
   return (
     <FormDialog
       title={`Edit ${library.name}`}
       action="Save"
-      run={() => call('PATCH', `/libraries/${library.id}`, { name, dlna_visible: visible, ...(writable !== library.writable && { writable }) })}
+      run={() => call('PATCH', `/libraries/${library.id}`, { name, dlna_visible: visible, ...(writable !== library.writable && { writable }), ...(prepare !== library.prepare && { prepare }) })}
       onDone={refreshMedia}
       onClose={onClose}
     >
@@ -158,6 +163,7 @@ function EditLibrary({ library, onClose }: { library: Library; onClose: () => vo
       <small id="writable-hint">
         Admins can then upload, rename, move and delete files here. Deleted files wait in a trash folder. Without this the library is read-only, and its titles and pictures can still be edited.
       </small>
+      {library.kind !== 'music' && <PrepareChoice value={prepare} onChange={setPrepare} />}
     </FormDialog>
   );
 }

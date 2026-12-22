@@ -2,7 +2,7 @@
 
 A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs, Chromecasts and FCast receivers. Music apps can use it too.
 
-**Status: M0 to M10, M12 and M13 are built**: libraries, API, web UI, DLNA server, "Play to", converting, subtitles, media management, device profiles, Chromecast, FCast, and OpenSubsonic for music apps. No real TV, Chromecast, FCast receiver or music app has been tried. The next steps are M14 (prepared copies) and then M11 (hardening and release) in [docs/implementation-plan.md](docs/implementation-plan.md). AirPlay was looked into and left out ([docs/airplay.md](docs/airplay.md)). Update this line when that changes.
+**Status: M0 to M10 and M12 to M14 are built**: libraries, API, web UI, DLNA server, "Play to", converting, subtitles, media management, device profiles, Chromecast, FCast, OpenSubsonic for music apps, and prepared copies of films. No real TV, Chromecast, FCast receiver or music app has been tried. What's left is M11 (hardening and release) in [docs/implementation-plan.md](docs/implementation-plan.md). AirPlay was looked into and left out ([docs/airplay.md](docs/airplay.md)). Update this line when that changes.
 
 ## Before you start work
 
@@ -44,6 +44,7 @@ The web UI and API are on `:8080`. A plain `go run` or `go build` includes the w
 | DMC, controller | What we are during "Play to": commands a renderer |
 | DMR, renderer | A TV or speaker that fetches and plays a URL |
 | Direct play / remux / transcode | Send as is / change container only / re-encode |
+| Prepared copy | A film that was converted beforehand, into a file that nearly every device plays |
 
 There is no redirect from a browser to DLNA. The browser asks our server, and our server commands the TV.
 
@@ -56,8 +57,11 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - **Sending a song isn't playing it.** Only `scrobble` counts.
 - **Devices only see `store.Shared`.** `internal/mediaserver` must never be given a `*store.Store`. Every query in `Shared` goes through the `shared_items`, `shared_containers` and `shared_playlists` views, so guessing an ID finds nothing.
 - **Say when shared things change.** A write that alters what devices can see must call `sharedChanged` in the same transaction. It raises `SystemUpdateID`.
-- **One decision point.** Only `playback.Decide` chooses between direct play, remux and transcode, which sound track is played, and how subtitles are shown. It does no I/O. Don't add format checks elsewhere. Its reasons are shown to people, so they must match what happens.
+- **One decision point.** Only `playback.Decide` chooses between direct play, a prepared copy, remux and transcode, which sound track is played, and how subtitles are shown. It does no I/O. Don't add format checks elsewhere. Its reasons are shown to people, so they must match what happens.
 - **One place that converts.** Only `internal/transcode` runs ffmpeg for playback. It limits how many run at once, shares them, holds them back and cleans up. Always give it an `Owner`, and never start a conversion for a `HEAD` request.
+- **A copy is never worse.** Nobody may get worse sound or picture because a film has a prepared copy. `suits` in `internal/playback` sees to that.
+- **Only `internal/prepared` makes and deletes copies.** It deletes a file only if its name is exactly like ours, and never writes to a library. A copy is only used once it has been checked and is on record. Give a new step a case in `TestCrashes` there. Say what a copy is for by the content of the film, never by its path.
+- **Background work gives way.** Whatever nobody is waiting for runs with `ffmpeg.StartLow` or `Rewrite`, and stands still while something is converted for a person.
 - **Workarounds are data.** Device-specific behaviour goes in a device profile (`internal/device/profiles`), never `if samsung` in a handler. A profile says what its evidence is, and is `tested` only if someone tried it on the device. [docs/device-profiles.md](docs/device-profiles.md) explains the format to users, so change both together.
 - **Every request from a device goes through `welcome`** in `internal/mediaserver`, which finds its profile and turns away blocked ones. Get the profile from `visitor(r)`, never from the `User-Agent`. Add new routes to `TestBlockedDevices`. Sessions refuse blocked renderers.
 - **Protocol stays at the edge.** Sessions and the API use the `renderer.Renderer` interface and never see SOAP, DIDL-Lite, Cast or FCast messages.
@@ -67,7 +71,7 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - **Object IDs are database keys, never paths.** TVs cache them, so they survive renames, rescans and restarts. Never change what a DLNA object ID means; `objectID` in `internal/mediaserver` lists them. The device UUID is persistent too.
 - **User metadata edits live in `metadata_overrides`,** and pictures that users choose in `item_pictures`. A scan must never overwrite them. Editing never changes a file, so it works in read-only libraries.
 - **Only `internal/manage` changes the files in a library.** It never overwrites, and it survives a crash at any point. Give a new kind of change its own entry in `changes`, written before the first file is touched, and a case in `TestCrashes`.
-- **Say who uses a file.** Whatever plays, sends or converts one must show up in `Manager.Using` in `internal/manage`, or it can be deleted meanwhile.
+- **Say who uses a file.** Whatever plays, sends or converts one must show up in `Manager.Using` in `internal/manage`, or it can be deleted meanwhile. Whoever sends a copy says so for both the film and the copy. Making a copy is no use: `Manager.LetGo` stops it instead.
 
 ## Safety rules
 
@@ -229,6 +233,10 @@ Read in the documentation and in the source of the released receivers: [docs.fca
 - Use `http.ServeContent` for files. Set `Content-Type` yourself, since system MIME tables differ.
 - A closed connection must cancel its ffmpeg process and wait for it to exit.
 - `HEAD` on a transcode URL must never start ffmpeg.
+- FFmpeg can only put an MP4's index at the front of a file that it can seek in. `ffmpeg.Rewrite` runs it in the folder with a plain name, so no path is among its arguments.
+- On Linux, a process gets the priority of the thread that starts it, and setting it later misses its other threads.
+- FFmpeg fails with an ordinary `ExitError` if the drive is full, which isn't the film's fault. Ask `DriveFull`.
+- Windows can't delete or rename a file that's open. Close a copy, and stop whatever reads a film, before touching either.
 - Transactions take SQLite's write lock at once. Pass `sql.TxOptions{ReadOnly: true}` for ones that only read, or they wait for the writer.
 - A list and its total have to come from one read transaction, or a change in between makes them disagree.
 - SQLite allows one writer. Keep write transactions short, and never hold one while running ffprobe.
@@ -254,6 +262,7 @@ Read in the documentation and in the source of the released receivers: [docs.fca
 
 - Every bug found on a device gets a regression test built from its captured request. The simplest is a recording from the Devices page, unpacked into `internal/mediaserver/testdata/devices/<profile id>/`, where `TestRecordedDevices` replays it.
 - Browser tests that run at once share `127.0.0.1`, and see each other's pretend TVs. A pretend device that browses needs an address of its own, such as `127.0.0.9`.
+- A film that a browser test plays and that has to be converted gets a copy soon after, and may be played from that the next time.
 - Browser tests are in `web/e2e`, each with its own server and generated media. Tests share that media, so one that changes files needs a copy: use `addWritable`. They also check accessibility, so call `checkAccessibility` on new screens. The controls over a film hide themselves, so use `pressControl` and `seek`.
 - The controls over a film hide after 3 s, and a click on a hidden one waits. Use `pressControl` in browser tests.
 - The connections of `internal/testnet` have no buffer, unlike real ones. If both sides write first, as in FCast, one has to read meanwhile.

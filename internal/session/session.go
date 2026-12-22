@@ -155,6 +155,11 @@ type Manager struct {
 	// result really starts. Release ends what an owner has.
 	Convert func(context.Context, transcode.Request) (job string, start time.Duration, err error)
 	Release func(owner string)
+	// Ready returns what to tell playback.Decide about the copy of a film that
+	// was prepared, or nil if it can't be played. Missed says that a film is
+	// converted for want of one. Either may be nil, but then so is the other.
+	Ready  func(*store.Copy) *playback.Copy
+	Missed func(context.Context, store.File, playback.Media, playback.Capabilities, playback.Preferences)
 	// ReadSubtitles fails if a track of text can't be read. If it's inside a
 	// film, that can take a while the first time. Nil means that all can.
 	ReadSubtitles func(context.Context, subtitle.Film, media.Subtitle) error
@@ -236,14 +241,14 @@ func (m *Manager) Start(ctx context.Context, q Request) (Session, error) {
 		return Session{}, err
 	}
 	want := wish{outputs: m.outputs(r), quality: quality, sound: q.Sound, language: language, subtitle: q.Subtitle, choice: choice, draw: known.DrawSubtitles}
-	f, info, _, err := m.playable(ctx, item, caps, want)
+	send, err := m.playable(ctx, item, caps, want)
 	if err != nil {
 		return Session{}, err
 	}
-	if want.choice, err = choose(f, info, q.Subtitle, choice); err != nil {
+	if want.choice, err = choose(send.file, send.info, q.Subtitle, choice); err != nil {
 		return Session{}, err
 	}
-	if want.language, err = chooseSound(info, q.Sound, language); err != nil {
+	if want.language, err = chooseSound(send.info, q.Sound, language); err != nil {
 		return Session{}, err
 	}
 	at, err := m.resume(ctx, q.User.ID, item)
@@ -306,7 +311,8 @@ func (m *Manager) Using(file string) []string {
 	var all []string
 	for _, c := range m.all() {
 		c.mu.Lock()
-		if f := c.sent; c.token != "" && filepath.Join(f.Library.Root, filepath.FromSlash(f.File.Path)) == file {
+		f := c.sent
+		if c.token != "" && (filepath.Join(f.Library.Root, filepath.FromSlash(f.File.Path)) == file || (f.Copy != nil && filepath.Join(f.Copy.Folder, f.Copy.Name) == file)) {
 			all = append(all, f.Device)
 		}
 		c.mu.Unlock()
@@ -517,11 +523,14 @@ func (m *Manager) File(ctx context.Context, token string) (mediaserver.Cast, err
 	return mediaserver.Cast{Library: lib, File: f, Info: info}, err
 }
 
+// tried is what a device has failed to play of an item.
+type tried struct{ original, copy bool }
+
 // wish is what matters besides the item and the device.
 type wish struct {
 	outputs  []string // see Manager
 	quality  playback.Quality
-	failed   bool   // the device has tried to play the original
+	tried    tried
 	sound    string // as in Request
 	language string // of the sound, or ""
 	subtitle string // as in Request
@@ -566,15 +575,15 @@ func chooseSound(info *media.Info, track, before string) (string, error) {
 
 // playable finds an item's file, and how to send it if the device can't play it
 // as it is. It fails if that's not possible either.
-func (m *Manager) playable(ctx context.Context, item store.Item, caps playback.Capabilities, w wish) (store.File, *media.Info, playback.Decision, error) {
+func (m *Manager) playable(ctx context.Context, item store.Item, caps playback.Capabilities, w wish) (sending, error) {
 	if item.Kind == media.Photo {
-		return store.File{}, nil, playback.Decision{}, ErrPhoto
+		return sending{}, ErrPhoto
 	}
 	f, info, err := m.Store.ItemFile(ctx, item.ID)
 	if err != nil {
-		return store.File{}, nil, playback.Decision{}, err
+		return sending{}, err
 	}
-	prefs := playback.Preferences{Outputs: w.outputs, Quality: w.quality, Failed: w.failed, Draw: w.draw, CantDraw: m.CantDraw != nil && m.CantDraw()}
+	prefs := playback.Preferences{Outputs: w.outputs, Quality: w.quality, Failed: w.tried.original, CopyFailed: w.tried.copy, Draw: w.draw, CantDraw: m.CantDraw != nil && m.CantDraw()}
 	if item.Kind == media.Video {
 		s, ok := media.SoundNamed(info, w.sound)
 		if !ok { // or the file has changed since it was chosen
@@ -594,11 +603,24 @@ func (m *Manager) playable(ctx context.Context, item store.Item, caps playback.C
 			prefs.Subtitle = &s
 		}
 	}
-	d := playback.Decide(playback.Media{Kind: media.KindOf(f.Path), Container: media.Container(f.Path, info), Info: info}, caps, prefs)
-	if d.Method == playback.None {
-		return store.File{}, nil, d, &UnsupportedError{item.Title, d.Reasons}
+	what := playback.Media{Kind: media.KindOf(f.Path), Container: media.Container(f.Path, info), Info: info}
+	if m.Ready != nil && f.Copy != nil {
+		what.Copy = m.Ready(f.Copy)
 	}
-	return f, info, d, nil
+	d := playback.Decide(what, caps, prefs)
+	if d.Method == playback.None {
+		return sending{}, &UnsupportedError{item.Title, d.Reasons}
+	}
+	return sending{file: f, info: info, plan: d, what: what, prefs: prefs}, nil
+}
+
+// sending is what to send of an item, with what that was decided from.
+type sending struct {
+	file  store.File
+	info  *media.Info
+	plan  playback.Decision
+	what  playback.Media
+	prefs playback.Preferences
 }
 
 const (

@@ -106,6 +106,7 @@ func recorded(t *testing.T) (map[string][]byte, string) {
 	ask("POST", "/x", from, `<a><title>The Secret Film</title><b owner=Bjørn>jo@example.org</b><c>Kitchen`, "text/html", "Kitchen")
 	ask("POST", "/x", from, "not XML at all, says Bjørn", "text/xml", `{"owner":"Bjørn"}`)
 	ask("GET", "/The%20Secret%20Film/home/jo/Secret_Film.mkv", from, "", "text/plain", "", "User-Agent", "Player/1.0 (Jo's telly; fe80::1c2d:3eff:fe4f:5a6b; 10.11.12.13; hal9000; A4:B1:C1:22:33:44; /home/jo/x)")
+	ask("GET", "/prepared/i12.mp4", from, "", "video/mp4", "The Secret Film as bytes", "Range", "bytes=0-")
 	ask("GET", "/media/i11.mp4", "192.168.7.99:1", "", "text/plain", "", "User-Agent", "Another device")
 
 	client := &http.Client{Transport: r.Transport(trip(func(q *http.Request) (*http.Response, error) {
@@ -190,7 +191,7 @@ func TestWhatIsLeft(t *testing.T) {
 	for _, want := range []string{
 		"UE40D7000", "KDL-40EX523", "Acme Electronics", "/upnp/control/AVTransport1", "SEC_HHP_[TV]", `cn="Sony Corporation"; mn="BRAVIA`,
 		"DLNA.ORG_PN=AVC_MP4_BL_CIF15_AAC_520;DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000", "http-get:*:video/mp4:",
-		"object.item.videoItem.movie", `size=&quot;734003200&quot;`, "1:45:07.250", "/media/i10.mp4", "bytes=0-", "Second-1800", "#Search",
+		"object.item.videoItem.movie", `size=&quot;734003200&quot;`, "1:45:07.250", "/media/i10.mp4", "/prepared/i12.mp4", "bytes=0-", "Second-1800", "#Search",
 		`derivedfrom &quot;object.item.videoItem&quot; and dc:title contains &quot;Title-`, "NT: upnp:event", "SHP, UPnP/1.0",
 		"24 bytes", "Cookie: Text-", "HTTP/1.1 200 OK", "Look through this before you share it", "/gone: no answer", "PLAYING", "1111-11-11",
 		"the rest, as it isn't proper XML", `s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"`,
@@ -202,7 +203,7 @@ func TestWhatIsLeft(t *testing.T) {
 	if strings.Contains(all, "Another device") {
 		t.Error("it recorded another device")
 	}
-	if len(files) != 1+7*2+3*2-1 {
+	if len(files) != 1+8*2+3*2-1 {
 		t.Errorf("there are %d files", len(files))
 	}
 	// The film is the same one wherever it's named, and so is its secret.
@@ -222,7 +223,7 @@ func TestReadingABundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != 10 || all[0].FromUs || !all[7].FromUs || all[9].Response != nil {
+	if len(all) != 11 || all[0].FromUs || !all[8].FromUs || all[10].Response != nil {
 		t.Fatalf("read %+v", all)
 	}
 	first := all[0]

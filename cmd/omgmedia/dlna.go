@@ -26,6 +26,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/mdns"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/mediaserver"
+	"github.com/OMG-Software/OMGMedia/internal/prepared"
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
 	"github.com/OMG-Software/OMGMedia/internal/renderer/cast"
 	controller "github.com/OMG-Software/OMGMedia/internal/renderer/dlna"
@@ -63,7 +64,7 @@ type dlna struct {
 	log                       *slog.Logger
 }
 
-func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, pictures *artwork.Cache, converter *transcode.Manager, texts *subtitle.Cache, uses *stream.Uses, log *slog.Logger) (*dlna, error) {
+func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, pictures *artwork.Cache, converter *transcode.Manager, copies *prepared.Manager, texts *subtitle.Cache, uses *stream.Uses, log *slog.Logger) (*dlna, error) {
 	if !cfg.DLNA.Enabled {
 		return nil, nil
 	}
@@ -108,6 +109,7 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 		// receivers. The others know the same formats.
 		Outputs: func(i renderer.Info) []string { return converter.Outputs(i.Kind != renderer.DLNA) },
 		Release: converter.Release,
+		Ready:   copies.Ready, Missed: copies.Missed,
 		Convert: func(ctx context.Context, q transcode.Request) (string, time.Duration, error) {
 			job, err := converter.Open(ctx, q)
 			if err != nil {
@@ -127,7 +129,7 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 	}
 	d.server = mediaserver.New(mediaserver.Config{
 		Library: db.Shared(), Artwork: pictures, ChosenPicture: db.Picture, Uses: uses, UUID: uuid, Name: deviceName(cfg.DLNA.Name), Log: log,
-		Convert: converter, Subtitles: texts, Cast: d.casts.File, Notify: events, Events: client,
+		Convert: converter, Copies: copies, Subtitles: texts, Cast: d.casts.File, Notify: events, Events: client,
 		Visit: d.devices.Visit, Record: d.recorder.Handler,
 	})
 	// If it only listens on one address, that's the only one to announce, and

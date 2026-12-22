@@ -6,7 +6,7 @@ OMGMedia is a media server for your home. It takes the films, music and photos o
 - **On TVs, consoles and media players**, which find the server by themselves and browse it with their own menus. It's DLNA-compatible.
 - **Sent from the browser to a TV, speaker, Chromecast or FCast receiver.** The web page becomes the remote control, and playing goes on when you close it.
 
-What a device can't play is converted as it plays, with your graphics card if it can help. Your media stays on your network, there's no subscription, and it's all one program.
+What a device can't play is converted as it plays, with your graphics card if it can help. The next time, there's a [copy ready](#copies-for-devices-that-cant-play-a-film). Your media stays on your network, there's no subscription, and it's all one program.
 
 > [!IMPORTANT]
 > **OMGMedia is new, and hasn't been tried on a real TV, console, speaker, Chromecast or FCast receiver yet.** It has only been tested with browsers, other software and pretend devices. [Tell us](https://github.com/OMG-Software/OMGMedia/issues) how it goes with yours.
@@ -269,6 +269,22 @@ Titles, tags and pictures can be edited at once, and your files aren't touched b
 
 To upload, rename, move or delete files, an admin has to edit the library under **Settings → Libraries** and turn on **Let admins change the files**. Try that on a copy first. Deleted files wait in the library's trash until an admin deletes them for good.
 
+### Copies for devices that can't play a film
+
+Converting a film while it plays is hard work for a small computer, and moving about in it doesn't work on every TV. So after a film had to be converted for someone, the server makes a copy of it that nearly every device plays, when it has nothing better to do. Your own files are never changed.
+
+Edit a library under **Settings → Libraries** to choose which of its films get one:
+
+- **None.**
+- **Those that had to be converted when someone played them.** This is the default.
+- **Every film that common devices can't play.** For a large library this can take days, and a lot of room.
+
+**Settings → Prepared copies** shows what's being made and how much room the copies take, and lets an admin delete them. A film's own page has a button to make its copy at once.
+
+Two hours in 1080p take about 4 to 7 GB. By default all copies together take at most 100 GB, and always leave 10 GB free on the drive. When there's no more room, the one that was played longest ago goes first. They're in `prepared` in the data directory. To keep them on another drive, set `prepared.dir` to a folder outside your libraries that no other server uses.
+
+A copy is in 1080p at most, with sound in stereo, unless the film's own sound suits. Devices that can play something better still get that.
+
 ### Devices that misbehave
 
 **Settings → Devices** lists what has connected. For each device, an admin can limit the quality, draw subtitles onto the picture, choose another profile, or block it. [Device profiles](docs/device-profiles.md) are small text files that say how to treat a device, and you can write your own.
@@ -278,7 +294,7 @@ To upload, rename, move or delete files, an admin has to edit the library under 
 - **Everyone on your network can open what you share with devices**, because TVs can't log in. Keep a library private if that's not what you want. It then only shows to people who log in.
 - **The web page uses plain HTTP** unless you give it a certificate, so passwords could be read by others on the network. Set `web.tls_cert` and `web.tls_key` to use HTTPS.
 - **Libraries are read-only** until an admin says otherwise.
-- **Backups:** the accounts, edits, playlists and history are in the data directory. Stop the server before you copy it. Your media isn't in there. Anyone who gets a copy can use your app passwords for music, so keep it safe.
+- **Backups:** the accounts, edits, playlists and history are in the data directory. Stop the server before you copy it. Your media isn't in there. You can leave out the `prepared` folder, as those copies can be made again. Anyone who gets a copy can use your app passwords for music, so keep it safe.
 
 ## Settings
 
@@ -296,6 +312,11 @@ name = "Living room server"  # what TVs show
 
 [transcode]
 max_jobs = 2                 # how much is converted at once
+
+[prepared]
+max_gb = 100                 # most room for copies of films, or 0 for none
+leave_gb = 10                # always left free on their drive
+# dir = "/mnt/big/copies"    # default: prepared, in the data directory
 ```
 
 Each one is also a flag and an environment variable: `web.listen` is `-web-listen` and `OMGMEDIA_WEB_LISTEN`. To see them all:
@@ -318,6 +339,7 @@ omgmedia -help
 | "ffprobe is needed to read media" | Install ffmpeg, as described above. On Windows, then open a new window |
 | Films that need converting don't play, and the log says "needs libx264" | Your ffmpeg can't make H.264. Install one that can, as described for your system above |
 | A film won't play, or stutters | Choose a lower quality. **Settings → Converting** shows what's being converted, and why |
+| "There isn't enough room" for a copy | Raise `prepared.max_gb`, free some room, or set `prepared.dir` to a folder on a larger drive |
 | No subtitles on the TV | Turn on **Draw them onto the picture**, in the subtitle choices |
 
 If that doesn't help, start the server with `-log-level debug`, or make a recording of the device under **Settings → Devices**. It leaves out private details, but look through it before you add it to an [issue](https://github.com/OMG-Software/OMGMedia/issues).

@@ -80,7 +80,8 @@ const (
 
 // prove finds out which encoders work, by using them.
 func (m *Manager) prove(ctx context.Context) {
-	if err := m.try(ctx, nil); err != nil && ctx.Err() == nil {
+	software := m.try(ctx, nil)
+	if err := software; err != nil && ctx.Err() == nil {
 		m.Log.Warn("ffmpeg can't convert pictures in software, which needs libx264", "error", err)
 	}
 	toneMap := m.tryToneMap(ctx)
@@ -114,7 +115,12 @@ func (m *Manager) prove(ctx context.Context) {
 	m.Log.Info("checked how pictures can be converted", "hardware", names, "hdr", toneMap == nil, "subtitles", draw == nil)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.encoders, m.toneMap, m.cantDraw, m.proved = good, toneMap == nil, draw != nil, true
+	m.noSoftware = software != nil
+	m.encoders, m.toneMap, m.cantDraw = good, toneMap == nil, draw != nil
+	if !m.proved {
+		m.proved = true
+		close(m.checked)
+	}
 }
 
 // try converts a short test film, and checks that the result looks like it.

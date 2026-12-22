@@ -23,6 +23,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/events"
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/manage"
+	"github.com/OMG-Software/OMGMedia/internal/prepared"
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
 	"github.com/OMG-Software/OMGMedia/internal/session"
 	"github.com/OMG-Software/OMGMedia/internal/store"
@@ -61,6 +62,9 @@ type Server struct {
 	// Convert is for what a browser can't play as it is. It's nil if that's
 	// not done.
 	Convert *transcode.Manager
+	// Copies has films that were converted beforehand. It's nil if there are
+	// none, and none are made.
+	Copies *prepared.Manager
 	// Subtitles reads the text in and beside films.
 	Subtitles *subtitle.Cache
 	// Manage changes files and what's said about them.
@@ -151,6 +155,7 @@ func (s *Server) Handler() http.Handler {
 	route(store.Viewer, "GET "+v1+"/items/{id}", s.item)
 	route(store.Viewer, "GET "+v1+"/items/{id}/artwork", s.itemArtwork)
 	route(store.Viewer, "GET "+v1+"/items/{id}/stream", s.itemStream)
+	route(store.Viewer, "GET "+v1+"/items/{id}/prepared/{copy}", s.itemCopy)
 	route(store.Viewer, "GET "+v1+"/items/{id}/subtitles/{track}", s.subtitles)
 	route(store.Viewer, "POST "+v1+"/items/{id}/playback", s.playback)
 	route(store.Viewer, "PUT "+v1+"/items/{id}/progress", s.setProgress)
@@ -164,6 +169,11 @@ func (s *Server) Handler() http.Handler {
 	route(store.Admin, "POST "+v1+"/items/{id}/move", s.moveItem)
 	route(store.Admin, "DELETE "+v1+"/items/{id}", s.deleteItem)
 	route(store.Admin, "POST "+v1+"/items/bulk", s.changeItems)
+	route(store.Admin, "POST "+v1+"/items/{id}/prepared", s.makeCopy)
+	route(store.Admin, "DELETE "+v1+"/items/{id}/prepared", s.deleteCopy)
+	route(store.Admin, "GET "+v1+"/prepared", s.copies)
+	route(store.Admin, "GET "+v1+"/prepared/{state}", s.copyList)
+	route(store.Admin, "DELETE "+v1+"/prepared", s.deleteCopies)
 	route(store.Admin, "GET "+v1+"/trash", s.trash)
 	route(store.Admin, "POST "+v1+"/trash/restore", s.restoreTrash)
 	route(store.Admin, "POST "+v1+"/trash/delete", s.eraseTrash)
@@ -263,6 +273,7 @@ func (s *Server) explain(h http.Header, r *http.Request, err error) (status int,
 	failed, isDevice := errors.AsType[*session.DeviceError](err)
 	conversion, isConversion := errors.AsType[*transcode.FailedError](err)
 	change, isChange := errors.AsType[*manage.Error](err)
+	aboutCopy, isCopy := errors.AsType[*prepared.Error](err)
 	_, isTooLarge := errors.AsType[*http.MaxBytesError](err)
 	switch {
 	case isRequest:
@@ -271,6 +282,11 @@ func (s *Server) explain(h http.Header, r *http.Request, err error) (status int,
 		status, code, message = manageStatus[change.Kind], string(change.Kind), change.Message
 		if err != error(change) { // there's more to it, which isn't for everyone's eyes
 			s.Log.Info("couldn't change something", "path", r.URL.Path, "error", err)
+		}
+	case isCopy:
+		status, code, message = http.StatusConflict, "prepared", aboutCopy.Message
+		if err == prepared.ErrInUse {
+			code = "in_use"
 		}
 	case errors.Is(err, store.ErrFull):
 		status, code, message = http.StatusConflict, "full", "A playlist can't hold more than 10,000 things."

@@ -28,11 +28,13 @@ type File struct {
 	Error       string           // why it can't be played, or ""
 	ScanVersion int
 	Missing     bool
+	Copy        *Copy // the one that was prepared of it, or nil
 }
 
-const fileColumns = `id, library_id, coalesce(item_id, 0), path, size, mtime_ns, fingerprint, sidecar, error,
+var fileColumns = `id, library_id, coalesce(item_id, 0), path, size, mtime_ns, fingerprint, sidecar, error,
 	scan_version, missing_since IS NOT NULL, ` + subtitlesOf + `files.id),
-	coalesce((SELECT p.hash FROM item_pictures p WHERE p.item_id = files.item_id), '')`
+	coalesce((SELECT p.hash FROM item_pictures p WHERE p.item_id = files.item_id), ''),
+	` + copyOf + `files.id` + endOfCopyOf(`files`)
 
 // subtitlesOf starts an expression that finds the subtitles beside a file.
 // Paths needn't be valid text, which JSON has to be.
@@ -83,7 +85,7 @@ func (l subtitleList) Scan(value any) error {
 
 func scanFile(rows *sql.Rows, f *File) error {
 	return rows.Scan(&f.ID, &f.LibraryID, &f.ItemID, &f.Path, &f.Size, &f.ModTime, &f.Fingerprint, &f.Sidecar, &f.Error,
-		&f.ScanVersion, &f.Missing, subtitleList{&f.Subtitles}, &f.Picture)
+		&f.ScanVersion, &f.Missing, subtitleList{&f.Subtitles}, &f.Picture, copyInto{&f.Copy})
 }
 
 // Files returns every file known in a library, including missing ones, but not

@@ -80,8 +80,9 @@ export class Player {
   private answered = 0; // the newest that was
   private converting = false; // the server may be
   private failed = false; // the original didn't play
+  private copyFailed = false; // nor did the prepared copy
   private lostAt = -1;
-  private told?: { id: number; at: number } | undefined; // what the server thinks we're playing
+  private told?: { id: number; prepared: boolean; at: number } | undefined; // what the server thinks we're playing
   private readonly text = new Subtitles(this.media, (subtitleProblem) => this.set({ subtitleProblem }));
   // What was chosen for this item. Without a choice, the server makes one.
   private track = ''; // the ID of a track, or 'off'
@@ -125,7 +126,9 @@ export class Player {
     media.addEventListener('ended', () => void this.ended());
     media.addEventListener('error', () => {
       if (!media.getAttribute('src') || media.src.startsWith('blob:')) return; // only cleared, or hls.js sees to it
-      if (media.error?.code === MediaError.MEDIA_ERR_NETWORK) this.giveUp('The connection to the server was lost.');
+      // A copy can go at any time, as when its drive does. Then there's still the film.
+      const copy = this.state.decision?.method === 'prepared' && !this.copyFailed;
+      if (media.error?.code === MediaError.MEDIA_ERR_NETWORK && !copy) this.giveUp('The connection to the server was lost.');
       else this.cannotPlay();
     });
     // Closing a tab doesn't pause it first.
@@ -180,6 +183,7 @@ export class Player {
         capabilities: await capabilities(),
         quality,
         failed: this.failed,
+        copy_failed: this.copyFailed,
         position: at,
         player: this.name,
         subtitle: this.track,
@@ -205,7 +209,7 @@ export class Player {
       this.startAt = Math.max(0, start - decision.offset);
       this.set({ decision, problems: [], duration: item.duration ?? 0 });
       this.showText();
-      if (method === 'direct') {
+      if (method === 'direct' || method === 'prepared') {
         this.media.src = url;
       } else {
         const hls = await playHLS(
@@ -255,12 +259,13 @@ export class Player {
   }
 
   private cannotPlay() {
-    if (this.failed) {
+    // Then it's worth trying what any browser can play.
+    if (this.state.decision?.method === 'prepared' && !this.copyFailed) this.copyFailed = true;
+    else if (!this.failed) this.failed = true;
+    else {
       this.giveUp("The browser couldn't play this file.");
       return;
     }
-    // Then it's worth trying what any browser can play.
-    this.failed = true;
     const start = this.startAt + this.offset;
     if (!this.going && !this.started) this.going = { to: start, play: true };
     this.go(this.started ? this.position() : start);
@@ -427,6 +432,7 @@ export class Player {
     this.requests++;
     this.going = undefined;
     this.failed = false;
+    this.copyFailed = false;
     this.lostAt = -1;
     this.saved = -1;
     this.offset = 0;
@@ -460,22 +466,23 @@ export class Player {
   }
 
   /**
-   * Tells the server whether we're playing a file as it is, so that nobody
-   * deletes it. It may have sent all of it long ago, and can't tell.
+   * Tells the server whether we're playing a file as it is, or its copy, so that
+   * nobody deletes it. It may have sent all of it long ago, and can't tell.
    */
-  private tell(playing = !this.media.paused && !this.media.ended && this.state.decision?.method === 'direct') {
+  private tell(playing = !this.media.paused && !this.media.ended && ['direct', 'prepared'].includes(this.state.decision?.method ?? '')) {
     const { item } = this.state;
+    const prepared = this.state.decision?.method === 'prepared';
     const { told } = this;
-    const say = (id: number, playing: boolean) => {
-      call('PUT', `/items/${id}/playing`, { playing }, { keepalive: true }).catch(() => undefined);
+    const say = (id: number, prepared: boolean, playing: boolean) => {
+      call('PUT', `/items/${id}/playing`, { playing, prepared }, { keepalive: true }).catch(() => undefined);
     };
     if (playing && item) {
       if (told?.id === item.id && performance.now() - told.at < tellEvery) return;
-      this.told = { id: item.id, at: performance.now() };
-      say(item.id, true);
+      this.told = { id: item.id, prepared, at: performance.now() };
+      say(item.id, prepared, true);
     } else if (told) {
       this.told = undefined;
-      say(told.id, false);
+      say(told.id, told.prepared, false);
     }
   }
 

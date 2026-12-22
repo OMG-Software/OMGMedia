@@ -34,10 +34,11 @@ export const isConverted = ({ method }: { method: Method }) => method === 'remux
 
 /** Says that something is converted, how, and why. */
 export function Explanation({ of }: { of: Conversion }) {
-  if (!isConverted(of)) return <p>The file is sent as it is.</p>;
+  const prepared = of.method === 'prepared';
+  if (!isConverted(of) && !prepared) return <p>The file is sent as it is.</p>;
   return (
     <div className="explanation">
-      <p>The server converts this file while it plays, because:</p>
+      <p>{prepared ? 'The server sends a copy that it converted beforehand, because:' : 'The server converts this file while it plays, because:'}</p>
       <ul>
         {of.reasons.map((reason) => (
           <li key={reason}>{reason}</li>

@@ -14,6 +14,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
+	"github.com/OMG-Software/OMGMedia/internal/prepared"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
 )
@@ -46,6 +47,8 @@ const playingFor = 75 * time.Second
 func (s *Server) setPlaying(w http.ResponseWriter, r *http.Request, who auth.Session) error {
 	var in struct {
 		Playing bool `json:"playing"`
+		// Prepared means that it's the copy.
+		Prepared bool `json:"prepared"`
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
@@ -59,6 +62,9 @@ func (s *Server) setPlaying(w http.ResponseWriter, r *http.Request, who auth.Ses
 		d = 0
 	}
 	s.Uses.Playing(fullPath(lib, f), playedBy(who), d)
+	if in.Prepared && f.Copy != nil {
+		s.Uses.Playing(prepared.Path(f.Copy), playedBy(who), d)
+	}
 	return done(w)
 }
 
@@ -76,6 +82,8 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 		Quality string `json:"quality"`
 		// Failed means that the browser couldn't play the original.
 		Failed bool `json:"failed"`
+		// CopyFailed means that it couldn't play the prepared copy.
+		CopyFailed bool `json:"copy_failed"`
 		// Position is where to start, in seconds, if it has to be converted.
 		// Left out, it's where the user got to.
 		Position *float64 `json:"position"`
@@ -110,8 +118,8 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 	if in.Capabilities != nil {
 		caps = *in.Capabilities
 	}
-	what := playback.Media{Kind: media.KindOf(f.Path), Container: media.Container(f.Path, info), Info: info}
-	prefs := playback.Preferences{Outputs: s.Convert.Outputs(true), Quality: quality, Failed: in.Failed, Draw: in.Draw, CantDraw: s.Convert.CantDraw()}
+	what := playback.Media{Kind: media.KindOf(f.Path), Container: media.Container(f.Path, info), Info: info, Copy: s.Copies.Ready(f.Copy)}
+	prefs := playback.Preferences{Outputs: s.Convert.Outputs(true), Quality: quality, Failed: in.Failed, CopyFailed: in.CopyFailed, Draw: in.Draw, CantDraw: s.Convert.CantDraw()}
 	if what.Kind == media.Video {
 		sound, ok := media.SoundNamed(info, in.Sound)
 		if !ok { // or the file has changed since the page asked
@@ -169,6 +177,9 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 	case playback.Direct:
 		out.URL = fmt.Sprintf("/api/v1/items/%d/stream", f.ItemID)
 		out.MIMEType = media.MIMEType(f.Path)
+	case playback.Prepared:
+		out.URL = fmt.Sprintf("/api/v1/items/%d/prepared/%d", f.ItemID, f.Copy.ID)
+		out.MIMEType = media.MIMEType(f.Copy.Name)
 	case playback.Remux, playback.Transcode:
 		at := progress[f.ItemID].Position
 		if at < worthResuming {
@@ -189,6 +200,7 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 		if err != nil {
 			return err
 		}
+		s.Copies.Missed(r.Context(), f, what, caps, prefs)
 		out.URL = "/api/v1/streams/" + job.ID + "/index.m3u8"
 		out.MIMEType = media.PlaylistType
 		out.Offset = job.Start.Seconds()

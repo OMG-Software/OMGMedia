@@ -39,6 +39,7 @@ func TestBlockedDevices(t *testing.T) {
 	f := newFixture(t)
 	token := strings.Repeat("t", 40)
 	film := f.children(objectID{'l', f.videos.ID, everything}.String()).get(t, "Pilot")
+	f.prepare(film)
 	c := f.server.Config
 	c.Cast = func(_ context.Context, got string) (Cast, error) {
 		if got != token {
@@ -67,7 +68,7 @@ func TestBlockedDevices(t *testing.T) {
 	}
 	routes := []string{
 		"GET " + upnp.DescriptionPath, "GET /icons/120.png", "GET " + path(film.original()), "HEAD " + path(film.original()),
-		"GET " + path(film.Res[1].URL), "HEAD " + path(film.Res[1].URL), "GET /cast/" + token + "/media.mkv", "OPTIONS /cast/" + token + "/media.mkv", "GET /art/thumb/" + film.ID + ".jpg", "NOTIFY /notify/x",
+		"GET /prepared/" + film.ID + ".mp4", "HEAD /prepared/" + film.ID + ".mp4", "GET " + path(film.Res[1].URL), "HEAD " + path(film.Res[1].URL), "GET /cast/" + token + "/media.mkv", "OPTIONS /cast/" + token + "/media.mkv", "GET /art/thumb/" + film.ID + ".jpg", "NOTIFY /notify/x",
 	}
 	for _, r := range film.Res {
 		if strings.Contains(r.URL, subtitlePath) {

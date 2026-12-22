@@ -8,6 +8,7 @@ import {
   type Apps,
   type Container,
   type ContainerDetails,
+  type Copies,
   type Devices,
   type Item,
   type ItemDetails,
@@ -105,6 +106,12 @@ export const appsQuery = queryOptions({
   queryFn: ({ signal }) => call<Apps>('GET', '/me/apps', undefined, { signal }),
 });
 
+export const copiesQuery = queryOptions({
+  queryKey: ['copies'],
+  queryFn: ({ signal }) => call<Copies>('GET', '/prepared', undefined, { signal }),
+  staleTime: 0,
+});
+
 export const uploadsQuery = queryOptions({
   queryKey: ['uploads'],
   queryFn: async ({ signal }) => (await call<{ uploads: Upload[] }>('GET', '/uploads', undefined, { signal })).uploads,
@@ -168,6 +175,11 @@ export function refreshMedia() {
   for (const key of ['libraries', 'list', 'container', 'item', 'neighbours', 'playlists', 'trash']) {
     void client.invalidateQueries({ queryKey: [key] });
   }
+}
+
+/** Refetches what's known about prepared copies. */
+export function refreshCopies() {
+  for (const key of ['copies', 'item']) void client.invalidateQueries({ queryKey: [key] });
 }
 
 /** Refetches whatever can show a star. */

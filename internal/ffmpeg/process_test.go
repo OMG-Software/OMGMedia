@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -100,5 +101,39 @@ func TestTail(t *testing.T) {
 	_, _ = got.Write(append(bytes.Repeat([]byte("x"), 3*tailSize), "end"...))
 	if len(got.data) != tailSize || !bytes.HasSuffix(got.data, []byte("xend")) {
 		t.Errorf("%d bytes are kept, ending with %q", len(got.data), got.data[len(got.data)-5:])
+	}
+}
+
+func TestRewrite(t *testing.T) {
+	program, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("needs ffmpeg")
+	}
+	dir := t.TempDir()
+	made, err := Run(t.Context(), 1<<20, program, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=5:duration=1",
+		"-c:v", "mpeg4", "-movflags", "+frag_keyframe+empty_moov", "-f", "mp4", "pipe:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "from"), made, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	from, err := os.Open(filepath.Join(dir, "from"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer from.Close()
+	args := append(OpenInput("mov"), "-c", "copy", "-movflags", "+faststart", "-f", "mp4")
+	if err := Rewrite(t.Context(), program, from, dir, "to", args...); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "to"))
+	if index, media := bytes.Index(data, []byte("moov")), bytes.Index(data, []byte("mdat")); err != nil || index < 0 || index > media {
+		t.Errorf("the index is at %d and the film at %d, %v", index, media, err)
+	}
+	for _, name := range []string{"", "..", "../to", "a:b", "a%d", `a\b`} {
+		if err := Rewrite(t.Context(), program, from, dir, name, args...); err == nil {
+			t.Errorf("wrote to %q", name)
+		}
 	}
 }

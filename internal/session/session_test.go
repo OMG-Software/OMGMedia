@@ -119,7 +119,7 @@ func newFixture(t *testing.T) *fixture {
 		return err
 	}
 	server := mediaserver.New(mediaserver.Config{
-		Library: f.db.Shared(), UUID: "x", Name: "x", Log: log, Cast: f.File, Notify: events, Subtitles: texts,
+		Library: f.db.Shared(), UUID: "x", Name: "x", Log: log, Cast: f.File, Copies: copies{f}, Notify: events, Subtitles: texts,
 	}).Handler()
 	f.network.Serve(t, ourAddress+":8200", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Real conversions need processes, which don't go with a pretend clock.

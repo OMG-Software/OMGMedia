@@ -59,7 +59,7 @@ func (u urls) art(id string) []upnp.Art {
 }
 
 // itemObject describes an item. outputs are what it could be converted to.
-func itemObject(i store.SharedItem, parent string, u urls, outputs []string) upnp.Object {
+func (s *Server) itemObject(i store.SharedItem, parent string, u urls, outputs []string) upnp.Object {
 	id := objectID{'i', i.ID, ""}.String()
 	o := upnp.Object{
 		ID: id, ParentID: parent, Title: i.Title, Class: upnp.Class(i.Kind),
@@ -69,8 +69,13 @@ func itemObject(i store.SharedItem, parent string, u urls, outputs []string) upn
 	original.Duration, original.MIMEType = i.Duration, u.profile.MIMEType(original.MIMEType)
 	o.Resources = []upnp.Resource{original}
 	if i.Kind != media.Photo {
-		if plan, first, ok := alternative(u.profile, i.Kind, i.Path, i.Info, outputs); ok {
-			other := upnp.ConvertedResource(u.base+"/converted/"+id+media.Extension(plan.Container), plan, i.Duration)
+		if plan, _, first, ok := alternative(u.profile, i.Kind, i.Path, i.Info, s.copyOf(i.Copy), outputs); ok {
+			var other upnp.Resource
+			if plan.Method == playback.Prepared {
+				other = upnp.PreparedResource(u.base+preparedPath+id+path.Ext(i.Copy.Name), i.Copy.Name, i.Copy.Size, i.Copy.Info)
+			} else {
+				other = upnp.ConvertedResource(u.base+"/converted/"+id+media.Extension(plan.Container), plan, i.Duration)
+			}
 			other.MIMEType = u.profile.MIMEType(other.MIMEType)
 			// Many devices only try the first.
 			if o.Resources = append(o.Resources, other); first {
@@ -217,6 +222,8 @@ type Cast struct {
 	Plan  *playback.Decision
 	Start time.Duration
 	Job   string
+	// Copy is what's sent instead of the file, if it was prepared beforehand.
+	Copy *store.Copy
 	// Subtitle is the track of text that goes beside it, or nil.
 	Subtitle *media.Subtitle
 	// Profile is that of the device that it's for. It was told what kind of
@@ -253,6 +260,9 @@ func (c Cast) Name() string {
 		}
 		return "converted" + media.Extension(c.Plan.Container)
 	}
+	if c.Copy != nil {
+		return "prepared" + path.Ext(c.Copy.Name)
+	}
 	return CastFile(c.File.Path)
 }
 
@@ -277,6 +287,11 @@ func (s *Server) cast(w http.ResponseWriter, r *http.Request) {
 		err = s.castHLS(w, r, c, name)
 	case name == c.Name() && c.Plan != nil:
 		s.play(w, r, c.Request(), c.Item.Duration, c.mimeType)
+	case name == c.Name() && c.Copy != nil:
+		if !negotiate(w, r, upnp.Prepared(c.Copy.Name, c.Copy.Info)) {
+			return
+		}
+		err = s.sendCopy(w, r, c.Copy, c.mimeType)
 	case name == c.Name():
 		if !negotiate(w, r, upnp.Original(c.File.Path, c.Info)) {
 			return

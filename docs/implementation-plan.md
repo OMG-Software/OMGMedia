@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 to M10, M12 and M13 are built, though nothing since M4 has been tried on a real TV, Chromecast or FCast receiver, nor M12 with a real music app, and the profiles for real devices (M9.2) wait for some; M14 is next, and M11 last**. Last updated 2026-12-22.
+Status: **M0 to M10 and M12 to M14 are built, though nothing since M4 has been tried on a real TV, Chromecast or FCast receiver, nor M12 with a real music app, and the profiles for real devices (M9.2) wait for some; only M11 is left**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -105,6 +105,12 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D70 | Which FCast receiver is which | By the name that it announces. A receiver with another name is another device, and what was chosen for it stays with the old name | Nothing else stays the same: it makes a new key each time it starts, and may get another address. A newcomer with the same name is only believed if the one that we know no longer answers | If the protocol gets an ID |
 | D71 | FCast receivers and the DLNA settings | As for Chromecasts (D49 to D51): no setting of their own, the same listener and networks, and HLS for what has to be converted | The same reasons. Receivers built on a browser also need what D50 allows | Settled |
 | D72 | Subtitles on FCast receivers | With version 4, sent as text if the receiver says that it takes them, and the remote control says that it isn't sure. With 2 and 3, drawn onto the picture | Only version 4 has a way to send them. A receiver can still turn them down once it knows the film, and does so for one that it takes for live | When there are receivers to try |
+| D73 | 5.1 and prepared copies (completes D66) | A copy has one sound track, the one that plays unless someone chooses another. AAC in the film is kept with all its channels, and anything else becomes AAC in stereo, at 256 kbit/s. A device that would get more channels, or the original picture, from live converting isn't sent the copy | Nobody may get worse sound or picture because there's a copy. A second track would leave that to each device's choice, which few let people make, and would make every copy larger for a few devices. Live converting still serves those as well as before | When a TV has shown that it picks the right one of two tracks |
+| D74 | How the picture of a copy is converted | `libx264` in software, `medium`, CRF 20, at most 10 Mbit/s, with a keyframe every 2 s. Never with a graphics card | The figures are under M14. It was never worse than live converting (`veryfast`, CRF 21), and clearly better in dark scenes. `slow` took from a fifth longer to over twice as long, and only did better in the dark scene. Measured on generated pictures, which aren't real films | After trying it on real films |
+| D75 | Which copies make room | Those that were asked for, or whose film was played, push out the one played longest ago, but never one that's being played or was in the last hour. A library that prepares everything stops when there's no more room. What was pushed out may be made again; what an admin deleted isn't, unless someone plays the film or asks | A library larger than the limit would otherwise be converted in circles for ever | Settled |
+| D76 | When a copy is given up | FFmpeg failing twice, or the server stopping three times in the middle of it, or a result that's too short or has the wrong tracks. Then only an admin can have it tried again. A stopping server, a missing film or a lack of room that we knew of doesn't count | One bad file could otherwise keep the computer busy for ever, or bring the server down each time | Settled |
+| D77 | The folder for copies | Has a file, `omgmedia-copies.txt`, that shows it's the right one. Without it, nothing is made, used or forgotten, apart from in the data directory, where it means that someone cleared the folder. One that's inside a library isn't used, and a library can't be added around it. Only files named exactly like ours are ever deleted | It may be on a drive that isn't always there, and hold other things. Scans would take copies for films | Settled |
+| D78 | Copies for TVs that browse | At `/prepared/i<ID>.mp4`, in place of the converted version, with byte ranges (`OP=01`) and marked as converted (`CI=1`). Addresses of the converted version that a TV remembers go on working. A film counts as played on a TV once it has been sent for a minute | Object IDs stay as they are, as TVs remember them. Many TVs open the start of every film in a list, which would otherwise ask for a copy of each | After a real TV has been tried |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -154,6 +160,8 @@ internal/artwork/     thumbnails, covers, cache
 internal/manage/      changes to the files in a library: move, trash, restore, upload
 internal/playback/    capability profiles and the Decide function
 internal/transcode/   ffmpeg supervisor, HLS, progressive streams, hardware detection
+internal/prepared/    copies of films made beforehand: which, when, where, and for how long
+internal/disk/        how much room a drive has
 internal/subtitle/    discovery, extraction, conversion
 internal/stream/      media handlers used by both listeners
 internal/lan/         network interfaces, and which addresses are local
@@ -195,8 +203,8 @@ Dependency rule: `playback` imports nothing that does I/O, `api` never imports `
 
 ```go
 // Decide picks how a device with these capabilities should be sent m. It
-// prefers the original, then a new container, then converting only the sound,
-// and only then converting the picture.
+// prefers the original, then a copy that was prepared, then a new container,
+// then converting only the sound, and only then converting the picture.
 func Decide(m Media, caps Capabilities, prefs Preferences) Decision
 
 type Preferences struct {
@@ -206,7 +214,7 @@ type Preferences struct {
 }
 
 type Decision struct {
-    Method       Method   // Direct, Remux, Transcode, None
+    Method       Method   // Direct, Prepared, Remux, Transcode, None
     Reasons      []string // why it isn't sent as it is, in plain words
     Container    string
     Video, Audio *Track   // copy, or codec, size, bit rate, tone mapping
@@ -238,7 +246,7 @@ type Renderer interface {
 
 | Table | Purpose |
 |---|---|
-| `libraries` | Root path, media kind, `writable`, `dlna_visible` |
+| `libraries` | Root path, media kind, `writable`, `dlna_visible`, and which films get a copy (`prepare`) |
 | `items` | One playable thing: kind, title, dates, duration |
 | `files` | Path relative to the library, size, mtime, fingerprint, artwork beside it, probe result with its tracks (JSON), `missing_since` |
 | `subtitles` | Files with subtitles beside a film: path, size, mtime, language and flags. A film's own tracks are in `files` |
@@ -250,6 +258,7 @@ type Renderer interface {
 | `metadata_overrides` | User edits, kept apart so a rescan can't overwrite them. One row for each field of an item |
 | `item_pictures`, `pictures` | Pictures that users chose |
 | `changes` | Changes to files that have begun, so that a crash can be put right |
+| `prepared` | Copies of films: which content each is for, whether it's waiting, ready, failed or deleted, where it is, what's in it, and when it was last played. Its row outlives that of the film until the copy has gone |
 | `trash` | What's in the trash, and where it was. Its rows in `files` count as missing |
 | `uploads` | Files that are being sent to us, and how much of them has arrived |
 | `users`, `web_sessions` | Accounts, with the subtitles and the language of the sound that each user chose last, and logins |
@@ -273,16 +282,17 @@ All under `/api/v1`, on the web listener.
 | Libraries | `/libraries`, `POST /libraries/{id}/scan`, `GET /folders` |
 | Browse | `GET /libraries/{id}/items`, `GET /libraries/{id}/containers?kind=`, `GET /containers/{id}`, `GET /containers/{id}/children`, `GET /containers/{id}/artwork`, `GET /items/{id}`, `GET /items/{id}/artwork`, `GET /search` |
 | Manage | `PATCH /items/{id}`, `GET /items/{id}/edits`, `PUT` and `DELETE /items/{id}/artwork`, `POST /items/{id}/move`, `DELETE /items/{id}` (to the trash), `POST /items/bulk`, `GET /libraries/{id}/folders`, `GET /trash`, `POST /trash/restore`, `POST /trash/delete` (for good) |
+| Prepared copies | `GET /items/{id}/prepared/{copy}` plays one. For admins: `POST` (make one now) and `DELETE /items/{id}/prepared`, `GET` and `DELETE /prepared` (all of them), `GET /prepared/ready`, `/waiting` and `/failed` |
 | Uploads | `GET` and `POST /uploads`, `GET`, `PUT` (one part) and `DELETE /uploads/{id}`, `POST /uploads/{id}/finish` |
 | Playlists | `/playlists`, `/playlists/{id}`, `GET /playlists/{id}/artwork`, `GET` and `POST /playlists/{id}/items`, `POST /playlists/{id}/remove`, `POST /playlists/{id}/move` |
 | Play | `POST /items/{id}/playback` (browser sends capabilities, quality, sound track, subtitles and position, gets a decision and URL), `GET /items/{id}/stream`, `GET /items/{id}/subtitles/{track}` (lines as JSON, and whether there'll be more), `GET /streams/{id}/{name}` (HLS), `DELETE /players/{player}` (done with it), `PUT /items/{id}/playing` (so that nobody deletes it), `PUT /items/{id}/progress`. Lists of a library, container or playlist take `?shuffle=<number>` |
 | Cast | `GET /renderers` (with `kind`, and `sound_only` for speakers), `PATCH /renderers/{id}` (quality, drawing subtitles), `GET /cast/sessions`, `POST /cast/sessions`, `GET /cast/sessions/{id}`, `POST /cast/sessions/{id}/commands` |
 | Music apps | `GET` and `POST /me/apps` (the password is only in the answer to `POST`), `DELETE /me/apps/{id}`, `PUT /items/{id}/star`, `PUT /containers/{id}/star` |
-| Live | `GET /events` (SSE: scans, renderers, cast state, changed items and playlists, stars, app passwords) |
+| Live | `GET /events` (SSE: scans, renderers, cast state, changed items and playlists, stars, app passwords, prepared copies) |
 | Devices | `GET /devices`, `PATCH` and `DELETE /devices/{id}`, `POST /devices/{id}/recording`, `POST /recording/stop`, `GET /recording/bundle`, `DELETE /recording`, `GET /profiles`, `POST /profiles/reload`. For admins only |
 | Admin | `GET /transcodes`, `DELETE /transcodes/{id}`, `/settings`, `GET /healthz` |
 
-What users play on devices is on the DLNA listener, at `/cast/<token>/`: the file (`media.<ending>` or `converted.<ending>`), or `index.m3u8` with its parts beside it; `subtitles.srt`, `.vtt` and others; and `art.jpg`. `GET`, `HEAD` and `OPTIONS` only.
+What users play on devices is on the DLNA listener, at `/cast/<token>/`: the file (`media.<ending>`, `prepared.mp4` or `converted.<ending>`), or `index.m3u8` with its parts beside it; `subtitles.srt`, `.vtt` and others; and `art.jpg`. `GET`, `HEAD` and `OPTIONS` only.
 
 Music apps use `/rest/` on the same listener, as OpenSubsonic has it. See M12 for what's there.
 
@@ -830,7 +840,7 @@ Known limits:
 
 **Exit check:** as for M5, with the official FCast receiver in place of the TV. *Passed with the pretend receiver only, on 2026-12-22. Open until step 8 above is done.*
 
-### M14: Prepared copies
+### M14: Prepared copies (built)
 
 Converts films that many devices can't play before anyone wants to watch them, instead of while they play. Asked for by the owner on 2026-12-22. Built after M13 and before M11.
 
@@ -849,12 +859,51 @@ Notes:
 - A copy belongs to a file's content, not its name. If the content changes, it goes. If the file is missing, it stays, as a drive may only be unmounted. It isn't in backups, because it can be made again.
 - A copy is written under another name, checked with ffprobe, and only then used. Someone who's watching keeps what they started with.
 - `playback.Decide` still makes every choice. It's told which copy there is, and does no I/O. A copy has one sound track and no subtitles drawn on it, so another track, subtitles that have to be drawn, or a lower quality still mean converting while playing.
-- For a device that plays Dolby Digital 5.1 but not the film, a copy in stereo is worse than what live converting gives (D25). M14.1 has to choose: a second sound track, or leaving such devices to live converting.
-- There's time, so use slower and better settings than when someone is waiting. Measure size, speed and quality on samples before settling them.
+- For a device that plays Dolby Digital 5.1 but not the film, a copy in stereo is worse than what live converting gives (D25). So such devices are left to live converting (D73).
+- There's time, so copies use slower and better settings than when someone is waiting (D74).
 - Only `internal/transcode` runs ffmpeg for this too, at a low priority and within its limits. Copies count as uses of a file, so `Manager.Using` has to know.
 - Songs are left out: converting one while it plays takes hardly any work.
 
-**Exit check:** add a film that few devices play to a library that prepares everything, wait for the copy, and then play it in a browser and on the test TV, moving about in it, with no conversion running. Then unmount the library, bring it back, and see that the copy is still used.
+What was found, and how it's built:
+
+- Copies are made in two steps, as an MP4 with its index at the front can't be written to a pipe: first into a `.part` file, and then copied into a `.new` one with the index. So one needs up to twice its size for a while. It's then checked with ffprobe, synced, renamed and put on record, in that order. Whatever a crash leaves behind has one of our names and isn't on record, and goes when the server starts.
+- It stands still while something is converted for a person, simply because nobody reads what ffmpeg writes. A conversion that's waiting for its viewer, or has ended, doesn't hold it up.
+- FFmpeg runs at the lowest priority. On Linux that has to be set before it starts, as each thread has its own.
+- A running copy is stopped if its film is moved to the trash, deleted, or changed. The film can be renamed meanwhile, except on Windows, where the copy starts again.
+- `/converted/` still converts even if there's a copy, for TVs that remember the address.
+- The settings are `prepared.dir`, `prepared.max_gb` (100, or 0 for none) and `prepared.leave_gb` (10). A server with another `prepared.dir` than before deletes the copies in the old place and makes new ones. `transcode.max_jobs = 0` stops new ones too, but those that are there still play.
+
+Figures for D74, for 6 s of generated pictures in 1080p at 24 frames a second, on 16 threads:
+
+| Picture | Setting | kbit/s | Frames a second | SSIM | VMAF |
+|---|---|---|---|---|---|
+| Zoom | `veryfast` 21 (live) | 9853 | 149 | 0.9744 | 85.3 |
+| | **`medium` 20** | 9809 | 94 | 0.9744 | 86.2 |
+| | `medium` 22 | 9381 | 100 | 0.9736 | 85.3 |
+| | `slow` 20 | 9761 | 71 | 0.9742 | 86.4 |
+| Pan | `veryfast` 21 (live) | 2260 | 164 | 0.9852 | 97.6 |
+| | **`medium` 20** | 3141 | 116 | 0.9862 | 98.5 |
+| | `medium` 22 | 2239 | 120 | 0.9855 | 97.8 |
+| | `slow` 20 | 3239 | 97 | 0.9861 | 98.5 |
+| Dark | `veryfast` 21 (live) | 7702 | 168 | 0.9526 | 82.6 |
+| | **`medium` 20** | 8920 | 119 | 0.9722 | 88.5 |
+| | `medium` 22 | 7880 | 121 | 0.9682 | 87.7 |
+| | `slow` 20 | 9416 | 56 | 0.9841 | 91.6 |
+
+Tested:
+
+- Automatically: the decision for every sample; what's recorded, and upgrading a database from before; a crash at each step; films that are damaged, change, go missing or are deleted; the folder on a drive that comes and goes; the limit, and a drive that's full; copies that are deleted while they play; making way for live converting; what each kind of device is sent, and hidden libraries. In browsers, on a computer and a phone: a film that's converted gets a copy and then plays from it, a copy that doesn't play is made up for, the setting, the list and deleting. All pretend devices and generated films.
+- By hand, with the real server on `127.0.0.1`: a database from the version before; a copy that gives way to live converting and goes on; `kill -9` and a normal stop halfway; playing the copy by byte ranges as a browser does, and on a pretend TV, Chromecast and FCast receiver, moving about, with no ffmpeg running; deleting it meanwhile, which is refused; a renamed film; the drive with the films and the one with the copies taken away and brought back; replaced content; a folder inside a library; another folder; and deleting a film for good, and then a library.
+- **Not tried:** a real TV, Chromecast or FCast receiver, real films, a film of full length, a real drive that's unmounted (the folders were moved away instead), and anything by hand on Windows, where only CI's tests run. The limit was only reached in automatic tests.
+
+Known limits:
+
+- Copies are at most 1080p in normal colours. A device that plays 4K or HDR gets the original, or live converting where that's better.
+- With a quota on the drive, we can't tell beforehand that there's no room. Then a copy is tried twice, and given up.
+- Two servers mustn't share a folder for copies: each would delete the other's.
+- Songs get no copies.
+
+**Exit check:** add a film that few devices play to a library that prepares everything, wait for the copy, and then play it in a browser and on the test TV, moving about in it, with no conversion running. Then unmount the library, bring it back, and see that the copy is still used. *Passed on 2026-12-22 with generated films, in Chromium and on pretend devices, with folders moved away in place of a drive.* The test TV is still to be tried.
 
 ### M11: Hardening and release
 

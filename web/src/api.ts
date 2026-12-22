@@ -18,11 +18,15 @@ export interface Library {
   dlna_visible: boolean;
   writable: boolean; // whether admins can change its files
   items: number;
+  prepare: Prepare;
   // Only admins are sent these.
   root?: string;
   missing?: number;
   unreadable?: number;
 }
+
+/** Which films get a copy by themselves: none, those that had to be converted, or all that need it. */
+export type Prepare = 'off' | 'played' | 'all';
 
 export interface Container {
   id: number;
@@ -82,6 +86,50 @@ export interface ItemDetails extends Item {
   file: { container: string; size: number; path?: string; streams: Stream[] };
   sounds: Sound[];
   subtitles: Subtitle[];
+  prepared?: { needed: boolean; copy: Copy | null }; // of films, for admins
+}
+
+export type CopyState = 'waiting' | 'ready' | 'failed' | 'deleted';
+
+/** A copy that's being made. */
+export interface CopyMaking {
+  item_id: number;
+  title: string;
+  step: 'converting' | 'paused' | 'finishing' | 'no_room';
+  reached: number; // the place in the film, in seconds
+  duration: number; // of the film
+  speed: number; // times as fast as playing, or 0 if it isn't known yet
+}
+
+/** What's known about the copy of a film. It's only there if it's ready. */
+export interface Copy {
+  state: CopyState;
+  error?: string; // why it failed
+  note?: string; // why it can't be made for now
+  size?: number;
+  made?: string;
+  played?: string; // last
+  making?: CopyMaking;
+}
+
+export interface CopyEntry extends Copy {
+  item_id?: number; // left out if the film has been forgotten
+  library_id?: number;
+  title: string;
+}
+
+/** How things are with the copies. Sizes are in bytes. */
+export interface Copies {
+  on: boolean; // whether any are made
+  folder: string;
+  problem: string; // why the folder can't be used, or ''
+  limit: number;
+  used: number;
+  free: number | null; // on the drive, for copies; null if that isn't known
+  ready: number;
+  waiting: number;
+  failed: number;
+  making: CopyMaking | null;
 }
 
 /** A sound track of a film. */
@@ -212,7 +260,8 @@ export interface Upload {
   user: string;
 }
 
-export type Method = 'direct' | 'remux' | 'transcode' | 'none';
+/** 'prepared' is a copy that was made beforehand. */
+export type Method = 'direct' | 'prepared' | 'remux' | 'transcode' | 'none';
 
 /** What's done to the picture or the sound. */
 export interface Track {

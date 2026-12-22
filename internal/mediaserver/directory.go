@@ -178,7 +178,7 @@ func (s *Server) object(ctx context.Context, id string, u urls) (upnp.Object, er
 		if i.FolderID == 0 {
 			home = objectID{'l', i.LibraryID, everything}
 		}
-		return itemObject(i, home.String(), u, s.Convert.Outputs(false)), nil
+		return s.itemObject(i, home.String(), u, s.Convert.Outputs(false)), nil
 	case parsed.what == 'c':
 		c, err := s.Library.Container(ctx, parsed.key)
 		if err != nil {
@@ -335,7 +335,7 @@ func (s *Server) list(ctx context.Context, q store.Query, parent func(home strin
 		l.objects = append(l.objects, containerObject(c, parent(homeOf(c)), u))
 	}
 	for _, i := range found.Items {
-		l.objects = append(l.objects, itemObject(i, parent(objectID{'c', i.FolderID, ""}.String()), u, outputs))
+		l.objects = append(l.objects, s.itemObject(i, parent(objectID{'c', i.FolderID, ""}.String()), u, outputs))
 	}
 	return l, nil
 }

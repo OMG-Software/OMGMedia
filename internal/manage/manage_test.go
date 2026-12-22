@@ -746,6 +746,38 @@ func TestInUse(t *testing.T) {
 	f.wantTree(same("dir/a.mkv"))
 }
 
+// A copy that's being made of a film has to stop reading it first, as Windows
+// can't move a file that's open.
+func TestLetGo(t *testing.T) {
+	f := newFixture(t, media.Videos, "dir/a.mkv")
+	id := f.item("dir/a.mkv")
+	var said []string
+	f.LetGo = func(file string, staying bool) {
+		name, err := filepath.Rel(f.root, file)
+		if _, gone := os.Stat(file); err != nil || gone != nil {
+			t.Errorf("%s: %v, %v", file, err, gone)
+		}
+		said = append(said, fmt.Sprint(filepath.ToSlash(name), " ", staying))
+	}
+	busy := true
+	f.Using = func(string) []string {
+		if busy {
+			return []string{"played on the TV"}
+		}
+		return nil
+	}
+	f.wantKind("move", f.Move(t.Context(), "Jo", id, to("", "b")), InUse)
+	if said != nil {
+		t.Errorf("a move that was refused stopped the copy: %q", said)
+	}
+	busy = false
+	f.must(f.Move(t.Context(), "Jo", id, to("", "b")))
+	f.must(f.Trash(t.Context(), "Jo", id))
+	if want := []string{"dir/a.mkv true", "dir/b.mkv false"}; !slices.Equal(said, want) {
+		t.Errorf("got %q, want %q", said, want)
+	}
+}
+
 // Two admins at once: one of them wins, and the other is told.
 func TestTogether(t *testing.T) {
 	f := newFixture(t, media.Videos, "a.mkv", "a.srt", "b.mkv")

@@ -69,6 +69,10 @@ type Config struct {
 	// means that's not done.
 	Convert *transcode.Manager
 
+	// Copies has films that were converted beforehand. Nil means that there are
+	// none.
+	Copies Copies
+
 	// Subtitles reads the files beside films, and the tracks inside those that
 	// users play. Nil means that there are no subtitles.
 	Subtitles *subtitle.Cache
@@ -104,7 +108,8 @@ type Server struct {
 
 	directory, connections *gena.Publisher
 	visits                 visits
-	published              uint32 // the last update ID that was sent; only Run uses it
+	published              uint32        // the last update ID that was sent; only Run uses it
+	watchedFor             time.Duration // only tests set this
 }
 
 // New makes a server. Subscriptions only work while Run does.
@@ -172,6 +177,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.device.Register(mux)
 	mux.HandleFunc("GET /media/{name}", s.media)
+	mux.HandleFunc("GET "+preparedPath+"{name}", s.prepared)
 	mux.HandleFunc("GET /converted/{name}", s.converted)
 	mux.HandleFunc("GET /art/{size}/{name}", s.art)
 	if s.Subtitles != nil {

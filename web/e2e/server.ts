@@ -87,13 +87,14 @@ export class Server {
   dlna = ''; // the address that devices use
   private child?: ChildProcess;
   constructor(
-    private data: string,
+    readonly data: string,
     readonly media: Record<Kind, string>,
   ) {}
 
   async start(listen = '127.0.0.1:0') {
     // Listening only on this machine also keeps its search for TVs here.
-    const args = ['-data-dir', this.data, '-web-listen', listen, '-dlna-listen', '127.0.0.1:0', '-log-format', 'json'];
+    // However full this machine's drive is, copies of these films fit.
+    const args = ['-data-dir', this.data, '-prepared-leave-gb', '0', '-web-listen', listen, '-dlna-listen', '127.0.0.1:0', '-log-format', 'json'];
     const child = spawn(resolve('../bin/omgmedia'), args, { stdio: ['ignore', 'pipe', 'pipe'] });
     this.child = child;
     const started = await said(child, /("msg":"started".*)"data_dir"/);

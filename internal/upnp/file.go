@@ -42,6 +42,22 @@ func Original(name string, info *media.Info) ProtocolInfo {
 	}
 }
 
+// PreparedResource describes a copy that was made of a film beforehand, for
+// playing from url.
+func PreparedResource(url, name string, size int64, info *media.Info) Resource {
+	r := OriginalResource(url, name, size, info)
+	r.ProtocolInfo = Prepared(name, info)
+	return r
+}
+
+// Prepared describes a copy that was made beforehand. It isn't the original,
+// but moving around in it works the same.
+func Prepared(name string, info *media.Info) ProtocolInfo {
+	p := Original(name, info)
+	p.Converted = true
+	return p
+}
+
 // ConvertedResource describes what we make of a file as it's played from url,
 // from some point on. Nobody knows its size beforehand.
 func ConvertedResource(url string, plan playback.Decision, length time.Duration) Resource {

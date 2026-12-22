@@ -137,6 +137,7 @@ type SharedItem struct {
 	Picture   bool             // there's one next to the file, or a user chose one
 	Subtitles []media.Subtitle // in files of their own
 	Info      *media.Info
+	Copy      *Copy // the one that was prepared of it, or nil
 }
 
 // Container returns a container, if it's shared and anything in it can be
@@ -330,7 +331,7 @@ func (s Shared) items(ctx context.Context, join, where string, args []any, order
 		var info string
 		var taken sql.NullString
 		var ms int64
-		err := rows.Scan(append(i.Item.dest(&taken, &ms), &i.FolderID, &i.Path, &i.Size, &i.Picture, &info, subtitleList{&i.Subtitles})...)
+		err := rows.Scan(append(i.Item.dest(&taken, &ms), &i.FolderID, &i.Path, &i.Size, &i.Picture, &info, subtitleList{&i.Subtitles}, copyInto{&i.Copy})...)
 		if err != nil {
 			return err
 		}
@@ -346,7 +347,7 @@ func (s Shared) items(ctx context.Context, join, where string, args []any, order
 		SELECT `+itemColumns+`,
 			coalesce((SELECT c.id FROM container_items x JOIN containers c ON c.id = x.container_id
 				WHERE x.item_id = i.id AND c.kind = 'folder'), 0),
-			f.path, f.size, f.sidecar != '' OR EXISTS (SELECT 1 FROM item_pictures p WHERE p.item_id = i.id), coalesce(f.info, '{}'), `+subtitlesOf+`f.id)
+			f.path, f.size, f.sidecar != '' OR EXISTS (SELECT 1 FROM item_pictures p WHERE p.item_id = i.id), coalesce(f.info, '{}'), `+subtitlesOf+`f.id), `+copyOf+`f.id`+endOfCopyOf(`f`)+`
 		FROM page JOIN items i ON i.id = page.item_id
 		JOIN files f ON f.id = (SELECT min(id) FROM files WHERE item_id = i.id AND missing_since IS NULL AND error = '')
 		ORDER BY place`, slices.Concat(args, []any{limit, offset})...)

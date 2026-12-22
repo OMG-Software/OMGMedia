@@ -67,6 +67,13 @@ func (e *ExitError) Error() string {
 
 func (e *ExitError) Unwrap() error { return e.err }
 
+// DriveFull reports whether it failed because there was no room for what it
+// wrote, which has nothing to do with the input. All we have to go by is what it
+// printed.
+func (e *ExitError) DriveFull() bool {
+	return strings.Contains(e.Output, "No space left on device") || strings.Contains(e.Output, "Disk quota exceeded")
+}
+
 var errTooMuchOutput = errors.New("too much output")
 
 // Run runs program and returns its standard output, up to limit bytes. The

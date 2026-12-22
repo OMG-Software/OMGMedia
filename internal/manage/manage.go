@@ -86,6 +86,10 @@ type Manager struct {
 	// Using says who is playing a file, given its full path, in words that
 	// complete "it's being …". It may be nil.
 	Using func(file string) []string
+	// LetGo makes sure that no copy is being made of a file that's about to be
+	// moved, given its full path. staying means that it only gets another name.
+	// It may be nil.
+	LetGo func(file string, staying bool)
 	// Changed is called when items have changed. It must not block, and may be
 	// nil.
 	Changed func()
@@ -406,17 +410,20 @@ func (p *place) full(name string) string {
 
 func printable(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
 
-// unused fails if someone is playing a file.
-func (m *Manager) unused(p *place, file string) error {
-	if m.Using == nil {
-		return nil
+// unused fails if someone is playing a file that's about to be moved. staying
+// means that it only gets another name. A copy that's being made is no reason
+// to wait, so that's stopped.
+func (m *Manager) unused(p *place, file string, staying bool) error {
+	if m.Using != nil {
+		if who := m.Using(p.full(file)); len(who) > 0 {
+			slices.Sort(who)
+			return refuse(InUse, "It's being %s. Try again once that has stopped.", strings.Join(slices.Compact(who), " and "))
+		}
 	}
-	who := m.Using(p.full(file))
-	if len(who) == 0 {
-		return nil
+	if m.LetGo != nil {
+		m.LetGo(p.full(file), staying)
 	}
-	slices.Sort(who)
-	return refuse(InUse, "It's being %s. Try again once that has stopped.", strings.Join(slices.Compact(who), " and "))
+	return nil
 }
 
 // Folders lists the folders in a folder of a library, by name.

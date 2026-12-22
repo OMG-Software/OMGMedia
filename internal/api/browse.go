@@ -21,6 +21,7 @@ type libraryJSON struct {
 	DLNAVisible bool              `json:"dlna_visible"`
 	Writable    bool              `json:"writable"` // whether its files can be changed
 	Items       int               `json:"items"`
+	Prepare     store.PrepareMode `json:"prepare"` // which films get a copy by themselves
 
 	// Only admins are told these.
 	Root       string `json:"root,omitempty"`
@@ -30,7 +31,7 @@ type libraryJSON struct {
 
 func (s *Server) toLibrary(ctx context.Context, l store.Library, admin bool) (libraryJSON, error) {
 	counts, err := s.Store.Counts(ctx, l.ID)
-	out := libraryJSON{ID: l.ID, Name: l.Name, Kind: l.Kind, DLNAVisible: l.DLNAVisible, Writable: l.Writable, Items: counts.Items}
+	out := libraryJSON{ID: l.ID, Name: l.Name, Kind: l.Kind, DLNAVisible: l.DLNAVisible, Writable: l.Writable, Items: counts.Items, Prepare: l.Prepare}
 	if admin {
 		out.Root, out.Missing, out.Unreadable = strings.ToValidUTF8(l.Root, "\uFFFD"), &counts.Missing, &counts.Unreadable
 	}
@@ -57,6 +58,9 @@ func (s *Server) addLibrary(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 		Kind        media.LibraryKind `json:"kind"`
 		Root        string            `json:"root"`
 		DLNAVisible *bool             `json:"dlna_visible"`
+		// Prepare says which films get a copy that common devices can play. Left
+		// out, it's those that had to be converted when someone played them.
+		Prepare store.PrepareMode `json:"prepare"`
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
@@ -67,6 +71,14 @@ func (s *Server) addLibrary(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 	lib, err := library.New(in.Name, in.Kind, in.Root, *in.DLNAVisible)
 	if err != nil {
 		return invalid("%v", err)
+	}
+	if err := s.clash(lib.Root); err != nil {
+		return err
+	}
+	if lib.Prepare = in.Prepare; lib.Prepare != "" {
+		if err := checkPrepare(lib.Prepare); err != nil {
+			return err
+		}
 	}
 	if lib, err = s.Store.AddLibrary(r.Context(), lib); err != nil {
 		return err
@@ -108,6 +120,14 @@ func (s *Server) library(r *http.Request) (store.Library, error) {
 	return s.Store.Library(r.Context(), id)
 }
 
+func checkPrepare(m store.PrepareMode) error {
+	switch m {
+	case store.PrepareOff, store.PreparePlayed, store.PrepareAll:
+		return nil
+	}
+	return invalid("prepare must be off, played or all.")
+}
+
 func (s *Server) updateLibrary(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
 	lib, err := s.library(r)
 	if err != nil {
@@ -117,9 +137,16 @@ func (s *Server) updateLibrary(w http.ResponseWriter, r *http.Request, _ auth.Se
 		Name        *string `json:"name"`
 		DLNAVisible *bool   `json:"dlna_visible"`
 		Writable    *bool   `json:"writable"` // lets admins change the files
+
+		Prepare *store.PrepareMode `json:"prepare"`
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
+	}
+	if in.Prepare != nil {
+		if err := checkPrepare(*in.Prepare); err != nil {
+			return err
+		}
 	}
 	if in.Name != nil {
 		if lib.Name = strings.TrimSpace(*in.Name); lib.Name == "" {
@@ -136,6 +163,12 @@ func (s *Server) updateLibrary(w http.ResponseWriter, r *http.Request, _ auth.Se
 		if err := s.Manage.SetWritable(r.Context(), lib.ID, *in.Writable); err != nil {
 			return err
 		}
+	}
+	if in.Prepare != nil && *in.Prepare != lib.Prepare {
+		if err := s.Store.SetPrepare(r.Context(), lib.ID, *in.Prepare); err != nil {
+			return err
+		}
+		s.Copies.LeaveLibrary(lib.ID)
 	}
 	if lib, err = s.Store.Library(r.Context(), lib.ID); err != nil {
 		return err
@@ -163,6 +196,7 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request, _ auth.Se
 		s.Libraries.Start(lib)
 		return err
 	}
+	s.Copies.LeaveLibrary(lib.ID) // and its copies go
 	s.Log.Info("library removed", "library", lib.Name)
 	return done(w)
 }
@@ -435,12 +469,20 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request, session auth.Sessi
 	if session.User.Role == store.Admin {
 		file.Path = strings.ToValidUTF8(f.Path, "\uFFFD")
 	}
+	var about *aboutCopyJSON
+	if session.User.Role == store.Admin {
+		if about, err = s.aboutCopy(r.Context(), i.Kind, f, info); err != nil {
+			return err
+		}
+	}
 	return send(w, http.StatusOK, struct {
 		itemJSON
 		File      fileJSON       `json:"file"`
 		Sounds    []soundJSON    `json:"sounds"` // the sound tracks of a film
 		Subtitles []subtitleJSON `json:"subtitles"`
-	}{items[0], file, convert(info.Sounds(), toSound), convert(media.Subtitles(info, f.Subtitles), toSubtitle)})
+		// Prepared is about the copy of a film, for admins only.
+		Prepared *aboutCopyJSON `json:"prepared,omitempty"`
+	}{Prepared: about, itemJSON: items[0], File: file, Sounds: convert(info.Sounds(), toSound), Subtitles: convert(media.Subtitles(info, f.Subtitles), toSubtitle)})
 }
 
 func (s *Server) itemArtwork(w http.ResponseWriter, r *http.Request, _ auth.Session) error {

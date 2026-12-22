@@ -69,7 +69,7 @@ func purpose(r *http.Request) device.Purpose {
 		return device.Fetching // which is what it asks about
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		for _, path := range []string{"/media/", "/converted/", "/art/", subtitlePath, CastPath} {
+		for _, path := range []string{"/media/", preparedPath, "/converted/", "/art/", subtitlePath, CastPath} {
 			if strings.HasPrefix(r.URL.Path, path) {
 				return device.Fetching
 			}

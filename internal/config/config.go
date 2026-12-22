@@ -26,6 +26,9 @@ import (
 
 const envPrefix = "OMGMEDIA_"
 
+// gigabyte is what people see as one, since the web interface shows these sizes.
+const gigabyte = 1_000_000_000
+
 // Config holds validated settings.
 type Config struct {
 	// DataDir is an absolute path. It holds the database and caches.
@@ -39,6 +42,7 @@ type Config struct {
 	Artwork   Artwork
 	Subtitles Subtitles
 	Transcode Transcode
+	Prepared  Prepared
 	Web       Web
 	DLNA      DLNA
 	Log       Log
@@ -59,6 +63,14 @@ type Transcode struct {
 	MaxJobs   int    // at once; 0 turns it off
 	CacheSize int64  // bytes, for all jobs together
 	Encoder   string // one of transcode.Encoders
+}
+
+// Prepared controls the copies of films that are made beforehand, for devices
+// that can't play the originals.
+type Prepared struct {
+	Dir   string // the full path of where they are, or "" for the usual place in DataDir
+	Limit int64  // bytes, for all of them together; with 0, none are kept
+	Leave int64  // bytes that always have to be free on the drive
 }
 
 // Web controls the web interface's listener.
@@ -124,6 +136,9 @@ var settings = []setting{
 	{"transcode.max_jobs", "how many films or songs can be converted at once, or 0 for none (default 3)", setMaxJobs},
 	{"transcode.cache_mb", "most space for what's being converted, in MB (default 4096)", setTranscodeSize},
 	{"transcode.encoder", "what may convert pictures: auto, software, nvenc, qsv or vaapi (default auto, which uses the first hardware that works)", setEncoder},
+	{"prepared.dir", "folder for prepared copies of films, outside every library (default prepared in the data directory)", setPreparedDir},
+	{"prepared.max_gb", "most space for prepared copies, in GB, or 0 for none (default 100)", setPreparedSize},
+	{"prepared.leave_gb", "space that prepared copies always leave free on their drive, in GB (default 10)", setPreparedLeave},
 	{"web.listen", "address and port for the web interface (default :8080)", setListen(func(c *Config) *string { return &c.Web.Listen })},
 	{"web.allowed_hosts", "more names the web interface can be reached by, separated by commas", setAllowedHosts},
 	{"web.tls_cert", "certificate file, to use HTTPS", setString(func(c *Config) *string { return &c.Web.TLSCert })},
@@ -173,6 +188,7 @@ func (l *Loader) Load(lookupEnv func(string) (string, bool)) (Config, error) {
 		Artwork:   Artwork{CacheSize: 512 << 20},
 		Subtitles: Subtitles{CacheSize: 128 << 20},
 		Transcode: Transcode{MaxJobs: 3, CacheSize: 4 << 30, Encoder: transcode.Auto},
+		Prepared:  Prepared{Limit: 100 * gigabyte, Leave: 10 * gigabyte},
 		Web:       Web{Listen: ":8080"},
 		DLNA:      DLNA{Enabled: true, Listen: ":8200"},
 		Library:   Library{RescanInterval: time.Hour, MaxUpload: 100 << 30},
@@ -298,19 +314,20 @@ func defaultDataDir(env func(string) string) (string, error) {
 	return filepath.Join(home, ".local", "share", "omgmedia"), nil
 }
 
-func setDataDir(c *Config, v string) error {
+func setDataDir(c *Config, v string) (err error) {
+	c.DataDir, err = folder(v)
+	return err
+}
+
+// folder returns the full path of a folder.
+func folder(v string) (string, error) {
 	if v == "" {
-		return errors.New("must not be empty")
+		return "", errors.New("must not be empty")
 	}
 	if strings.HasPrefix(v, "~") {
-		return fmt.Errorf("%q: ~ is not expanded, use the full path", v)
+		return "", fmt.Errorf("%q: ~ is not expanded, use the full path", v)
 	}
-	abs, err := filepath.Abs(v)
-	if err != nil {
-		return err
-	}
-	c.DataDir = abs
-	return nil
+	return filepath.Abs(v)
 }
 
 // setString returns a setter for text that may be anything but empty.
@@ -353,6 +370,23 @@ func setMaxJobs(c *Config, v string) (err error) {
 func setTranscodeSize(c *Config, v string) error {
 	mb, err := whole(v, 100, 1<<24)
 	c.Transcode.CacheSize = int64(mb) << 20
+	return err
+}
+
+func setPreparedDir(c *Config, v string) (err error) {
+	c.Prepared.Dir, err = folder(v)
+	return err
+}
+
+func setPreparedSize(c *Config, v string) error {
+	gb, err := whole(v, 0, 1<<20)
+	c.Prepared.Limit = int64(gb) * gigabyte
+	return err
+}
+
+func setPreparedLeave(c *Config, v string) error {
+	gb, err := whole(v, 0, 1<<20)
+	c.Prepared.Leave = int64(gb) * gigabyte
 	return err
 }
 

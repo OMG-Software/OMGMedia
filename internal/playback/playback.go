@@ -15,6 +15,9 @@ type Media struct {
 	Kind      media.Kind
 	Container string // see media.Container
 	Info      *media.Info
+	// Copy is the copy that was prepared of it, or nil if there's none that can
+	// be used.
+	Copy *Copy
 }
 
 // Any stands for every container, codec or picture format. It's for devices
@@ -96,6 +99,8 @@ type Preferences struct {
 	// Failed means that the device couldn't play the original, whatever it
 	// says about itself. It's sent something that nearly any device can play.
 	Failed bool
+	// CopyFailed means that it couldn't play the prepared copy either.
+	CopyFailed bool
 	// Subtitle is the track that someone wants to see, or nil.
 	Subtitle *media.Subtitle
 	// Draw means that they want it drawn onto the picture, whatever the device
@@ -157,6 +162,8 @@ type Method string
 const (
 	// Direct sends the file as it is.
 	Direct Method = "direct"
+	// Prepared sends the copy that was made of it beforehand, as it is.
+	Prepared Method = "prepared"
 	// Remux puts the same picture and sound in another container.
 	Remux Method = "remux"
 	// Transcode converts the picture, the sound or both.
@@ -171,9 +178,10 @@ type Decision struct {
 	// Reasons explain, to a person, why the file can't be sent as it is.
 	Reasons []string
 
-	// The rest is for Remux and Transcode.
+	// Container is that of what's sent, unless that's the original.
 	Container string
-	// Video and Audio are nil if there's no such track.
+	// Video and Audio are for Remux and Transcode. They're nil if there's no
+	// such track.
 	Video, Audio *Track
 
 	// Subtitle says what to do with the subtitles that someone wants, and is
@@ -264,9 +272,10 @@ var (
 )
 
 // Decide picks how a device with these capabilities should be sent m. It
-// prefers the original, then a new container, then converting only the sound,
-// and only then converting the picture. A track that the device can play is
-// never converted, except to draw subtitles that it can't show.
+// prefers the original, then a copy that was prepared, then a new container,
+// then converting only the sound, and only then converting the picture. A track
+// that the device can play is never converted, except to draw subtitles that it
+// can't show.
 func Decide(m Media, caps Capabilities, prefs Preferences) Decision {
 	if m.Kind == media.Audio && (prefs.Format != "" || prefs.SoundBitRate > 0 || prefs.InMiddle) {
 		return asked(m, caps, prefs)
@@ -418,20 +427,36 @@ func decide(m Media, caps Capabilities, prefs Preferences, drawing string) Decis
 	if prefs.Failed {
 		reasons = append([]string{"the original didn't play"}, reasons...)
 	}
-	if m.Kind == media.Photo || len(prefs.Outputs) == 0 {
+	if m.Kind == media.Photo {
 		return Decision{Method: None, Reasons: reasons}
+	}
+	live := live(m, caps, prefs, drawing != "")
+	if drawing == "" && m.Copy.suits(m, caps, prefs, live) {
+		return Decision{Method: Prepared, Container: m.Copy.Container, Reasons: reasons}
+	}
+	if m.Copy != nil && prefs.CopyFailed {
+		reasons = append(reasons, "the prepared copy didn't play")
+	}
+	live.Reasons = append(reasons, live.Reasons...)
+	return live
+}
+
+// live decides how to convert m while it plays. The reasons are only those that
+// direct doesn't know of. draw means that the picture can't stay as it is.
+func live(m Media, caps Capabilities, prefs Preferences, draw bool) Decision {
+	if len(prefs.Outputs) == 0 {
+		return Decision{Method: None}
 	}
 	var best Decision
 	least := -1
 	for _, output := range prefs.Outputs {
-		if d, cost := convert(m, caps, prefs, output, drawing != ""); cost >= 0 && (least < 0 || cost < least) {
+		if d, cost := convert(m, caps, prefs, output, draw); cost >= 0 && (least < 0 || cost < least) {
 			best, least = d, cost
 		}
 	}
 	if least < 0 {
-		return Decision{Method: None, Reasons: append(reasons, "it can't be converted to anything that would play")}
+		return Decision{Method: None, Reasons: []string{"it can't be converted to anything that would play"}}
 	}
-	best.Reasons = append(reasons, best.Reasons...)
 	return best
 }
 

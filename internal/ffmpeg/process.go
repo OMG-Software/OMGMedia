@@ -3,10 +3,13 @@ package ffmpeg
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +46,43 @@ const OtherName = "subtitles"
 //
 // If we're killed, its next write fails, and so it ends as well.
 func Start(ctx context.Context, program string, file, other *os.File, args ...string) (*Process, error) {
+	return run(ctx, (*exec.Cmd).Start, program, file, other, args...)
+}
+
+// StartLow is Start for something that nobody is waiting for. The process only
+// gets the time that others leave.
+func StartLow(ctx context.Context, program string, file *os.File, args ...string) (*Process, error) {
+	return run(ctx, startLow, program, file, nil, args...)
+}
+
+// Rewrite runs an ffmpeg that reads file, which its arguments refer to with
+// OpenInput, and writes one called name in folder. It's for formats that can't
+// go through a pipe. The name goes at the end of the arguments, and must be one
+// that we made up and that nothing has yet. Like StartLow, it waits for others.
+func Rewrite(ctx context.Context, program string, file *os.File, folder, name string, args ...string) error {
+	if name != filepath.Base(name) || strings.HasPrefix(name, ".") || strings.ContainsAny(name, ":%/\\") {
+		return fmt.Errorf("%q isn't a name to write to", name)
+	}
+	stderr := tail{}
+	cmd := lifecycle.Command(ctx, program, slices.Concat([]string{"-nostdin", "-v", "error"}, args, []string{"file:" + name})...)
+	cmd.Stderr = &stderr
+	if err := hand(cmd, file, nil, nil); err != nil {
+		return err
+	}
+	// It runs in the folder, so that the path is in none of its arguments.
+	path, err := filepath.Abs(cmd.Path)
+	if err != nil {
+		return err
+	}
+	cmd.Path, cmd.Dir = path, folder
+	if err = startLow(cmd); err == nil {
+		err = cmd.Wait()
+	}
+	return explain(ctx, program, stderr.data, err)
+}
+
+// run is Start with a way to start the command.
+func run(ctx context.Context, start func(*exec.Cmd) error, program string, file, other *os.File, args ...string) (*Process, error) {
 	output, stdout, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -59,7 +99,7 @@ func Start(ctx context.Context, program string, file, other *os.File, args ...st
 	p.cmd = lifecycle.Command(ctx, program, append([]string{"-nostdin", "-v", "error", "-progress", progressPipe}, args...)...)
 	p.cmd.Stdout, p.cmd.Stderr = stdout, &p.errors
 	if err = hand(p.cmd, file, report, other); err == nil {
-		err = p.cmd.Start()
+		err = start(p.cmd)
 	}
 	if err != nil {
 		output.Close()

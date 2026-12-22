@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import type { Cast, CastEnd, Progress, Renderers, Scan } from './api';
 import { explainEnd, renderersQuery, setCasts } from './cast/cast';
 import { setNotice } from './cast/notice';
-import { appsQuery, client, meQuery, refreshMedia, refreshPlaylists, refreshStars, scansQuery, setProgress } from './data';
+import { appsQuery, client, meQuery, refreshCopies, refreshMedia, refreshPlaylists, refreshStars, scansQuery, setProgress } from './data';
 import { player } from './player/player';
 
 const retryAfter = 5000;
@@ -17,6 +17,7 @@ export function useLiveUpdates() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let missedSome = false;
     let changes: ReturnType<typeof setTimeout> | undefined;
+    let copies: ReturnType<typeof setTimeout> | undefined;
 
     const refresh = () => {
       changes = undefined;
@@ -35,6 +36,7 @@ export function useLiveUpdates() {
         setCasts(casts);
         if (missedSome) {
           refreshMedia();
+          refreshCopies();
           void client.invalidateQueries({ queryKey: appsQuery.queryKey });
         }
         missedSome = false;
@@ -45,6 +47,12 @@ export function useLiveUpdates() {
       });
       on('items', () => {
         changes ??= setTimeout(refresh, gather);
+      });
+      on('prepared', () => {
+        copies ??= setTimeout(() => {
+          copies = undefined;
+          refreshCopies();
+        }, gather);
       });
       on('playlist', () => {
         void refreshPlaylists();
@@ -79,6 +87,7 @@ export function useLiveUpdates() {
     return () => {
       clearTimeout(timer);
       clearTimeout(changes);
+      clearTimeout(copies);
       source.close();
     };
   }, []);
