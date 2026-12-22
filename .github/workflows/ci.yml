@@ -20,7 +20,7 @@ jobs:
   check:
     name: Check and build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35 # as installing ffmpeg has taken 16 when a mirror was slow
     steps:
       - uses: actions/checkout@v7
 
