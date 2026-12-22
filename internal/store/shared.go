@@ -59,25 +59,28 @@ func sharedChanged(ctx context.Context, tx *sql.Tx, libraryID int64) error {
 // with them, and the items in those that can be played now. Every query checks
 // this for itself. So it holds whatever ID a device asks for, and as soon as a
 // library stops being shared.
-type Shared struct{ db *sql.DB }
+type Shared struct {
+	db   *sql.DB
+	from reader // db, or a transaction in it
+}
 
 // Shared returns the part of the store that devices may see.
-func (s *Store) Shared() Shared { return Shared{s.db} }
+func (s *Store) Shared() Shared { return Shared{s.db, s.db} }
 
 // UpdateID returns a number that changes whenever anything shared does.
 func (s Shared) UpdateID(ctx context.Context) (id uint32, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM server_state WHERE key = 'system_update_id'`).Scan(&id)
+	err = s.from.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM server_state WHERE key = 'system_update_id'`).Scan(&id)
 	return id, err
 }
 
 // Libraries returns the shared libraries, oldest first.
 func (s Shared) Libraries(ctx context.Context) ([]Library, error) {
-	return query(ctx, s.db, scanLibrary, `SELECT `+libraryColumns+` FROM libraries WHERE dlna_visible = 1 ORDER BY id`)
+	return query(ctx, s.from, scanLibrary, `SELECT `+libraryColumns+` FROM libraries WHERE dlna_visible = 1 ORDER BY id`)
 }
 
 // Library returns one library, if it's shared.
 func (s Shared) Library(ctx context.Context, id int64) (Library, error) {
-	return one(query(ctx, s.db, scanLibrary, `SELECT `+libraryColumns+` FROM libraries WHERE id = ? AND dlna_visible = 1`, id))
+	return one(query(ctx, s.from, scanLibrary, `SELECT `+libraryColumns+` FROM libraries WHERE id = ? AND dlna_visible = 1`, id))
 }
 
 // Overview says what there is in a library.
@@ -91,7 +94,7 @@ type Overview struct {
 // counts are zero.
 func (s Shared) Overview(ctx context.Context, libraryID int64) (Overview, error) {
 	o := Overview{Containers: map[ContainerKind]int{}}
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM shared_items WHERE library_id = ?`, libraryID).Scan(&o.Items); err != nil {
+	if err := s.from.QueryRowContext(ctx, `SELECT count(*) FROM shared_items WHERE library_id = ?`, libraryID).Scan(&o.Items); err != nil {
 		return o, err
 	}
 	type row struct {
@@ -99,7 +102,7 @@ func (s Shared) Overview(ctx context.Context, libraryID int64) (Overview, error)
 		count int
 		id    int64
 	}
-	rows, err := query(ctx, s.db, func(rows *sql.Rows, r *row) error { return rows.Scan(&r.kind, &r.count, &r.id) }, `
+	rows, err := query(ctx, s.from, func(rows *sql.Rows, r *row) error { return rows.Scan(&r.kind, &r.count, &r.id) }, `
 		WITH RECURSIVE used (id) AS (`+usedShared+`)
 		SELECT kind, count(*), min(id) FROM shared_containers
 		WHERE library_id = ?1 AND id IN used AND (kind != 'folder' OR parent_id IS NULL) GROUP BY kind`, libraryID)
@@ -131,7 +134,7 @@ type SharedItem struct {
 	FolderID  int64  // the folder the file is in
 	Path      string // relative to the library
 	Size      int64
-	Sidecar   bool             // there's a picture next to the file
+	Picture   bool             // there's one next to the file, or a user chose one
 	Subtitles []media.Subtitle // in files of their own
 	Info      *media.Info
 }
@@ -148,7 +151,7 @@ func (s Shared) Container(ctx context.Context, id int64) (SharedContainer, error
 
 // libraryOf returns the library that a shared container is in.
 func (s Shared) libraryOf(ctx context.Context, containerID int64) (int64, error) {
-	return one(query(ctx, s.db, func(rows *sql.Rows, id *int64) error { return rows.Scan(id) },
+	return one(query(ctx, s.from, func(rows *sql.Rows, id *int64) error { return rows.Scan(id) },
 		`SELECT library_id FROM shared_containers WHERE id = ?`, containerID))
 }
 
@@ -160,7 +163,7 @@ func (s Shared) Item(ctx context.Context, id int64) (SharedItem, error) {
 // ItemFile returns the file to play for an item, and its library, if the item
 // is shared.
 func (s Shared) ItemFile(ctx context.Context, itemID int64) (Library, File, *media.Info, error) {
-	f, err := one(query(ctx, s.db, scanFile, `SELECT `+fileColumns+` FROM files WHERE item_id = ? AND missing_since IS NULL AND error = ''
+	f, err := one(query(ctx, s.from, scanFile, `SELECT `+fileColumns+` FROM files WHERE item_id = ? AND missing_since IS NULL AND error = ''
 		AND library_id IN (SELECT id FROM libraries WHERE dlna_visible = 1) ORDER BY id LIMIT 1`, itemID))
 	if err != nil {
 		return Library{}, File{}, nil, err
@@ -169,14 +172,14 @@ func (s Shared) ItemFile(ctx context.Context, itemID int64) (Library, File, *med
 	if err != nil {
 		return Library{}, File{}, nil, err
 	}
-	info, err := fileInfo(ctx, s.db, f.ID)
+	info, err := fileInfo(ctx, s.from, f.ID)
 	return lib, f, info, err
 }
 
 // Representatives returns a few items from a shared container, at any depth,
 // that could provide a picture for it.
 func (s Shared) Representatives(ctx context.Context, containerID int64) ([]int64, error) {
-	return representatives(ctx, s.db, "shared_items", containerID)
+	return representatives(ctx, s.from, "shared_items", containerID)
 }
 
 // Query says what to list.
@@ -186,6 +189,7 @@ type Query struct {
 	// At most one of these is set.
 	In     int64         // what's directly in this container
 	Within int64         // what's in this container, at any depth
+	List   int64         // what's in this playlist
 	Kind   ContainerKind // only containers of this kind; of folders, only the outermost
 
 	ItemsOnly bool
@@ -204,12 +208,24 @@ type SharedListing struct {
 // List returns a page of what a query finds. If the container it names isn't
 // shared, that's ErrNotFound.
 func (s Shared) List(ctx context.Context, q Query) (SharedListing, error) {
+	// A change in the middle would make the total disagree with the list.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return SharedListing{}, err
+	}
+	defer tx.Rollback()
+	s.from = tx
 	if id := q.In + q.Within; id != 0 {
-		var err error
 		q.LibraryID, err = s.libraryOf(ctx, id) // makes it quicker
 		if err != nil {
 			return SharedListing{}, err
 		}
+	}
+	if q.List != 0 {
+		if _, err := s.Playlist(ctx, q.List); err != nil {
+			return SharedListing{}, err
+		}
+		q.ItemsOnly = true
 	}
 	const within = `WITH RECURSIVE inside (inside_id) AS (
 		SELECT ? UNION ALL SELECT id FROM containers JOIN inside ON parent_id = inside_id) SELECT inside_id FROM inside`
@@ -228,6 +244,10 @@ func (s Shared) List(ctx context.Context, q Query) (SharedListing, error) {
 		join = `JOIN container_items ci ON ci.item_id = i.id`
 		items, itemArgs = append(items, `ci.container_id = ?`), append(itemArgs, q.In)
 		itemOrder = `ci.position, i.sort_title, i.id`
+	case q.List != 0:
+		join = `JOIN playlist_items e ON e.item_id = i.id`
+		items, itemArgs = append(items, `e.playlist_id = ?`), append(itemArgs, q.List)
+		itemOrder = `e.position, e.id`
 	case q.Within != 0:
 		containers = append(containers, `c.id IN (`+within+`) AND c.id != ?`)
 		containerArgs = append(containerArgs, q.Within, q.Within)
@@ -247,7 +267,7 @@ func (s Shared) List(ctx context.Context, q Query) (SharedListing, error) {
 
 	var nContainers, nItems int
 	if !q.ItemsOnly {
-		err := s.db.QueryRowContext(ctx, `WITH RECURSIVE used (id) AS (`+usedShared+`)
+		err := s.from.QueryRowContext(ctx, `WITH RECURSIVE used (id) AS (`+usedShared+`)
 			SELECT count(*) FROM shared_containers c WHERE c.id IN used AND `+numbered(containerWhere, 2),
 			append([]any{q.LibraryID}, containerArgs...)...).Scan(&nContainers)
 		if err != nil {
@@ -255,14 +275,13 @@ func (s Shared) List(ctx context.Context, q Query) (SharedListing, error) {
 		}
 	}
 	if q.Kind == "" {
-		err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM shared_items i `+join+` WHERE `+itemWhere, itemArgs...).Scan(&nItems)
+		err := s.from.QueryRowContext(ctx, `SELECT count(*) FROM shared_items i `+join+` WHERE `+itemWhere, itemArgs...).Scan(&nItems)
 		if err != nil {
 			return SharedListing{}, err
 		}
 	}
 
 	l := SharedListing{Total: nContainers + nItems}
-	var err error
 	if q.Offset < nContainers {
 		l.Containers, err = s.containers(ctx, q.LibraryID, containerWhere, containerArgs, order(containerTable, q.Sort, containerOrder), q.Page)
 		if err != nil || (q.Limit > 0 && len(l.Containers) >= q.Limit) {
@@ -295,7 +314,7 @@ func numbered(where string, first int) string {
 func (s Shared) containers(ctx context.Context, libraryID int64, where string, args []any, order string, p Page) ([]SharedContainer, error) {
 	limit, offset := p.args()
 	args = slices.Concat([]any{libraryID}, args, []any{limit, offset})
-	return query(ctx, s.db, func(rows *sql.Rows, c *SharedContainer) error {
+	return query(ctx, s.from, func(rows *sql.Rows, c *SharedContainer) error {
 		return rows.Scan(&c.ID, &c.LibraryID, &c.ParentID, &c.Kind, &c.Title, &c.ParentTitle, &c.Children)
 	}, `WITH RECURSIVE used (id) AS (`+usedShared+`)
 		SELECT c.id, c.library_id, coalesce(c.parent_id, 0), c.kind, c.title,
@@ -307,11 +326,11 @@ func (s Shared) containers(ctx context.Context, libraryID int64, where string, a
 
 func (s Shared) items(ctx context.Context, join, where string, args []any, order string, p Page) ([]SharedItem, error) {
 	limit, offset := p.args()
-	return query(ctx, s.db, func(rows *sql.Rows, i *SharedItem) error {
+	return query(ctx, s.from, func(rows *sql.Rows, i *SharedItem) error {
 		var info string
 		var taken sql.NullString
 		var ms int64
-		err := rows.Scan(append(i.Item.dest(&taken, &ms), &i.FolderID, &i.Path, &i.Size, &i.Sidecar, &info, subtitleList{&i.Subtitles})...)
+		err := rows.Scan(append(i.Item.dest(&taken, &ms), &i.FolderID, &i.Path, &i.Size, &i.Picture, &info, subtitleList{&i.Subtitles})...)
 		if err != nil {
 			return err
 		}
@@ -327,7 +346,7 @@ func (s Shared) items(ctx context.Context, join, where string, args []any, order
 		SELECT `+itemColumns+`,
 			coalesce((SELECT c.id FROM container_items x JOIN containers c ON c.id = x.container_id
 				WHERE x.item_id = i.id AND c.kind = 'folder'), 0),
-			f.path, f.size, f.sidecar != '', coalesce(f.info, '{}'), `+subtitlesOf+`f.id)
+			f.path, f.size, f.sidecar != '' OR EXISTS (SELECT 1 FROM item_pictures p WHERE p.item_id = i.id), coalesce(f.info, '{}'), `+subtitlesOf+`f.id)
 		FROM page JOIN items i ON i.id = page.item_id
 		JOIN files f ON f.id = (SELECT min(id) FROM files WHERE item_id = i.id AND missing_since IS NULL AND error = '')
 		ORDER BY place`, slices.Concat(args, []any{limit, offset})...)

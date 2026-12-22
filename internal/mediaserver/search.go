@@ -64,8 +64,15 @@ func (s *Server) search(r *http.Request, in map[string]string) ([]string, error)
 	return s.answer(r, in, func(p store.Page) (listing, error) {
 		q := store.Query{Where: where, Sort: sort, Page: p}
 		if id := in["ContainerID"]; id != rootID {
+			if id == playlistsID {
+				// The playlists aren't searched, and what's in them is found in
+				// its library.
+				return listing{}, nil
+			}
 			parsed, ok := parseID(id)
 			switch {
+			case parsed.what == 'p' && ok:
+				q.List = parsed.key
 			case !ok || parsed.what == 'i':
 				return listing{}, errNoContainer
 			case parsed.what == 'c':

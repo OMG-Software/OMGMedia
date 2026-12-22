@@ -23,8 +23,10 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/auth"
 	"github.com/OMG-Software/OMGMedia/internal/events"
 	"github.com/OMG-Software/OMGMedia/internal/library"
+	"github.com/OMG-Software/OMGMedia/internal/manage"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/stream"
 	"github.com/OMG-Software/OMGMedia/internal/testmedia"
 )
 
@@ -62,11 +64,15 @@ func (f *fixture) open() {
 	manager := &library.Manager{Interval: time.Hour, Scanner: &library.Scanner{
 		Store: db, Prober: probe.Prober{Program: "ffprobe"}, Log: log,
 	}}
+	uses := &stream.Uses{}
+	files := &manage.Manager{
+		Store: db, Libraries: manager, Prober: manager.Scanner.Prober, Artwork: cache, Log: log, MaxUpload: 1 << 30, Using: uses.Of,
+	}
 	f.server = &Server{
 		Store: db, Auth: auth.New(db), Libraries: manager, Artwork: cache, Events: &events.Hub{},
-		Log: log, Hosts: []string{"media.example"},
+		Manage: files, Uses: uses, Log: log, Hosts: []string{"media.example"},
 	}
-	manager.Changed = f.server.PublishScan
+	manager.Changed, manager.Prepare, files.Changed = f.server.PublishScan, files.Prepare, f.server.PublishItems
 	f.handler = f.server.Handler()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -186,13 +192,18 @@ func TestWhoMayDoWhat(t *testing.T) {
 		"GET /users", "GET /folders", "POST /users", "PATCH /users/1", "DELETE /users/1", "POST /libraries",
 		"GET /transcodes", "DELETE /transcodes/x",
 		"PATCH /libraries/1", "DELETE /libraries/1", "POST /libraries/1/scan",
+		"GET /libraries/1/folders", "GET /items/1/edits", "PATCH /items/1", "PUT /items/1/artwork", "DELETE /items/1/artwork",
+		"POST /items/1/move", "DELETE /items/1", "POST /items/bulk", "GET /trash", "POST /trash/restore", "POST /trash/delete",
+		"GET /uploads", "POST /uploads", "GET /uploads/x", "PUT /uploads/x", "POST /uploads/x/finish", "DELETE /uploads/x",
 	}
 	forAll := []string{
 		"GET /me", "PUT /me/password", "GET /libraries", "GET /libraries/1/items", "GET /libraries/1/containers",
 		"GET /containers/1", "GET /containers/1/children", "GET /containers/1/artwork", "GET /search", "GET /items/1", "GET /items/1/artwork",
 		"GET /items/1/stream", "HEAD /items/1/stream", "POST /items/1/playback", "PUT /items/1/progress", "GET /events",
 		"GET /items/1/subtitles/e1", "PUT /me/subtitles", "GET /streams/x/index.m3u8", "GET /streams/x/0.m4s", "DELETE /players/x", "PATCH /renderers/x",
-		"GET /renderers", "GET /cast/sessions", "POST /cast/sessions", "GET /cast/sessions/1", "POST /cast/sessions/1/commands", "POST /logout",
+		"GET /renderers", "GET /cast/sessions", "POST /cast/sessions", "GET /cast/sessions/1", "POST /cast/sessions/1/commands",
+		"PUT /items/1/playing", "GET /playlists", "POST /playlists", "GET /playlists/1", "PATCH /playlists/1", "DELETE /playlists/1",
+		"GET /playlists/1/artwork", "GET /playlists/1/items", "POST /playlists/1/items", "POST /playlists/1/remove", "POST /playlists/1/move", "POST /logout",
 	}
 	for _, route := range append(slices.Clone(forAdmins), forAll...) {
 		method, path, _ := strings.Cut(route, " ")

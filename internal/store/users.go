@@ -102,9 +102,12 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, role Role, passwordHas
 	})
 }
 
-// DeleteUser removes an account with its sessions and watch state.
+// DeleteUser removes an account with its sessions, watch state and playlists.
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
+		if err := playlistChanged(ctx, tx, `user_id = ?`, id); err != nil {
+			return err
+		}
 		result, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
 		if err != nil {
 			return err

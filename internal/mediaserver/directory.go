@@ -41,15 +41,21 @@ var (
 //	l3-all     every item in library 3
 //	c42        container 42, such as one album or folder
 //	i99        item 99
+//	p          every playlist
+//	p7         playlist 7
 //
-// Something has the same ID wherever it's listed.
+// Something has the same ID wherever it's listed, and that goes for an item in
+// a playlist too, even if it's there twice.
 type objectID struct {
-	what byte // 'l', 'c' or 'i'
+	what byte // 'l', 'c', 'i' or 'p'
 	key  int64
 	view string // of a library
 }
 
-const everything = "all" // the view with every item
+const (
+	everything  = "all" // the view with every item
+	playlistsID = "p"
+)
 
 func (id objectID) String() string {
 	s := string(id.what) + strconv.FormatInt(id.key, 10)
@@ -67,7 +73,7 @@ func parseID(s string) (objectID, bool) {
 	n, err := strconv.ParseInt(key, 10, 64)
 	id := objectID{s[0], n, view}
 	// Only the usual way of writing it will do.
-	return id, err == nil && n > 0 && strings.ContainsRune("lci", rune(id.what)) && (view == "" || id.what == 'l') && id.String() == s
+	return id, err == nil && n > 0 && strings.ContainsRune("lcip", rune(id.what)) && (view == "" || id.what == 'l') && id.String() == s
 }
 
 // view is one way of looking through a library.
@@ -142,15 +148,26 @@ func found(err error, missing *upnp.Error) error {
 
 // object returns one object, as part of the container it belongs to.
 func (s *Server) object(ctx context.Context, id string, u urls) (upnp.Object, error) {
-	if id == rootID {
+	switch id {
+	case rootID:
 		libs, err := s.Library.Libraries(ctx)
-		return folder(rootID, "-1", s.Name, len(libs)), err
+		if err != nil {
+			return upnp.Object{}, err
+		}
+		lists, err := s.Library.Playlists(ctx)
+		return folder(rootID, "-1", s.Name, len(libs)+min(len(lists), 1)), err
+	case playlistsID:
+		lists, err := s.Library.Playlists(ctx)
+		return playlistsFolder(len(lists)), err
 	}
 	parsed, ok := parseID(id)
 	if !ok {
 		return upnp.Object{}, errNoObject
 	}
 	switch {
+	case parsed.what == 'p':
+		p, err := s.Library.Playlist(ctx, parsed.key)
+		return playlistObject(p, u), found(err, errNoObject)
 	case parsed.what == 'i':
 		i, err := s.Library.Item(ctx, parsed.key)
 		if err != nil {
@@ -206,7 +223,22 @@ func (s *Server) children(ctx context.Context, id string, sort []store.Order, p 
 			}
 			all = append(all, o)
 		}
+		lists, err := s.Library.Playlists(ctx)
+		if err != nil {
+			return listing{}, err
+		}
+		if len(lists) > 0 {
+			all = append(all, playlistsFolder(len(lists)))
+		}
 		return part(all, sort, p), nil
+	}
+	if id == playlistsID {
+		lists, err := s.Library.Playlists(ctx)
+		var all []upnp.Object
+		for _, p := range lists {
+			all = append(all, playlistObject(p, u))
+		}
+		return part(all, sort, p), err
 	}
 	parsed, ok := parseID(id)
 	if !ok {
@@ -221,6 +253,8 @@ func (s *Server) children(ctx context.Context, id string, sort []store.Order, p 
 		return listing{}, errNoContainer // it's there, but holds nothing
 	case 'c':
 		q.In = parsed.key
+	case 'p':
+		q.List = parsed.key
 	case 'l':
 		lib, err := s.Library.Library(ctx, parsed.key)
 		if err != nil {
@@ -323,6 +357,19 @@ func part(all []upnp.Object, sort []store.Order, p store.Page) listing {
 
 func folder(id, parent, title string, children int) upnp.Object {
 	return upnp.Object{ID: id, ParentID: parent, Title: title, Class: upnp.StorageFolder, Container: true, Children: children}
+}
+
+// playlistsFolder holds the playlists that users share. It's only listed if
+// there are any.
+func playlistsFolder(children int) upnp.Object {
+	return folder(playlistsID, rootID, "Playlists", children)
+}
+
+func playlistObject(p store.SharedPlaylist, u urls) upnp.Object {
+	id := objectID{'p', p.ID, ""}.String()
+	return upnp.Object{
+		ID: id, ParentID: playlistsID, Title: p.Name, Class: "object.container.playlistContainer", Container: true, Children: p.Items, Art: u.art(id),
+	}
 }
 
 // homeOf returns the ID of the container that another belongs to.

@@ -54,7 +54,7 @@ func TestDefaults(t *testing.T) {
 		Transcode: Transcode{MaxJobs: 3, CacheSize: 4 << 30, Encoder: "auto"},
 		Web:       Web{Listen: ":8080"},
 		DLNA:      DLNA{Enabled: true, Listen: ":8200"},
-		Library:   Library{RescanInterval: time.Hour},
+		Library:   Library{RescanInterval: time.Hour, MaxUpload: 100 << 30},
 		Log:       Log{Level: slog.LevelInfo, Format: "text"},
 	}
 	if !reflect.DeepEqual(cfg, want) {
@@ -147,6 +147,7 @@ func TestErrorsNameTheKeyAndSource(t *testing.T) {
 		{name: "empty flag", args: []string{"-data-dir", ""}, want: []string{"data_dir", "-data-dir"}},
 		{name: "not a duration", file: "library.rescan_interval = 60", want: []string{"library.rescan_interval", `"60"`}},
 		{name: "too short", args: []string{"-library-rescan-interval", "1s"}, want: []string{"library.rescan_interval", "1m"}},
+		{name: "no uploads", args: []string{"-library-max-upload-gb", "0"}, want: []string{"library.max_upload_gb", "from 1"}},
 		{name: "tilde", args: []string{"-data-dir", "~/media"}, want: []string{"data_dir", "full path"}},
 		{name: "every error reported", args: []string{"-log-level", "x", "-log-format", "y"}, want: []string{"log.level", "log.format"}},
 		{

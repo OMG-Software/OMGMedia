@@ -1,9 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Play } from 'lucide-react';
+import { ChevronRight, ListPlus, Play } from 'lucide-react';
+import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { APIError } from '../api';
 import { containerQuery, librariesQuery, pageQuery } from '../data';
 import { count } from '../format';
+import { AddToPlaylist } from '../manage/AddToPlaylist';
+import { PlayList } from '../manage/PlayList';
 import { EntryList, type Layout } from '../parts/EntryList';
 import { Message, NotFound, Problem } from '../parts/Message';
 import { Picture } from '../parts/Picture';
@@ -17,6 +20,7 @@ export function ContainerPage() {
   const path = `/containers/${id}/children`;
   const first = useQuery(pageQuery(path, 0)).data;
   const open = useOpen();
+  const [adding, setAdding] = useState(false);
   useTitle(container.data?.title);
   if (container.error && !container.data) {
     const gone = container.error instanceof APIError && container.error.status === 404;
@@ -51,13 +55,20 @@ export function ContainerPage() {
               {container.data.parent_title} · {count(first.total, 'song')}
             </p>
           )}
-          {start?.type === 'item' && (
-            <button type="button" className="primary" onClick={() => open(start.item, { path, index })}>
-              <Play aria-hidden /> Play
+          <div className="actions">
+            {start?.type === 'item' && (
+              <button type="button" className="primary" onClick={() => open(start.item, { path, index })}>
+                <Play aria-hidden /> Play
+              </button>
+            )}
+            {library && library.kind !== 'photos' && <PlayList path={path} inOrder={false} />}
+            <button type="button" onClick={() => setAdding(true)}>
+              <ListPlus aria-hidden /> Add to playlist
             </button>
-          )}
+          </div>
         </div>
       </div>
+      {adding && <AddToPlaylist add={{ container_id: id }} onClose={() => setAdding(false)} />}
       <EntryList path={path} layout={layout} numbered={isAlbum} libraryID={container.data.library_id} empty={<Message title="Nothing here now" />} />
     </>
   );

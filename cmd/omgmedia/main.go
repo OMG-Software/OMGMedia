@@ -24,8 +24,10 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/httpserver"
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
+	"github.com/OMG-Software/OMGMedia/internal/manage"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/stream"
 	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 	"github.com/OMG-Software/OMGMedia/internal/transcode"
 	"github.com/OMG-Software/OMGMedia/web"
@@ -125,21 +127,34 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		return fmt.Errorf("web.listen: %w", err)
 	}
 	defer listener.Close()
-	devices, err := listenDLNA(ctx, cfg, db, pictures, converter, texts, log)
+	uses := &stream.Uses{}
+	devices, err := listenDLNA(ctx, cfg, db, pictures, converter, texts, uses, log)
 	if err != nil {
 		return err
 	}
 	defer devices.close()
 
-	libraries := &library.Manager{
-		Scanner:  &library.Scanner{Store: db, Prober: probe.Prober{Program: ffprobe}, Log: log},
-		Interval: cfg.Library.RescanInterval,
+	prober := probe.Prober{Program: ffprobe}
+	libraries := &library.Manager{Scanner: &library.Scanner{Store: db, Prober: prober, Log: log}, Interval: cfg.Library.RescanInterval}
+	manager := &manage.Manager{
+		Store: db, Libraries: libraries, Prober: prober, Artwork: pictures, Log: log, MaxUpload: cfg.Library.MaxUpload,
+		Using: func(file string) []string {
+			using := uses.Of(file)
+			for _, name := range converter.Using(file) {
+				using = append(using, "converted for "+name)
+			}
+			for _, name := range devices.using(file) {
+				using = append(using, "played on "+name)
+			}
+			return using
+		},
 	}
+	libraries.Prepare = manager.Prepare
 	server := &api.Server{
 		Store: db, Auth: accounts, Libraries: libraries, Artwork: pictures, Events: &events.Hub{},
-		Convert: converter, Subtitles: texts, UI: web.Handler(), Log: log, Hosts: cfg.Web.AllowedHosts, Stopping: ctx.Done(),
+		Convert: converter, Subtitles: texts, Manage: manager, Uses: uses, UI: web.Handler(), Log: log, Hosts: cfg.Web.AllowedHosts, Stopping: ctx.Done(),
 	}
-	libraries.Changed = server.PublishScan
+	libraries.Changed, manager.Changed = server.PublishScan, server.PublishItems
 	devices.connect(server)
 
 	log.Info("started", "version", version(), "web", listener.Addr().String(), "dlna", devices.String(), "data_dir", cfg.DataDir)
@@ -148,6 +163,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 	}
 	tasks := append(devices.tasks(),
 		lifecycle.Task{Name: "libraries", Run: libraries.Run},
+		lifecycle.Task{Name: "uploads", Run: manager.Run},
 		lifecycle.Task{Name: "converting", Run: converter.Run},
 		lifecycle.Task{Name: "subtitles", Run: texts.Run},
 		lifecycle.Task{Name: "web", Run: func(ctx context.Context) error {

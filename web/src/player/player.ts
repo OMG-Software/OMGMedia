@@ -6,7 +6,7 @@ import { setProgress } from '../data';
 import { subtitle } from '../format';
 import { capabilities } from './capabilities';
 import { playHLS, type HLS } from './hls';
-import { neighbours, type Neighbours, type Queue } from './queue';
+import { chosen, neighbours, type Neighbours, type Place, type Queue } from './queue';
 import { Subtitles } from './subtitles';
 
 export interface State {
@@ -34,6 +34,7 @@ const worthResuming = 10; // seconds: before this, start again
 const skip = 10; // seconds
 const volumeKey = 'omgmedia-volume';
 const qualityKey = 'omgmedia-quality';
+const tellEvery = 30_000; // ms
 const settle = 250; // ms: how long to wait for a slider to stop
 
 /** Songs start from the beginning, but films and audiobooks resume. */
@@ -80,6 +81,7 @@ export class Player {
   private converting = false; // the server may be
   private failed = false; // the original didn't play
   private lostAt = -1;
+  private told?: { id: number; at: number } | undefined; // what the server thinks we're playing
   private readonly text = new Subtitles(this.media, (subtitleProblem) => this.set({ subtitleProblem }));
   // What was chosen for this item. Without a choice, the server makes one.
   private track = ''; // the ID of a track, or 'off'
@@ -114,7 +116,9 @@ export class Player {
     });
     media.addEventListener('timeupdate', () => {
       if (!media.paused && Math.abs(this.position() - this.saved) >= saveEvery) this.save();
+      this.tell();
     });
+    for (const event of ['playing', 'pause', 'ended']) media.addEventListener(event, () => this.tell());
     media.addEventListener('pause', () => this.save());
     media.addEventListener('volumechange', () => localStorage.setItem(volumeKey, String(media.volume)));
     media.addEventListener('ended', () => void this.ended());
@@ -127,6 +131,7 @@ export class Player {
     window.addEventListener('pagehide', () => {
       this.save();
       this.release();
+      this.tell(false);
     });
     this.refresh();
     this.offerMediaKeys();
@@ -141,17 +146,23 @@ export class Player {
 
   /** Plays an item. Without a time to start at, it resumes. */
   async play(item: Item, queue?: Queue, start?: number) {
-    const attempt = ++this.attempt;
+    this.attempt++;
     this.unload();
     this.set({ item, queue, neighbours: {}, problems: [], loading: true, time: 0, duration: item.duration ?? 0 });
     this.describe(item);
-    if (queue) {
-      void neighbours(item, queue).then(
-        (found) => attempt === this.attempt && this.set({ neighbours: found }),
-        () => undefined, // only the buttons for them are missing
-      );
-    }
+    this.lookAround();
     await this.load(start && Math.min(start, Math.max(0, (item.duration ?? start) - 2)));
+  }
+
+  /** Finds what comes before and after, which changes with the list. */
+  lookAround() {
+    const { item, queue } = this.state;
+    const { attempt } = this;
+    if (!item || !queue) return;
+    void neighbours(item, queue).then(
+      (found) => attempt === this.attempt && this.set({ neighbours: found }),
+      () => undefined, // only the buttons for them are missing
+    );
   }
 
   /**
@@ -386,10 +397,15 @@ export class Player {
     const { item, queue } = this.state;
     if (!item || !queue) return;
     const attempt = this.attempt;
-    const { next } = await neighbours(item, queue);
+    let next: Place | undefined;
+    try {
+      ({ next } = await neighbours(item, queue));
+    } catch {
+      return; // the list may be gone
+    }
     if (!next || attempt !== this.attempt) return;
-    // Albums and series carry on. One film doesn't lead to another.
-    if (item.kind === 'audio' || (item.series && item.series === next.item.series)) void this.play(next.item, next.queue);
+    // Albums, series and playlists carry on. One film doesn't lead to another.
+    if (item.kind === 'audio' || chosen(queue) || (item.series && item.series === next.item.series)) void this.play(next.item, next.queue);
   }
 
   private unload() {
@@ -413,6 +429,7 @@ export class Player {
   /** Takes away what the media element is playing. */
   private detach() {
     this.started = this.going !== undefined; // when moving, it's known where to
+    this.tell(false);
     this.hls?.close();
     this.hls = undefined;
     if (this.media.getAttribute('src')) {
@@ -426,6 +443,26 @@ export class Player {
     if (!this.converting) return;
     this.converting = false;
     call('DELETE', `/players/${this.name}`, undefined, { keepalive: true }).catch(() => undefined);
+  }
+
+  /**
+   * Tells the server whether we're playing a file as it is, so that nobody
+   * deletes it. It may have sent all of it long ago, and can't tell.
+   */
+  private tell(playing = !this.media.paused && !this.media.ended && this.state.decision?.method === 'direct') {
+    const { item } = this.state;
+    const { told } = this;
+    const say = (id: number, playing: boolean) => {
+      call('PUT', `/items/${id}/playing`, { playing }, { keepalive: true }).catch(() => undefined);
+    };
+    if (playing && item) {
+      if (told?.id === item.id && performance.now() - told.at < tellEvery) return;
+      this.told = { id: item.id, at: performance.now() };
+      say(item.id, true);
+    } else if (told) {
+      this.told = undefined;
+      say(told.id, false);
+    }
   }
 
   private save() {

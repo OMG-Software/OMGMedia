@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/OMG-Software/OMGMedia/internal/ffmpeg"
 	"github.com/OMG-Software/OMGMedia/internal/media"
+	"github.com/OMG-Software/OMGMedia/internal/probe"
 )
 
 // Size is the box a thumbnail fits inside. These are the sizes DLNA defines
@@ -37,16 +39,25 @@ const (
 	version = "1"
 )
 
-// ErrNone means an item has nothing to make a thumbnail from.
-var ErrNone = errors.New("no artwork")
+// chosenSize is what a picture that a user chose is made to fit inside. It's
+// more than any thumbnail needs.
+var chosenSize = Size{1600, 1600}
+
+var (
+	// ErrNone means an item has nothing to make a thumbnail from.
+	ErrNone = errors.New("no artwork")
+	// ErrNotPicture means that a file isn't a picture that we can read.
+	ErrNotPicture = errors.New("not a picture")
+)
 
 // Source says where an item's picture comes from.
 type Source struct {
 	path        string
-	identity    string        // changes when the picture does
-	stream      int           // ffmpeg's number, or -1 to let it choose
-	at          time.Duration // position of the frame, in a video
-	orientation int           // EXIF orientation to correct
+	load        func(context.Context) ([]byte, error) // instead of path
+	identity    string                                // changes when the picture does
+	stream      int                                   // ffmpeg's number, or -1 to let it choose
+	at          time.Duration                         // position of the frame, in a video
+	orientation int                                   // EXIF orientation to correct
 }
 
 // Find picks the best picture for a file: one beside it, one inside it, or
@@ -73,6 +84,12 @@ func Find(kind media.Kind, file, fingerprint, sidecar string, info *media.Info) 
 		return src, nil
 	}
 	return Source{}, ErrNone
+}
+
+// Chosen is a picture that a user chose, which came from Import. load gets it if
+// it's needed.
+func Chosen(hash string, load func(context.Context) ([]byte, error)) Source {
+	return Source{load: load, identity: "chosen " + hash, stream: -1}
 }
 
 // Cache holds thumbnails as JPEG files, dropping the least recently used when
@@ -169,6 +186,19 @@ func (c *Cache) make(ctx context.Context, src Source, size Size) ([]byte, error)
 	ctx, cancel := context.WithTimeout(ctx, makeTimeout)
 	defer cancel()
 
+	if src.load != nil {
+		data, err := src.load(ctx)
+		if err != nil {
+			return nil, err
+		}
+		path, remove, err := c.temporary(data, ".jpg")
+		if err != nil {
+			return nil, err
+		}
+		defer remove()
+		src.path = path
+	}
+
 	args := []string{"-nostdin", "-v", "error"}
 	filter := ""
 	if media.KindOf(src.path) == media.Photo {
@@ -195,6 +225,45 @@ func (c *Cache) make(ctx context.Context, src Source, size Size) ([]byte, error)
 		return nil, ErrNone // nothing could be decoded
 	}
 	return data, err
+}
+
+// Import turns a picture that someone sent us into one to keep: a JPEG of a
+// sensible size, the right way up, with nothing else in it. The error is
+// ErrNotPicture if it isn't one.
+func (c *Cache) Import(ctx context.Context, data []byte) ([]byte, error) {
+	extension, ok := pictureTypes[http.DetectContentType(data)]
+	if !ok {
+		return nil, ErrNotPicture
+	}
+	path, remove, err := c.temporary(data, extension)
+	if err != nil {
+		return nil, err
+	}
+	defer remove()
+	jpeg, err := c.make(ctx, Source{path: path, stream: -1, orientation: probe.Orientation(path)}, chosenSize)
+	if _, failed := errors.AsType[*ffmpeg.ExitError](err); failed || errors.Is(err, ErrNone) {
+		return nil, fmt.Errorf("%w: %w", ErrNotPicture, err)
+	}
+	return jpeg, err
+}
+
+var pictureTypes = map[string]string{
+	"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif", "image/bmp": ".bmp",
+}
+
+// temporary writes data to a file for ffmpeg to read, with a name of our own.
+func (c *Cache) temporary(data []byte, extension string) (path string, remove func(), err error) {
+	f, err := os.CreateTemp(c.dir, "new-*"+extension)
+	if err != nil {
+		return "", nil, err
+	}
+	remove = func() { _ = os.Remove(f.Name()) } // it's only in the way
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		remove()
+		return "", nil, err
+	}
+	return f.Name(), remove, nil
 }
 
 // orient holds the filters that undo each EXIF orientation.

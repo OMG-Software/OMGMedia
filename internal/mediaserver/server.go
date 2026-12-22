@@ -21,6 +21,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/httpserver"
 	"github.com/OMG-Software/OMGMedia/internal/lan"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/stream"
 	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 	"github.com/OMG-Software/OMGMedia/internal/transcode"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
@@ -76,6 +77,11 @@ type Config struct {
 	// isn't shared, so this is the only way that devices get at one. Nil means
 	// there's no casting.
 	Cast func(ctx context.Context, token string) (Cast, error)
+	// ChosenPicture finds a picture that a user chose for what's cast. It's
+	// only ever asked for the one that belongs to a valid token.
+	ChosenPicture stream.Pictures
+	// Uses is told which files are being sent. It may be nil.
+	Uses *stream.Uses
 	// Notify takes the events that devices send us. It may be nil.
 	Notify http.Handler
 }

@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { NavLink, useParams } from 'react-router';
+import { Trash2, Upload } from 'lucide-react';
+import { Link, NavLink, useParams } from 'react-router';
 import type { ContainerKind, Library, LibraryKind } from '../api';
-import { librariesQuery, pageQuery, scansQuery } from '../data';
+import { librariesQuery, meQuery, pageQuery, scansQuery } from '../data';
+import { PlayList } from '../manage/PlayList';
 import { EntryList, type Layout } from '../parts/EntryList';
 import { Message, NotFound, Problem } from '../parts/Message';
 import { useTitle } from '../parts/useTitle';
@@ -36,6 +38,7 @@ const views: Record<LibraryKind, View[]> = {
 export function LibraryPage() {
   const { id, view: name } = useParams();
   const libraries = useQuery(librariesQuery);
+  const admin = useQuery(meQuery).data?.role === 'admin';
   const library = libraries.data?.find((l) => l.id === Number(id));
   useTitle(library?.name);
   if (libraries.error && !libraries.data) return <Problem error={libraries.error} retry={() => void libraries.refetch()} />;
@@ -46,7 +49,22 @@ export function LibraryPage() {
   if (!view) return <NotFound />;
   return (
     <>
-      <h1>{library.name}</h1>
+      <div className="heading apart">
+        <h1>{library.name}</h1>
+        <div className="actions">
+          {library.kind !== 'photos' && library.items > 0 && <PlayList path={`/libraries/${library.id}/items`} inOrder={false} />}
+          {admin && library.writable && (
+            <>
+              <Link className="button" to={`/upload?library=${library.id}`}>
+                <Upload aria-hidden /> Upload
+              </Link>
+              <Link className="button" to="/trash">
+                <Trash2 aria-hidden /> Trash
+              </Link>
+            </>
+          )}
+        </div>
+      </div>
       <nav className="tabs" aria-label="Views">
         {all.map((v, i) => (
           <NavLink key={v.name} to={i === 0 ? `/library/${library.id}` : `/library/${library.id}/${v.name}`} end>

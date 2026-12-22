@@ -20,6 +20,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/auth"
 	"github.com/OMG-Software/OMGMedia/internal/events"
 	"github.com/OMG-Software/OMGMedia/internal/library"
+	"github.com/OMG-Software/OMGMedia/internal/manage"
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
 	"github.com/OMG-Software/OMGMedia/internal/session"
 	"github.com/OMG-Software/OMGMedia/internal/store"
@@ -51,7 +52,11 @@ type Server struct {
 	Convert *transcode.Manager
 	// Subtitles reads the text in and beside films.
 	Subtitles *subtitle.Cache
-	Log       *slog.Logger
+	// Manage changes files and what's said about them.
+	Manage *manage.Manager
+	// Uses records which files are being played. It may be nil.
+	Uses *stream.Uses
+	Log  *slog.Logger
 	// UI serves everything that isn't the API. It may be nil.
 	UI http.Handler
 	// Hosts are extra names the server may be reached by.
@@ -112,6 +117,7 @@ func (s *Server) Handler() http.Handler {
 	route(store.Admin, "PATCH "+v1+"/libraries/{id}", s.updateLibrary)
 	route(store.Admin, "DELETE "+v1+"/libraries/{id}", s.deleteLibrary)
 	route(store.Admin, "POST "+v1+"/libraries/{id}/scan", s.scanLibrary)
+	route(store.Admin, "GET "+v1+"/libraries/{id}/folders", s.libraryFolders)
 	route(store.Viewer, "GET "+v1+"/libraries/{id}/items", s.libraryItems)
 	route(store.Viewer, "GET "+v1+"/libraries/{id}/containers", s.libraryContainers)
 
@@ -125,6 +131,36 @@ func (s *Server) Handler() http.Handler {
 	route(store.Viewer, "GET "+v1+"/items/{id}/subtitles/{track}", s.subtitles)
 	route(store.Viewer, "POST "+v1+"/items/{id}/playback", s.playback)
 	route(store.Viewer, "PUT "+v1+"/items/{id}/progress", s.setProgress)
+	route(store.Viewer, "PUT "+v1+"/items/{id}/playing", s.setPlaying)
+
+	route(store.Admin, "GET "+v1+"/items/{id}/edits", s.edits)
+	route(store.Admin, "PATCH "+v1+"/items/{id}", s.updateItem)
+	route(store.Admin, "PUT "+v1+"/items/{id}/artwork", s.setItemArtwork)
+	route(store.Admin, "DELETE "+v1+"/items/{id}/artwork", s.removeItemArtwork)
+	route(store.Admin, "POST "+v1+"/items/{id}/move", s.moveItem)
+	route(store.Admin, "DELETE "+v1+"/items/{id}", s.deleteItem)
+	route(store.Admin, "POST "+v1+"/items/bulk", s.changeItems)
+	route(store.Admin, "GET "+v1+"/trash", s.trash)
+	route(store.Admin, "POST "+v1+"/trash/restore", s.restoreTrash)
+	route(store.Admin, "POST "+v1+"/trash/delete", s.eraseTrash)
+	route(store.Admin, "GET "+v1+"/uploads", s.uploads)
+	route(store.Admin, "POST "+v1+"/uploads", s.startUpload)
+	route(store.Admin, "GET "+v1+"/uploads/{id}", s.upload)
+	route(store.Admin, "PUT "+v1+"/uploads/{id}", s.receiveUpload)
+	route(store.Admin, "POST "+v1+"/uploads/{id}/finish", s.finishUpload)
+	route(store.Admin, "DELETE "+v1+"/uploads/{id}", s.discardUpload)
+
+	// A playlist can only be changed by the user it belongs to.
+	route(store.Viewer, "GET "+v1+"/playlists", s.playlists)
+	route(store.Viewer, "POST "+v1+"/playlists", s.addPlaylist)
+	route(store.Viewer, "GET "+v1+"/playlists/{id}", s.playlist)
+	route(store.Viewer, "PATCH "+v1+"/playlists/{id}", s.updatePlaylist)
+	route(store.Viewer, "DELETE "+v1+"/playlists/{id}", s.deletePlaylist)
+	route(store.Viewer, "GET "+v1+"/playlists/{id}/artwork", s.playlistArtwork)
+	route(store.Viewer, "GET "+v1+"/playlists/{id}/items", s.playlistItems)
+	route(store.Viewer, "POST "+v1+"/playlists/{id}/items", s.addToPlaylist)
+	route(store.Viewer, "POST "+v1+"/playlists/{id}/remove", s.removeFromPlaylist)
+	route(store.Viewer, "POST "+v1+"/playlists/{id}/move", s.moveInPlaylist)
 
 	route(store.Viewer, "GET "+v1+"/streams/{id}/{name}", s.stream)
 	route(store.Viewer, "DELETE "+v1+"/players/{player}", s.closePlayer)
@@ -165,22 +201,51 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Context().Err() != nil {
 		return // nobody is waiting for the answer
 	}
-	status, code, message := http.StatusInternalServerError, "internal", "Something went wrong. The server's log has details."
+	status, code, message := s.explain(w.Header(), r, err)
+	type body struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	send(w, status, map[string]body{"error": {code, message}})
+}
+
+// manageStatus has the HTTP status for each reason not to change something.
+var manageStatus = map[manage.Kind]int{
+	manage.Invalid: http.StatusBadRequest, manage.Taken: http.StatusConflict, manage.InUse: http.StatusConflict,
+	manage.ReadOnly: http.StatusConflict, manage.Unavailable: http.StatusServiceUnavailable, manage.Changed: http.StatusConflict,
+	manage.NoSpace: http.StatusInsufficientStorage, manage.TooLarge: http.StatusRequestEntityTooLarge, manage.Offset: http.StatusConflict,
+}
+
+// explain puts an error into words, and logs it if it's our fault. Any headers
+// that belong with it go in h, which may be nil.
+func (s *Server) explain(h http.Header, r *http.Request, err error) (status int, code, message string) {
+	if h == nil {
+		h = http.Header{}
+	}
+	status, code, message = http.StatusInternalServerError, "internal", "Something went wrong. The server's log has details."
 	reqErr, isRequest := errors.AsType[*requestError](err)
 	invalidErr, isInvalid := errors.AsType[auth.InvalidError](err)
 	wait, isWait := errors.AsType[auth.WaitError](err)
 	unsupported, isUnsupported := errors.AsType[*session.UnsupportedError](err)
 	device, isDevice := errors.AsType[*session.DeviceError](err)
 	conversion, isConversion := errors.AsType[*transcode.FailedError](err)
+	change, isChange := errors.AsType[*manage.Error](err)
 	_, isTooLarge := errors.AsType[*http.MaxBytesError](err)
 	switch {
 	case isRequest:
 		status, code, message = reqErr.status, reqErr.code, reqErr.message
+	case isChange:
+		status, code, message = manageStatus[change.Kind], string(change.Kind), change.Message
+		if err != error(change) { // there's more to it, which isn't for everyone's eyes
+			s.Log.Info("couldn't change something", "path", r.URL.Path, "error", err)
+		}
+	case errors.Is(err, store.ErrFull):
+		status, code, message = http.StatusConflict, "full", "A playlist can't hold more than 10,000 things."
 	case isInvalid:
 		status, code, message = http.StatusBadRequest, "invalid", invalidErr.Error()
 	case isWait:
 		seconds := int(math.Ceil(wait.Wait.Seconds()))
-		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		h.Set("Retry-After", strconv.Itoa(seconds))
 		status, code = http.StatusTooManyRequests, "too_many_attempts"
 		message = fmt.Sprintf("Too many attempts. Try again in %d seconds.", seconds)
 	case isTooLarge:
@@ -208,7 +273,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, context.DeadlineExceeded):
 		status, code, message = http.StatusServiceUnavailable, "too_slow", "This has to be converted to play here, and that takes too long."
 	case errors.Is(err, transcode.ErrBusy):
-		w.Header().Set("Retry-After", "60")
+		h.Set("Retry-After", "60")
 		status, code, message = http.StatusServiceUnavailable, "busy", "This has to be converted to play here, and the server is busy converting other things. Try again later."
 	case errors.Is(err, transcode.ErrStopped):
 		status, code, message = http.StatusGone, "stopped", "An admin stopped this from being converted. Try again in a minute."
@@ -237,11 +302,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	default:
 		s.Log.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
 	}
-	type body struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	}
-	send(w, status, map[string]body{"error": {code, message}})
+	return status, code, message
 }
 
 // send answers with JSON.

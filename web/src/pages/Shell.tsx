@@ -10,6 +10,8 @@ import { PhotoView } from '../player/PhotoView';
 import { player } from '../player/player';
 import { FilmView, MusicBar } from '../player/PlayerView';
 import { pageState } from '../player/usePlayer';
+import { uploader } from '../upload/uploader';
+import { UploadBar } from './UploadPage';
 
 const searchDelay = 250;
 
@@ -18,7 +20,13 @@ export function Shell() {
   useLiveUpdates();
   const libraries = useQuery(librariesQuery).data;
   const covered = pageState(useLocation()).cover !== undefined;
-  useEffect(() => () => player.close(), []); // on logging out
+  useEffect(
+    () => () => {
+      player.close();
+      uploader.close();
+    },
+    [], // on logging out
+  );
 
   return (
     <>
@@ -31,12 +39,13 @@ export function Shell() {
             <img src="/favicon.svg" alt="" width="28" height="28" />
             <span>OMGMedia</span>
           </Link>
-          <nav aria-label="Libraries">
+          <nav aria-label="Main">
             {libraries?.map((library) => (
               <NavLink key={library.id} to={`/library/${library.id}`}>
                 {library.name}
               </NavLink>
             ))}
+            <NavLink to="/playlists">Playlists</NavLink>
           </nav>
           <SearchBox />
           <NavLink to="/settings" className="icon" aria-label="Settings">
@@ -58,6 +67,7 @@ export function Shell() {
 /** What's playing, here and on other devices, along the bottom of the page. */
 function Bars() {
   const box = useRef<HTMLDivElement>(null);
+  const uploading = useLocation().pathname === '/upload';
   const notice = useNotice();
   // Leave room for them below the page, however many there are.
   useEffect(() => {
@@ -82,6 +92,7 @@ function Bars() {
           </p>
         )}
       </div>
+      {!uploading && <UploadBar />}
       <CastBars />
       <MusicBar />
     </div>

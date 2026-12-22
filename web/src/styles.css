@@ -11,6 +11,7 @@
   --on-accent: light-dark(#ffffff, #0d2b24);
   --problem: light-dark(#a8261d, #ff9d93);
   --radius: 8px;
+  --header: 61px;
   --bar: 0px; /* the height of whatever is along the bottom */
   font: 16px/1.45 system-ui, sans-serif;
   background: var(--back);
@@ -77,7 +78,8 @@ main:focus-visible,
 
 /* Buttons and fields */
 
-button {
+button,
+.button {
   font: inherit;
   color: inherit;
   display: inline-flex;
@@ -89,8 +91,10 @@ button {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--raised);
+  text-decoration: none;
   cursor: pointer;
 }
+.button:hover,
 button:hover:not(:disabled) {
   background: var(--sunken);
 }
@@ -98,6 +102,7 @@ button:disabled {
   opacity: 0.5;
   cursor: default;
 }
+.button.primary,
 button.primary,
 button.primary:hover:not(:disabled) {
   background: var(--accent);
@@ -105,8 +110,39 @@ button.primary:hover:not(:disabled) {
   color: var(--on-accent);
   font-weight: 600;
 }
+.button.primary:hover,
 button.primary:hover:not(:disabled) {
   filter: brightness(1.08);
+}
+/* Choosing a file: the label looks like a button, over the browser's own. */
+.button:has(input[type='file']) {
+  position: relative;
+}
+.button input[type='file'] {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.button:has(input:focus-visible) {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .icon {
   display: inline-flex;
@@ -238,6 +274,9 @@ label.check {
   gap: 8px;
 }
 form [role='alert'],
+.picture-choice [role='alert'],
+.stack [role='alert'],
+li [role='alert'],
 section > [role='alert'],
 article [role='alert'],
 dialog [role='alert'] {
@@ -272,6 +311,9 @@ dialog > h2 {
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
+}
+.folders.small {
+  height: 180px;
 }
 .folders button {
   width: 100%;
@@ -414,6 +456,9 @@ main {
 .settings-list p {
   color: var(--quiet);
 }
+.settings-list p[role='alert'] {
+  color: var(--problem);
+}
 .message {
   max-width: 480px;
   margin: 12vh auto;
@@ -489,6 +534,9 @@ main {
 }
 .entries:not(.rows) :is(a, button) {
   display: block;
+}
+.entries:not(.rows) button:hover:not(:disabled) {
+  background: none;
 }
 .placeholder {
   display: block;
@@ -651,8 +699,185 @@ main {
 .heading p {
   color: var(--quiet);
 }
-.heading button {
+.heading .actions {
   margin-top: 14px;
+}
+.heading.apart {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+}
+.heading.apart .actions {
+  margin-top: 0;
+}
+
+/* Changing things */
+
+.list-tools {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+.selection {
+  position: sticky;
+  top: var(--header);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -8px 12px;
+  padding: 0 8px;
+  background: var(--back);
+}
+.selection .spacer {
+  flex: 1;
+}
+.entries .tick {
+  display: grid;
+  flex: none;
+  color: var(--accent);
+}
+.entries:not(.rows) .tick {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  padding: 5px;
+  background: var(--raised);
+  border-radius: 6px;
+}
+.entries [aria-checked='true'] .card-picture::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 3px solid var(--accent);
+  border-radius: inherit;
+}
+.rows > li:has(.grip) {
+  display: flex;
+  align-items: center;
+}
+.rows > li > .icon {
+  flex: none;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--quiet);
+  border-radius: 50%;
+}
+.rows > li:has(.grip) > :is(a, button):not(.icon) {
+  flex: 1;
+  min-width: 0;
+}
+.rows .grip {
+  cursor: grab;
+  touch-action: none; /* or a finger would scroll the page */
+}
+.rows .dragged {
+  opacity: 0.5;
+}
+.rows .drop-before {
+  box-shadow: 0 -3px 0 var(--accent);
+}
+.rows .drop-after {
+  box-shadow: 0 3px 0 var(--accent);
+}
+.failures {
+  max-height: 240px;
+  margin-top: 6px;
+  overflow: auto;
+}
+.failures li + li {
+  margin-top: 6px;
+}
+.editable {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.editable .field {
+  width: 100%;
+}
+.editable button {
+  max-width: 100%;
+  min-height: 32px;
+  padding: 0 0.7em;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.picture-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.picture-choice .picture {
+  width: 96px;
+  height: 72px;
+  overflow: hidden;
+  border-radius: var(--radius);
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 20px 16px;
+}
+.cards a {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+.cards .card-picture {
+  aspect-ratio: 1;
+  margin-bottom: 6px;
+}
+.wrap {
+  white-space: normal;
+}
+label.check.wide {
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+}
+label.check.wide > span {
+  display: grid;
+  min-width: 0;
+}
+label.check.wide > input {
+  margin-top: 3px;
+}
+.drop {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px 16px;
+  color: var(--quiet);
+  text-align: center;
+  border: 2px dashed var(--field-line);
+  border-radius: 12px;
+}
+.drop.over {
+  border-color: var(--accent);
+}
+.drop > svg {
+  width: 32px;
+  height: 32px;
+}
+.settings-list progress {
+  margin-top: 6px;
+}
+.settings-list li > form {
+  flex: 1 0 100%;
+}
+.upload-line {
+  flex: 1;
+  min-width: 0;
+  margin-right: 16px;
+  overflow-wrap: anywhere;
 }
 
 .item {
@@ -912,6 +1137,20 @@ button.bar-title {
 }
 
 @media (max-width: 700px) {
+  :root {
+    --header: 111px;
+  }
+  .heading {
+    align-items: flex-start;
+  }
+  .selection .spacer {
+    display: none;
+  }
+  .selection button span,
+  .selection .button span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
   header {
     flex-wrap: wrap;
   }

@@ -368,6 +368,32 @@ func (m *Manager) List() []Status {
 	return all
 }
 
+// wantedFor is how long after someone last asked for a piece of a conversion it
+// still counts as being played. A browser asks once a minute in a hidden tab,
+// and never if it has been closed.
+const wantedFor = 75 * time.Second
+
+// Using says who a file is being converted for. file is its full path.
+func (m *Manager) Using(file string) []string {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var all []string
+	for _, j := range m.live() {
+		if filepath.Join(j.source.Root, filepath.FromSlash(j.source.Path)) != file || j.unused(time.Now()) >= wantedFor {
+			continue
+		}
+		for _, o := range j.ownerList() {
+			if !slices.Contains(all, o.Name) {
+				all = append(all, o.Name)
+			}
+		}
+	}
+	return all
+}
+
 // sweep ends the jobs that nobody uses any more.
 func (m *Manager) sweep(now time.Time) {
 	m.mu.Lock()

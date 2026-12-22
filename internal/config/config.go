@@ -87,6 +87,9 @@ type Library struct {
 	// RescanInterval is the time between regular scans, which catch changes
 	// that the system didn't report.
 	RescanInterval time.Duration
+	// MaxUpload is the size of the largest file that can be uploaded, in
+	// bytes.
+	MaxUpload int64
 }
 
 // Log controls log output.
@@ -129,6 +132,7 @@ var settings = []setting{
 	{"dlna.name", "name to show on devices (default OMGMedia and the host name)", setDLNAName},
 	{"dlna.interfaces", "network interfaces to announce the server on, separated by commas (default all)", setDLNAInterfaces},
 	{"library.rescan_interval", "time between regular library scans, such as 30m (default 1h)", setRescanInterval},
+	{"library.max_upload_gb", "largest file that can be uploaded, in GB (default 100)", setMaxUpload},
 	{"log.level", "log level: debug, info, warn or error (default info)", setLogLevel},
 	{"log.format", "log format: text or json (default text)", setLogFormat},
 }
@@ -170,7 +174,7 @@ func (l *Loader) Load(lookupEnv func(string) (string, bool)) (Config, error) {
 		Transcode: Transcode{MaxJobs: 3, CacheSize: 4 << 30, Encoder: transcode.Auto},
 		Web:       Web{Listen: ":8080"},
 		DLNA:      DLNA{Enabled: true, Listen: ":8200"},
-		Library:   Library{RescanInterval: time.Hour},
+		Library:   Library{RescanInterval: time.Hour, MaxUpload: 100 << 30},
 		Log:       Log{Level: slog.LevelInfo, Format: "text"},
 	}
 	file, path, err := l.readFile(env(envPrefix + "CONFIG"))
@@ -420,6 +424,12 @@ func setRescanInterval(c *Config, v string) error {
 	}
 	c.Library.RescanInterval = d
 	return nil
+}
+
+func setMaxUpload(c *Config, v string) error {
+	gb, err := whole(v, 1, 1<<20)
+	c.Library.MaxUpload = int64(gb) << 30
+	return err
 }
 
 func setLogLevel(c *Config, v string) error {

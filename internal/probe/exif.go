@@ -27,6 +27,13 @@ func readEXIF(path string) (orientation int, taken time.Time) {
 	return parseEXIF(findEXIF(f))
 }
 
+// Orientation returns the EXIF orientation of the picture at path, 1 to 8, or 0
+// if it has none.
+func Orientation(path string) int {
+	orientation, _ := readEXIF(path)
+	return orientation
+}
+
 // findEXIF returns the TIFF data in a JPEG's EXIF segment, or nil.
 func findEXIF(r io.Reader) []byte {
 	var head [4]byte

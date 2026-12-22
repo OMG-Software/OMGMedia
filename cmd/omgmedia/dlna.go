@@ -27,6 +27,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/session"
 	"github.com/OMG-Software/OMGMedia/internal/ssdp"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/stream"
 	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 	"github.com/OMG-Software/OMGMedia/internal/transcode"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
@@ -50,7 +51,7 @@ type dlna struct {
 	log       *slog.Logger
 }
 
-func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, pictures *artwork.Cache, converter *transcode.Manager, texts *subtitle.Cache, log *slog.Logger) (*dlna, error) {
+func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, pictures *artwork.Cache, converter *transcode.Manager, texts *subtitle.Cache, uses *stream.Uses, log *slog.Logger) (*dlna, error) {
 	if !cfg.DLNA.Enabled {
 		return nil, nil
 	}
@@ -100,7 +101,7 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 		},
 	}
 	d.server = mediaserver.New(mediaserver.Config{
-		Library: db.Shared(), Artwork: pictures, UUID: uuid, Name: deviceName(cfg.DLNA.Name), Log: log,
+		Library: db.Shared(), Artwork: pictures, ChosenPicture: db.Picture, Uses: uses, UUID: uuid, Name: deviceName(cfg.DLNA.Name), Log: log,
 		Convert: converter, Subtitles: texts, Cast: d.casts.File, Notify: events,
 	})
 	d.discovery = &ssdp.Server{
@@ -145,6 +146,15 @@ func (d *dlna) connect(s *api.Server) {
 	s.Renderers, s.Casts = &d.renderers, d.casts
 	d.renderers.Changed = s.PublishRenderers
 	d.casts.Changed, d.casts.Ended, d.casts.Progress = s.PublishCasts, s.PublishCastEnded, s.PublishProgress
+}
+
+// using returns the devices that are playing a file because someone sent it
+// there.
+func (d *dlna) using(file string) []string {
+	if d == nil {
+		return nil
+	}
+	return d.casts.Using(file)
 }
 
 func (d *dlna) close() {

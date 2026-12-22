@@ -288,7 +288,7 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 	if sent.Subtitle != nil {
 		text = folder + mediaserver.CastSubtitles
 	}
-	if _, cover := info.CoverStream(); t.item.Kind != media.Video && !cover && f.Sidecar == "" {
+	if _, cover := info.CoverStream(); t.item.Kind != media.Video && !cover && f.Sidecar == "" && f.Picture == "" {
 		picture = ""
 	}
 	c.save()
@@ -463,9 +463,9 @@ func sameResult(a, b playback.Decision) bool {
 
 // look finds out what comes before and after.
 func (c *cast) look() {
-	from := c.track()
-	_, previous, err := neighbour(c.ctx, c.m.Store, from, -1)
-	_, next, err2 := neighbour(c.ctx, c.m.Store, from, 1)
+	from, user := c.track(), c.snapshot().UserID
+	_, previous, err := neighbour(c.ctx, c.m.Store, user, from, -1)
+	_, next, err2 := neighbour(c.ctx, c.m.Store, user, from, 1)
 	if err := errors.Join(err, err2); err != nil && c.ctx.Err() == nil {
 		c.m.Log.Warn("can't tell what comes next", "error", err)
 	}
@@ -482,14 +482,14 @@ func (c *cast) giveUp(problem string) {
 // skip plays whatever comes next, or before, that the device can play. If
 // auto is set, that's because something has ended.
 func (c *cast) skip(step int, auto bool) error {
-	from := c.track()
+	from, user := c.track(), c.snapshot().UserID
 	var problem error
 	for {
-		t, ok, err := neighbour(c.ctx, c.m.Store, from, step)
+		t, ok, err := neighbour(c.ctx, c.m.Store, user, from, step)
 		if err != nil {
 			return err
 		}
-		if !ok || c.skips >= maxSkips || (auto && !follows(from.item, t.item)) {
+		if !ok || c.skips >= maxSkips || (auto && !follows(from, t)) {
 			if !auto {
 				c.skips = 0
 			}
@@ -522,10 +522,11 @@ func (c *cast) skip(step int, auto bool) error {
 	}
 }
 
-// follows reports whether one thing should lead to another by itself. Albums
-// and series carry on, but one film doesn't lead to another.
-func follows(a, b store.Item) bool {
-	return a.Kind == media.Audio || (a.Series != "" && a.Series == b.Series)
+// follows reports whether one thing should lead to another by itself. Albums,
+// series, playlists and anything shuffled carry on, but one film doesn't lead
+// to another.
+func follows(a, b track) bool {
+	return a.item.Kind == media.Audio || chosen(a.place.List) || (a.item.Series != "" && a.item.Series == b.item.Series)
 }
 
 func (c *cast) play() error {

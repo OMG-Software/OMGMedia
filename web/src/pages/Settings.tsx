@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { Link } from 'react-router';
 import { call, type Library, type Role, type Scan, type User } from '../api';
 import { forgetUser, librariesQuery, meQuery, refreshMedia, scansQuery } from '../data';
 import { ago, count } from '../format';
 import { AddLibrary } from '../parts/AddLibrary';
 import { Dialog } from '../parts/Dialog';
 import { Field } from '../parts/Field';
+import { Confirm, FormDialog } from '../parts/FormDialog';
 import { Problem } from '../parts/Message';
 import { useTitle } from '../parts/useTitle';
 import { Converting } from './Converting';
@@ -60,9 +62,14 @@ function Libraries() {
         ))}
       </ul>
       {scan.error && <p role="alert">{scan.error.message}</p>}
-      <button type="button" onClick={() => setAdding(true)}>
-        <Plus aria-hidden /> Add a library
-      </button>
+      <div className="actions">
+        <button type="button" onClick={() => setAdding(true)}>
+          <Plus aria-hidden /> Add a library
+        </button>
+        <Link className="button" to="/trash">
+          <Trash2 aria-hidden /> Trash
+        </Link>
+      </div>
       {adding && (
         <Dialog title="Add a library" onClose={() => setAdding(false)}>
           <AddLibrary onDone={() => setAdding(false)} />
@@ -77,7 +84,7 @@ function Libraries() {
           onDone={refreshMedia}
           onClose={() => setRemoving(undefined)}
         >
-          <p>The files stay where they are. What everyone has watched in this library is forgotten.</p>
+          <p>The files stay where they are, and so does its trash, in a hidden folder. What everyone has watched, and what was changed here about its items, is forgotten.</p>
         </Confirm>
       )}
     </section>
@@ -89,6 +96,7 @@ function state(library: Library, scan: Scan | undefined): string {
   if (library.missing) facts.push(`${library.missing.toLocaleString()} missing`);
   if (library.unreadable) facts.push(`${library.unreadable.toLocaleString()} unreadable`);
   facts.push(library.dlna_visible ? 'shared with devices' : 'not shared with devices');
+  facts.push(library.writable ? 'admins can change its files' : 'read-only');
   if (scan?.scanning) facts.push('scanning…');
   else if (scan?.unavailable) facts.push('folder unavailable');
   else if (scan?.failed) facts.push("the last scan failed; see the server's log");
@@ -99,11 +107,12 @@ function state(library: Library, scan: Scan | undefined): string {
 function EditLibrary({ library, onClose }: { library: Library; onClose: () => void }) {
   const [name, setName] = useState(library.name);
   const [visible, setVisible] = useState(library.dlna_visible);
+  const [writable, setWritable] = useState(library.writable);
   return (
     <FormDialog
       title={`Edit ${library.name}`}
       action="Save"
-      run={() => call('PATCH', `/libraries/${library.id}`, { name, dlna_visible: visible })}
+      run={() => call('PATCH', `/libraries/${library.id}`, { name, dlna_visible: visible, ...(writable !== library.writable && { writable }) })}
       onDone={refreshMedia}
       onClose={onClose}
     >
@@ -112,6 +121,13 @@ function EditLibrary({ library, onClose }: { library: Library; onClose: () => vo
         <input type="checkbox" checked={visible} onChange={(e) => setVisible(e.target.checked)} />
         Share with every device on the network
       </label>
+      <label className="check">
+        <input type="checkbox" checked={writable} onChange={(e) => setWritable(e.target.checked)} aria-describedby="writable-hint" />
+        Let admins change the files
+      </label>
+      <small id="writable-hint">
+        Admins can then upload, rename, move and delete files here. Deleted files wait in a trash folder. Without this the library is read-only, and its titles and pictures can still be edited.
+      </small>
     </FormDialog>
   );
 }
@@ -237,45 +253,3 @@ function Account({ me }: { me: User }) {
     </section>
   );
 }
-
-interface FormProps {
-  title: string;
-  action: string; // on the button
-  run: () => Promise<unknown>;
-  onDone: () => void;
-  onClose: () => void;
-  children: ReactNode;
-}
-
-function FormDialog({ title, action, run, onDone, onClose, children }: FormProps) {
-  const submit = useMutation({
-    mutationFn: run,
-    onSuccess: () => {
-      onDone();
-      onClose();
-    },
-  });
-  return (
-    <Dialog title={title} onClose={onClose}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit.mutate();
-        }}
-      >
-        {children}
-        {submit.error && <p role="alert">{submit.error.message}</p>}
-        <div className="actions">
-          <button type="submit" className="primary" disabled={submit.isPending}>
-            {action}
-          </button>
-          <button type="button" onClick={onClose}>
-            Cancel
-          </button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
-
-const Confirm = FormDialog;

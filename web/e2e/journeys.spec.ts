@@ -82,6 +82,28 @@ test('WebM plays', async ({ page, server }) => {
   await expect.poll(async () => (await playing(page)).time).toBeGreaterThan(1);
 });
 
+test('the controls stay while the mouse is on them', async ({ page, server }) => {
+  await server.prepare(page.request, 'videos');
+  await page.clock.install(); // the film has its own
+  await page.goto(`${server.url}/search?q=long`);
+  await page.getByRole('link', { name: /Long Film/ }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(async () => (await playing(page)).time).toBeGreaterThan(0.3);
+  const idle = page.locator('.film.idle');
+  await page.mouse.move(200, 200);
+  await page.clock.fastForward(4000);
+  await expect(idle).toHaveCount(1);
+  await page.mouse.move(210, 210);
+  await expect(idle).toHaveCount(0);
+  await page.getByRole('button', { name: 'Quality' }).hover();
+  await page.clock.fastForward(4000);
+  await page.clock.fastForward(4000);
+  await expect(idle).toHaveCount(0);
+  await page.mouse.move(210, 210);
+  await page.clock.fastForward(4000);
+  await expect(idle).toHaveCount(1);
+});
+
 test('episodes follow each other', async ({ page, server }) => {
   const { videos } = await server.prepare(page.request, 'videos');
   await page.goto(`${server.url}/library/${videos}/series`);

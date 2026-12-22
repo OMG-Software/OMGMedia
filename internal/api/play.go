@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/auth"
@@ -17,13 +18,48 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/stream"
 )
 
-func (s *Server) itemStream(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+func (s *Server) itemStream(w http.ResponseWriter, r *http.Request, who auth.Session) error {
 	lib, f, _, err := s.itemFile(r)
 	if err != nil {
 		return err
 	}
+	if r.Method == http.MethodGet && media.KindOf(f.Path) != media.Photo {
+		defer s.Uses.Begin(fullPath(lib, f), playedBy(who))()
+	}
 	w.Header().Set("Cache-Control", "private, no-cache")
 	return stream.File(w, r, lib.Root, f.Path)
+}
+
+func fullPath(lib store.Library, f store.File) string {
+	return filepath.Join(lib.Root, filepath.FromSlash(f.Path))
+}
+
+func playedBy(who auth.Session) string { return "played by " + who.User.Name }
+
+// playingFor is how long a file counts as being played after a browser says
+// so. The web interface repeats it every 30 seconds.
+const playingFor = 75 * time.Second
+
+// setPlaying lets a browser say that it's playing a file, even if it has
+// fetched all of it, or that it has stopped. Until then nobody can move or
+// delete the file.
+func (s *Server) setPlaying(w http.ResponseWriter, r *http.Request, who auth.Session) error {
+	var in struct {
+		Playing bool `json:"playing"`
+	}
+	if err := receive(w, r, &in); err != nil {
+		return err
+	}
+	lib, f, _, err := s.itemFile(r)
+	if err != nil {
+		return err
+	}
+	d := playingFor
+	if !in.Playing {
+		d = 0
+	}
+	s.Uses.Playing(fullPath(lib, f), playedBy(who), d)
+	return done(w)
 }
 
 // worthResuming is how far someone must have got for a browser to go on from

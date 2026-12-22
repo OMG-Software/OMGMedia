@@ -23,6 +23,7 @@ type File struct {
 	ModTime     int64 // Unix nanoseconds
 	Fingerprint string
 	Sidecar     string           // relative path of an artwork file, or ""
+	Picture     string           // the hash of the picture that a user chose instead, or ""
 	Subtitles   []media.Subtitle // in files of their own
 	Error       string           // why it can't be played, or ""
 	ScanVersion int
@@ -30,7 +31,8 @@ type File struct {
 }
 
 const fileColumns = `id, library_id, coalesce(item_id, 0), path, size, mtime_ns, fingerprint, sidecar, error,
-	scan_version, missing_since IS NOT NULL, ` + subtitlesOf + `files.id)`
+	scan_version, missing_since IS NOT NULL, ` + subtitlesOf + `files.id),
+	coalesce((SELECT p.hash FROM item_pictures p WHERE p.item_id = files.item_id), '')`
 
 // subtitlesOf starts an expression that finds the subtitles beside a file.
 // Paths needn't be valid text, which JSON has to be.
@@ -81,12 +83,22 @@ func (l subtitleList) Scan(value any) error {
 
 func scanFile(rows *sql.Rows, f *File) error {
 	return rows.Scan(&f.ID, &f.LibraryID, &f.ItemID, &f.Path, &f.Size, &f.ModTime, &f.Fingerprint, &f.Sidecar, &f.Error,
-		&f.ScanVersion, &f.Missing, subtitleList{&f.Subtitles})
+		&f.ScanVersion, &f.Missing, subtitleList{&f.Subtitles}, &f.Picture)
 }
 
-// Files returns every file known in a library, including missing ones.
+// Files returns every file known in a library, including missing ones, but not
+// those in the trash. A scan mustn't take one of those for a file with the same
+// content that turns up elsewhere.
 func (s *Store) Files(ctx context.Context, libraryID int64) ([]File, error) {
-	return query(ctx, s.db, scanFile, `SELECT `+fileColumns+` FROM files WHERE library_id = ? ORDER BY id`, libraryID)
+	return query(ctx, s.db, scanFile, `SELECT `+fileColumns+` FROM files
+		WHERE library_id = ? AND id NOT IN (SELECT file_id FROM trash) ORDER BY id`, libraryID)
+}
+
+// HasFiles reports whether any file is known in a library, even a missing one,
+// apart from those in the trash.
+func (s *Store) HasFiles(ctx context.Context, libraryID int64) (has bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM files WHERE library_id = ? AND id NOT IN (SELECT file_id FROM trash))`, libraryID).Scan(&has)
+	return has, err
 }
 
 // ContainerRef describes a container an item belongs in.
@@ -95,6 +107,10 @@ type ContainerRef struct {
 	Key      string // unique within the library and kind
 	Title    string
 	Position int
+	// Rename means that a container that's there already gets this title. A
+	// scan leaves the first spelling, but someone who corrects it expects to
+	// see that.
+	Rename bool
 }
 
 // Membership puts an item in the last container of Path. Each of the others
@@ -289,8 +305,9 @@ func saveItem(ctx context.Context, tx *sql.Tx, libraryID, id int64, d *Descripti
 			var containerID int64
 			err := tx.QueryRowContext(ctx, `INSERT INTO containers (library_id, parent_id, kind, key, title, position)
 				VALUES (?, ?, ?, ?, ?, ?)
-				ON CONFLICT (library_id, kind, key) DO UPDATE SET parent_id = excluded.parent_id, position = excluded.position
-				RETURNING id`, libraryID, parent, c.Kind, c.Key, c.Title, c.Position).Scan(&containerID)
+				ON CONFLICT (library_id, kind, key) DO UPDATE SET parent_id = excluded.parent_id, position = excluded.position,
+					title = CASE WHEN ? THEN excluded.title ELSE title END
+				RETURNING id`, libraryID, parent, c.Kind, c.Key, c.Title, c.Position, c.Rename).Scan(&containerID)
 			if err != nil {
 				return 0, err
 			}
@@ -308,20 +325,22 @@ func saveItem(ctx context.Context, tx *sql.Tx, libraryID, id int64, d *Descripti
 // as a folder that was renamed. Those of an unmounted drive are kept. Call it
 // once at the end of a scan.
 func (s *Store) Prune(ctx context.Context, libraryID int64) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
-		pruned, err := tx.ExecContext(ctx, `
-			WITH RECURSIVE used (id) AS (
-				SELECT container_id FROM container_items JOIN containers ON id = container_id WHERE library_id = ?1
-				UNION
-				SELECT parent_id FROM containers JOIN used USING (id) WHERE parent_id IS NOT NULL
-			)
-			DELETE FROM containers WHERE library_id = ?1 AND id NOT IN used`, libraryID)
-		if err != nil {
-			return err
-		}
-		if n, err := pruned.RowsAffected(); err != nil || n == 0 {
-			return err
-		}
-		return sharedChanged(ctx, tx, libraryID)
-	})
+	return s.write(ctx, func(tx *sql.Tx) error { return prune(ctx, tx, libraryID) })
+}
+
+func prune(ctx context.Context, tx *sql.Tx, libraryID int64) error {
+	pruned, err := tx.ExecContext(ctx, `
+		WITH RECURSIVE used (id) AS (
+			SELECT container_id FROM container_items JOIN containers ON id = container_id WHERE library_id = ?1
+			UNION
+			SELECT parent_id FROM containers JOIN used USING (id) WHERE parent_id IS NOT NULL
+		)
+		DELETE FROM containers WHERE library_id = ?1 AND id NOT IN used`, libraryID)
+	if err != nil {
+		return err
+	}
+	if n, err := pruned.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	return sharedChanged(ctx, tx, libraryID)
 }

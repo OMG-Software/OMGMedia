@@ -2,9 +2,9 @@
 
 import { test as base, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { makeMusic, makePhotos, makeRecording, makeVideos } from './media';
 
 export { expect };
@@ -82,6 +82,7 @@ export class TV {
 
 export class Server {
   url = '';
+  dlna = ''; // the address that devices use
   private child?: ChildProcess;
   constructor(
     private data: string,
@@ -93,7 +94,10 @@ export class Server {
     const args = ['-data-dir', this.data, '-web-listen', listen, '-dlna-listen', '127.0.0.1:0', '-log-format', 'json'];
     const child = spawn(resolve('../bin/omgmedia'), args, { stdio: ['ignore', 'pipe', 'pipe'] });
     this.child = child;
-    this.url = `http://${await said(child, /"msg":"started".*"web":"([^"]+)"/)}`;
+    const started = await said(child, /("msg":"started".*)"data_dir"/);
+    const [, web, dlna] = /"web":"([^"]+)","dlna":"([^"]+)"/.exec(started) ?? [];
+    this.url = `http://${web}`;
+    this.dlna = `http://${dlna}`;
   }
 
   async stop() {
@@ -124,6 +128,24 @@ export class Server {
       .toEqual(kinds.map((kind) => expected[kind]));
     return ids;
   }
+}
+
+/** Adds a library whose files can be changed: its own copy of some media, as tests share the rest. */
+export async function addWritable(request: APIRequestContext, server: Server, kind: Kind, folder: string, shared = false) {
+  const root = join(folder, basename(server.media[kind]));
+  cpSync(server.media[kind], root, { recursive: true, preserveTimestamps: true });
+  const api = `${server.url}/api/v1/libraries`;
+  const added = await request.post(api, { data: { kind: libraryKinds[kind] ?? kind, root, dlna_visible: shared } });
+  const { id } = (await added.json()) as { id: number };
+  const allowed = await request.patch(`${api}/${id}`, { data: { writable: true } });
+  expect(allowed.status(), await allowed.text()).toBe(200);
+  await expect
+    .poll(async () => {
+      const { libraries } = (await (await request.get(api)).json()) as { libraries: { id: number; items: number }[] };
+      return libraries.find((l) => l.id === id)?.items;
+    }, { timeout: 60_000 })
+    .toBe(expected[kind]);
+  return { id, root };
 }
 
 export async function logIn(page: Page, server: Server) {
@@ -176,7 +198,7 @@ export async function seek(page: Page, share: number) {
   }).toPass({ timeout: 45_000 });
 }
 
-export const test = base.extend<{ server: Server; tv: TV }, { media: Record<Kind, string>; tvProgram: string }>({
+export const test = base.extend<{ server: Server; tv: TV; folder: string }, { media: Record<Kind, string>; tvProgram: string }>({
   media: [
     // eslint-disable-next-line no-empty-pattern -- Playwright insists on the braces
     async ({}, use) => {
@@ -210,6 +232,13 @@ export const test = base.extend<{ server: Server; tv: TV }, { media: Record<Kind
     await tv.start();
     await use(tv);
     await tv.stop();
+  },
+  // For files that a test makes or changes.
+  // eslint-disable-next-line no-empty-pattern -- Playwright insists on the braces
+  folder: async ({}, use) => {
+    const folder = mkdtempSync(join(tmpdir(), 'omgmedia-e2e-files-'));
+    await use(folder);
+    rmSync(folder, { recursive: true });
   },
   server: async ({ media }, use) => {
     const data = mkdtempSync(join(tmpdir(), 'omgmedia-e2e-data-'));

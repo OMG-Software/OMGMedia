@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -20,6 +19,7 @@ type libraryJSON struct {
 	Name        string            `json:"name"`
 	Kind        media.LibraryKind `json:"kind"`
 	DLNAVisible bool              `json:"dlna_visible"`
+	Writable    bool              `json:"writable"` // whether its files can be changed
 	Items       int               `json:"items"`
 
 	// Only admins are told these.
@@ -30,7 +30,7 @@ type libraryJSON struct {
 
 func (s *Server) toLibrary(ctx context.Context, l store.Library, admin bool) (libraryJSON, error) {
 	counts, err := s.Store.Counts(ctx, l.ID)
-	out := libraryJSON{ID: l.ID, Name: l.Name, Kind: l.Kind, DLNAVisible: l.DLNAVisible, Items: counts.Items}
+	out := libraryJSON{ID: l.ID, Name: l.Name, Kind: l.Kind, DLNAVisible: l.DLNAVisible, Writable: l.Writable, Items: counts.Items}
 	if admin {
 		out.Root, out.Missing, out.Unreadable = strings.ToValidUTF8(l.Root, "\uFFFD"), &counts.Missing, &counts.Unreadable
 	}
@@ -116,6 +116,7 @@ func (s *Server) updateLibrary(w http.ResponseWriter, r *http.Request, _ auth.Se
 	var in struct {
 		Name        *string `json:"name"`
 		DLNAVisible *bool   `json:"dlna_visible"`
+		Writable    *bool   `json:"writable"` // lets admins change the files
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
@@ -131,6 +132,14 @@ func (s *Server) updateLibrary(w http.ResponseWriter, r *http.Request, _ auth.Se
 	if err := s.Store.UpdateLibrary(r.Context(), lib); err != nil {
 		return err
 	}
+	if in.Writable != nil {
+		if err := s.Manage.SetWritable(r.Context(), lib.ID, *in.Writable); err != nil {
+			return err
+		}
+	}
+	if lib, err = s.Store.Library(r.Context(), lib.ID); err != nil {
+		return err
+	}
 	out, err := s.toLibrary(r.Context(), lib, true)
 	if err != nil {
 		return err
@@ -138,7 +147,8 @@ func (s *Server) updateLibrary(w http.ResponseWriter, r *http.Request, _ auth.Se
 	return send(w, http.StatusOK, out)
 }
 
-// deleteLibrary forgets a library. It never touches the files.
+// deleteLibrary forgets a library. It never touches the media, not even what's
+// in the trash.
 func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
 	lib, err := s.library(r)
 	if err != nil {
@@ -146,7 +156,10 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request, _ auth.Se
 	}
 	s.Libraries.Stop(lib.ID)
 	// Having stopped it, finish even if the browser goes away.
-	if err := s.Store.DeleteLibrary(context.WithoutCancel(r.Context()), lib.ID); err != nil {
+	ctx := context.WithoutCancel(r.Context())
+	s.Manage.Forget(ctx, lib.ID)
+	err = s.Libraries.Exclusive(ctx, lib.ID, func() error { return s.Store.DeleteLibrary(ctx, lib.ID) })
+	if err != nil {
 		s.Libraries.Start(lib)
 		return err
 	}
@@ -240,14 +253,16 @@ type listJSON struct {
 	Containers []containerJSON `json:"containers"`
 	Items      []itemJSON      `json:"items"`
 	Total      int             `json:"total"` // of both, on every page
+	// Entries are the IDs of the items' places in a playlist, to change it by.
+	Entries []int64 `json:"entries,omitempty"`
 }
 
-func (s *Server) sendList(w http.ResponseWriter, r *http.Request, session auth.Session, containers []store.Container, items []store.Item, total int) error {
-	converted, err := s.toItems(r.Context(), session.User.ID, items)
+func (s *Server) sendList(w http.ResponseWriter, r *http.Request, session auth.Session, l store.Listing) error {
+	items, err := s.toItems(r.Context(), session.User.ID, l.Items)
 	if err != nil {
 		return err
 	}
-	return send(w, http.StatusOK, listJSON{convert(containers, toContainer), converted, total})
+	return send(w, http.StatusOK, listJSON{convert(l.Containers, toContainer), items, l.Total, l.Entries})
 }
 
 func (s *Server) libraryItems(w http.ResponseWriter, r *http.Request, session auth.Session) error {
@@ -259,11 +274,20 @@ func (s *Server) libraryItems(w http.ResponseWriter, r *http.Request, session au
 	if err != nil {
 		return err
 	}
-	items, total, err := s.Store.Items(r.Context(), lib.ID, p)
+	seed, err := shuffled(r)
 	if err != nil {
 		return err
 	}
-	return s.sendList(w, r, session, nil, items, total)
+	var l store.Listing
+	if seed != nil {
+		l, err = s.Store.ShuffledItems(r.Context(), lib.ID, *seed, p)
+	} else {
+		l.Items, l.Total, err = s.Store.Items(r.Context(), lib.ID, p)
+	}
+	if err != nil {
+		return err
+	}
+	return s.sendList(w, r, session, l)
 }
 
 func (s *Server) libraryContainers(w http.ResponseWriter, r *http.Request, session auth.Session) error {
@@ -289,7 +313,7 @@ func (s *Server) libraryContainers(w http.ResponseWriter, r *http.Request, sessi
 	if err != nil {
 		return err
 	}
-	return s.sendList(w, r, session, containers, nil, total)
+	return s.sendList(w, r, session, store.Listing{Containers: containers, Total: total})
 }
 
 func (s *Server) container(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
@@ -320,11 +344,20 @@ func (s *Server) children(w http.ResponseWriter, r *http.Request, session auth.S
 	if err != nil {
 		return err
 	}
-	l, err := s.Store.Browse(r.Context(), id, p)
+	seed, err := shuffled(r)
 	if err != nil {
 		return err
 	}
-	return s.sendList(w, r, session, l.Containers, l.Items, l.Total)
+	var l store.Listing
+	if seed != nil { // all that's in it, at any depth
+		l, err = s.Store.ShuffledContainer(r.Context(), id, *seed, p)
+	} else {
+		l, err = s.Store.Browse(r.Context(), id, p)
+	}
+	if err != nil {
+		return err
+	}
+	return s.sendList(w, r, session, l)
 }
 
 func (s *Server) search(w http.ResponseWriter, r *http.Request, session auth.Session) error {
@@ -344,7 +377,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, session auth.Ses
 	if err != nil {
 		return err
 	}
-	return s.sendList(w, r, session, nil, items, total)
+	return s.sendList(w, r, session, store.Listing{Items: items, Total: total})
 }
 
 // fileJSON describes the file behind an item.
@@ -415,12 +448,7 @@ func (s *Server) containerArtwork(w http.ResponseWriter, r *http.Request, _ auth
 	if err != nil {
 		return err
 	}
-	for _, item := range items {
-		if err := s.sendArtwork(w, r, item); !errors.Is(err, artwork.ErrNone) {
-			return err
-		}
-	}
-	return artwork.ErrNone
+	return s.firstArtwork(w, r, items)
 }
 
 // sendArtwork answers with an item's picture, in the size asked for.
@@ -436,5 +464,5 @@ func (s *Server) sendArtwork(w http.ResponseWriter, r *http.Request, itemID int6
 	if err != nil {
 		return err
 	}
-	return stream.Artwork(w, r, s.Artwork, lib.Root, f, info, size)
+	return stream.Artwork(w, r, s.Artwork, s.Store.Picture, lib.Root, f, info, size)
 }

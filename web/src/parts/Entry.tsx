@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Volume2 } from 'lucide-react';
+import { Check, ChevronRight, Square, SquareCheck, Volume2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Item, Progress } from '../api';
@@ -8,9 +8,31 @@ import type { Queue } from '../player/queue';
 import { useOpen, usePlayingID } from '../player/usePlayer';
 import { Picture } from './Picture';
 
+/** Lets people select items instead of opening them. */
+export interface Selecting {
+  has: (item: Item) => boolean;
+  toggle: (item: Item) => void;
+}
+
+interface Props {
+  entry: Entry;
+  place: Queue;
+  selecting?: Selecting | undefined;
+}
+
 /** Opens an entry: its page, or, for songs and photos, the thing itself. */
-function Opener({ entry, place, children }: { entry: Entry; place: Queue; children: ReactNode }) {
+function Opener({ entry, place, selecting, children }: Props & { children: ReactNode }) {
   const open = useOpen();
+  if (selecting && entry.type === 'item') {
+    const { item } = entry;
+    const chosen = selecting.has(item);
+    return (
+      <button type="button" role="checkbox" aria-checked={chosen} aria-label={item.title} onClick={() => selecting.toggle(item)}>
+        <span className="tick">{chosen ? <SquareCheck aria-hidden /> : <Square aria-hidden />}</span>
+        {children}
+      </button>
+    );
+  }
   if (entry.type === 'container') return <Link to={`/container/${entry.container.id}`}>{children}</Link>;
   const { item } = entry;
   if (item.kind === 'video') {
@@ -27,11 +49,11 @@ function Opener({ entry, place, children }: { entry: Entry; place: Queue; childr
   );
 }
 
-export function EntryCard({ entry, place }: { entry: Entry; place: Queue }) {
+export function EntryCard({ entry, place, selecting }: Props) {
   const thing = entry.type === 'item' ? entry.item : entry.container;
   const under = entry.type === 'item' ? subtitle(entry.item) : containerSubtitle(entry.container);
   return (
-    <Opener entry={entry} place={place}>
+    <Opener entry={entry} place={place} selecting={selecting}>
       <span className="card-picture">
         <Picture of={thing} />
         {entry.type === 'item' && <Watched item={entry.item} />}
@@ -42,7 +64,7 @@ export function EntryCard({ entry, place }: { entry: Entry; place: Queue }) {
   );
 }
 
-export function EntryRow({ entry, place, numbered }: { entry: Entry; place: Queue; numbered: boolean }) {
+export function EntryRow({ entry, place, numbered, selecting }: Props & { numbered: boolean }) {
   const playing = usePlayingID();
   if (entry.type === 'container') {
     return (
@@ -58,7 +80,7 @@ export function EntryRow({ entry, place, numbered }: { entry: Entry; place: Queu
   const { item } = entry;
   const current = playing === item.id;
   return (
-    <Opener entry={entry} place={place}>
+    <Opener entry={entry} place={place} selecting={selecting}>
       {current ? (
         <span className="row-number">
           <Volume2 aria-label="Playing" />

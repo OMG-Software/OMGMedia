@@ -525,11 +525,105 @@ func TestQueue(t *testing.T) {
 		}
 	})
 
+	test(t, "a playlist", func(f *fixture) {
+		ids := f.add(media.Video, time.Hour, "/one", "/two", "/three", "/four")
+		id, err := f.db.AddPlaylist(f.Context(), f.user.ID, "List")
+		if err != nil {
+			f.Fatal(err)
+		}
+		if _, err := f.db.AddToPlaylist(f.Context(), id, []int64{ids[2], ids[0], ids[1], ids[3], ids[0]}); err != nil {
+			f.Fatal(err)
+		}
+		list := fmt.Sprintf("/playlists/%d/items", id)
+		entries := func() []int64 {
+			l, err := f.db.PlaylistItems(f.Context(), id, nil, store.Page{})
+			if err != nil {
+				f.Fatal(err)
+			}
+			return l.Entries
+		}
+		skip := func(s Session, step int, want string) Session {
+			f.Helper()
+			s, err := f.Skip(f.Context(), s.ID, step)
+			ok(f.T, s, err)
+			if s.Item.Title != want {
+				f.Errorf("got %q, want %q", s.Item.Title, want)
+			}
+			return s
+		}
+		e := entries()
+		s := f.start(ids[2], Place{list, 0})
+		// It carries on by itself, even though these are films.
+		f.tv.Skip(59*time.Minute + 55*time.Second)
+		time.Sleep(10 * time.Second)
+		f.expect(f.now(s.ID), "one", renderer.Playing, 3*time.Second)
+
+		// What's playing moves to the end, and is the second of the two there.
+		if err := f.db.MoveInPlaylist(f.Context(), id, e[1], 0); err != nil {
+			f.Fatal(err)
+		}
+		// So the nearest is the other one, which is last but one.
+		s = skip(s, -1, "four")
+		s = skip(s, -1, "two")
+		// Then it's taken out. What followed it is next.
+		if err := f.db.RemoveFromPlaylist(f.Context(), id, []int64{e[2]}); err != nil {
+			f.Fatal(err)
+		}
+		s = skip(s, 1, "four")
+		s = skip(s, -1, "three")
+
+		// Nobody else can play it, or play on from it, while it's private.
+		other, err := f.db.AddUser(f.Context(), store.User{Name: "sam", PasswordHash: "x", Role: store.Viewer}, false)
+		if err != nil {
+			f.Fatal(err)
+		}
+		theirs, err := f.Start(f.Context(), Request{User: other, Renderer: tvID, ItemID: ids[2], Queue: Place{list, 0}})
+		if err != nil || f.now(theirs.ID).Next {
+			f.Errorf("someone else has a next one: %v", err)
+		}
+		s = f.start(ids[2], Place{list, 0})
+		if err := f.db.DeletePlaylist(f.Context(), id); err != nil {
+			f.Fatal(err)
+		}
+		if _, err := f.Skip(f.Context(), s.ID, 1); !errors.Is(err, ErrNoNeighbour) {
+			f.Errorf("after deleting it: %v", err)
+		}
+	})
+
+	test(t, "shuffled", func(f *fixture) {
+		names := []string{"x/00"}
+		for i := range 20 {
+			names = append(names, fmt.Sprintf("x/%02d", i+1))
+		}
+		f.add(media.Audio, time.Minute, names...)
+		for _, list := range []string{fmt.Sprintf("/libraries/%d/items?shuffle=5", f.lib.ID), f.folder(0).List + "?shuffle=5"} {
+			first, err := f.db.ShuffledItems(f.Context(), f.lib.ID, 5, store.Page{Limit: 1})
+			if err != nil {
+				f.Fatal(err)
+			}
+			s := f.start(first.Items[0].ID, Place{list, 0})
+			played := []string{s.Item.Title}
+			for s.Next {
+				if s, err = f.Skip(f.Context(), s.ID, 1); err != nil {
+					f.Fatal(err)
+				}
+				s = f.now(s.ID)
+				played = append(played, s.Item.Title)
+			}
+			inOrder := slices.IsSorted(played)
+			slices.Sort(played)
+			if len(slices.Compact(played)) != len(names) || inOrder {
+				f.Errorf("played %v", played)
+			}
+		}
+	})
+
 	test(t, "queues that don't exist", func(f *fixture) {
 		id := f.add(media.Audio, time.Minute, "x/a")[0]
 		for _, list := range []string{
 			"nonsense", "/", "/users", "/libraries/x/items", "/libraries/1/containers", "/containers/1", "//evil.example/search?q=a",
 			"http://evil.example/search?q=a", "/search?q=" + strings.Repeat("x", 300), "%",
+			"/playlists/1", "/playlists/x/items", "/libraries/1/items?shuffle=x", "//evil.example/libraries/1/items",
 		} {
 			if _, err := f.Start(f.Context(), Request{User: f.user, Renderer: tvID, ItemID: id, Queue: Place{list, 0}}); !errors.Is(err, ErrList) {
 				f.Errorf("%q: %v", list, err)
@@ -540,6 +634,28 @@ func TestQueue(t *testing.T) {
 			if s := f.start(id, q); s.Next || s.Previous {
 				f.Errorf("%+v leads somewhere", q)
 			}
+		}
+	})
+}
+
+// A file on a device can't be moved or deleted, but only for as long as it's
+// there.
+func TestUsing(t *testing.T) {
+	test(t, "a film", func(f *fixture) {
+		s := f.start(f.add(media.Video, time.Hour, "x/film")[0], Place{})
+		file := filepath.Join(f.lib.Root, "x-film.mp4")
+		if got := f.Using(file); !slices.Equal(got, []string{s.Renderer.Name}) {
+			f.Errorf("while playing: %v", got)
+		}
+		if got := f.Using(file + "x"); len(got) != 0 {
+			f.Errorf("another file: %v", got)
+		}
+		if _, err := f.Stop(f.Context(), s.ID); err != nil {
+			f.Fatal(err)
+		}
+		synctest.Wait()
+		if got := f.Using(file); len(got) != 0 {
+			f.Errorf("afterwards: %v", got)
 		}
 	})
 }

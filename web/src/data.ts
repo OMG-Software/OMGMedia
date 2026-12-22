@@ -9,10 +9,13 @@ import {
   type ContainerDetails,
   type Item,
   type ItemDetails,
+  type Edits,
   type Library,
   type List,
+  type Playlist,
   type Progress,
   type Scan,
+  type Upload,
   type User,
 } from './api';
 
@@ -76,12 +79,37 @@ export const itemQuery = (id: number) =>
     queryFn: ({ signal }) => call<ItemDetails>('GET', `/items/${id}`, undefined, { signal }),
   });
 
+export const editsQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['edits', id],
+    queryFn: ({ signal }) => call<Edits>('GET', `/items/${id}/edits`, undefined, { signal }),
+    staleTime: 0,
+  });
+
+export const playlistsQuery = queryOptions({
+  queryKey: ['playlists'],
+  queryFn: async ({ signal }) => (await call<{ playlists: Playlist[] }>('GET', '/playlists', undefined, { signal })).playlists,
+});
+
+export const playlistQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['playlists', id],
+    queryFn: ({ signal }) => call<Playlist>('GET', `/playlists/${id}`, undefined, { signal }),
+  });
+
+export const uploadsQuery = queryOptions({
+  queryKey: ['uploads'],
+  queryFn: async ({ signal }) => (await call<{ uploads: Upload[] }>('GET', '/uploads', undefined, { signal })).uploads,
+  staleTime: 0,
+});
+
 // Lists can hold tens of thousands of entries, so they are fetched a page at
 // a time and referred to by the API path they come from.
 
 export const pageSize = 100;
 
-export type Entry = { type: 'container'; container: Container } | { type: 'item'; item: Item };
+export type Entry = { type: 'container'; container: Container } | { type: 'item'; item: Item; place?: number | undefined };
+// place is the ID of an item's place in a playlist, where it can be more than once.
 
 export interface ListPage {
   entries: Entry[];
@@ -97,7 +125,7 @@ export const pageQuery = (path: string, page: number) =>
       return {
         entries: [
           ...list.containers.map((container): Entry => ({ type: 'container', container })),
-          ...list.items.map((item): Entry => ({ type: 'item', item })),
+          ...list.items.map((item, i): Entry => ({ type: 'item', item, place: list.entries?.[i] })),
         ],
         total: list.total,
       };
@@ -118,7 +146,15 @@ export function setProgress(itemID: number, progress: Progress) {
 
 /** Refetches anything that a scan or a change to a library could affect. */
 export function refreshMedia() {
-  for (const key of ['libraries', 'list', 'container', 'item', 'neighbours']) {
+  for (const key of ['libraries', 'list', 'container', 'item', 'neighbours', 'playlists', 'trash']) {
     void client.invalidateQueries({ queryKey: [key] });
   }
+}
+
+/** Refetches what's known about playlists. */
+export async function refreshPlaylists() {
+  await Promise.all([
+    client.invalidateQueries({ queryKey: ['playlists'] }),
+    client.invalidateQueries({ predicate: ({ queryKey: [kind, path] }) => kind === 'list' && String(path).startsWith('/playlists/') }),
+  ]);
 }

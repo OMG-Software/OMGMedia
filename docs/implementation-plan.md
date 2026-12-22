@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 to M7 are built, though M4 to M7 haven't been tried on a real TV; M8 is next**. Last updated 2026-12-22.
+Status: **M0 to M8 are built, though M4 to M8 haven't been tried on a real TV; M9 is next**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -36,9 +36,9 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D1 | Go module path | `github.com/OMG-Software/OMGMedia` | Matches the sibling projects. Confirmed by the owner | Settled |
 | D2 | Web UI stack | React, TypeScript, Vite, embedded with `go:embed` | The player, queue and live cast state suit a client-side app; embedding keeps one binary. Accepted by the owner | Settled |
 | D3 | Target devices | **Open.** No physical devices named yet | Decides which workarounds matter. M4 to M6 were built and tested without any, with cautious guesses for a device that says little about itself (D26) | M9 |
-| D4 | Changing files on disk | **Open.** Libraries are read-only unless write access is enabled for that library | Rename and delete bugs destroy user data | M8 |
+| D4 | Changing files on disk | Libraries are read-only until an admin allows changes in Settings, for each library. M8 was built on this default | Rename and delete bugs destroy user data | Settled |
 | D5 | Libraries visible over DLNA | Explicit choice when a library is created | DLNA has no login, so shared means visible to the whole LAN. Built this way in M4 | Settled |
-| D6 | Online metadata (film posters, album data) | **Open.** Not included; use embedded tags and local artwork | Sends library contents to third parties and needs API keys | After M8 |
+| D6 | Online metadata (film posters, album data) | **Open.** Not included; use embedded tags, local artwork, and what users edit | Sends library contents to third parties and needs API keys | Any time |
 | D7 | Project licence | GPLv3 | Chosen by the owner; matches TheWatcher and Merovingian. Dependencies must be compatible, as MIT, BSD and Apache 2.0 are | Settled |
 | D8 | Database | SQLite through `modernc.org/sqlite` | No separate service, no CGo, simple cross-compiling. FTS5 confirmed by a test | Settled |
 | D9 | Transcoder | External `ffmpeg` and `ffprobe` processes | A crash can't take the server down | Settled |
@@ -48,7 +48,7 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D13 | Config file | TOML, through `github.com/BurntSushi/toml` | Allows comments, reports line numbers, no further dependencies | Settled |
 | D14 | Migrations | Our own, numbered SQL files and `user_version` | About 60 lines; a library would add many dependencies | Settled |
 | D15 | Symbolic links inside a library | Ignored. The library's own folder may be one | They can lead outside the library or in circles | Settled |
-| D16 | Forgetting missing files | Never automatic | An unplugged drive looks the same as a deletion; M8 can offer it to an admin | M8 |
+| D16 | Forgetting missing files | Never automatic | An unplugged drive looks the same as a deletion. M8 doesn't offer it to an admin either, as it wasn't one of its tasks | Any time |
 | D17 | Password hashing | Argon2id, through `golang.org/x/crypto` | The standard library only has PBKDF2, which is easier to crack with graphics cards | Settled |
 | D18 | Multicast sockets | `golang.org/x/net/ipv4` | One socket has to join the group on several interfaces and say which one a packet came in by. The standard library can't without code for each system | Settled |
 | D19 | DLNA when first installed | On, on every local network | It's the point of the program, and shows only libraries that someone chose to share. `dlna.enabled` turns it off | Settled |
@@ -65,6 +65,14 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D30 | Fonts inside films | Never used. ffmpeg gets only fonts that are installed | They're data from strangers, for a font parser with a history of holes | Settled |
 | D31 | Which subtitles to show at first | Each user's last choice of language, or none. Forced text in the language of the sound is shown even without a choice | People choose the same nearly every time | Settled |
 | D32 | Character sets | `golang.org/x/text` (BSD-3) for the tables, and our own detection | Go has no tables of its own. Detectors for web pages expect a page | Settled |
+| D33 | Proof that a library is there before changing it | Allowing changes writes a marker to `.omgmedia` in the library, and tries a rename there. Nothing is changed without the marker | A drive that isn't mounted leaves an empty folder, which would otherwise be filled | Settled |
+| D34 | Pictures that users choose | JPEGs of up to 1600×1600 in the database, one for all items that share it | It works in read-only libraries, and is in the same backup as other edits | Settled |
+| D35 | Trash | `.omgmedia/trash/<id>/` in the library itself, with the path each file had. Nothing empties it except an admin who confirms it | A rename in the same filesystem is instant and can't fail half-way. The files stay with their drive | Settled |
+| D36 | Moving | Within a library, on one filesystem. Anything else is refused | Copying and then deleting has more ways to go wrong. Identity ends at a library's edge too | Settled |
+| D37 | Files that go along with a film or song | Its subtitles, and files named after it with a picture, subtitle, `.idx`, `.nfo` or `.lrc` ending. Covers for a whole folder stay | They mean nothing without it | Settled |
+| D38 | Who owns a playlist | Whoever made it. Only they can change it, admins included. One switch shares it with the other users and with devices | Everyone can play what's shared, but nobody finds their own list changed | Settled |
+| D39 | Files in use | Can't be renamed, moved or deleted while they're played here, cast, converted or sent. The message says to whom. A browser has to say so again within 75 s, or it no longer counts | A closed browser can't say goodbye | Settled |
+| D40 | Uploads | Parts of up to 64 MiB, each with a CRC-32, straight to a hidden folder in the library. The whole file is probed before it's moved into place | HTTP over plain connections has no better way to resume, and browsers have no other checksum without HTTPS. No protocol such as tus is needed for our own client | Settled |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -111,6 +119,7 @@ internal/media/       media model shared by everything; no I/O
 internal/ffmpeg/      safe ffmpeg and ffprobe arguments, limited output
 internal/probe/       ffprobe wrapper, EXIF
 internal/artwork/     thumbnails, covers, cache
+internal/manage/      changes to the files in a library: move, trash, restore, upload
 internal/playback/    capability profiles and the Decide function
 internal/transcode/   ffmpeg supervisor, HLS, progressive streams, hardware detection
 internal/subtitle/    discovery, extraction, conversion
@@ -195,8 +204,13 @@ type Renderer interface {
 | `visible_items` | View of the items that can be played now. Anything shown to users must use it |
 | `shared_items`, `shared_containers` | Views of what devices may see: the same, but only in libraries with `dlna_visible` set. Read through `store.Shared` |
 | `containers`, `container_items` | Folders, albums, artists, series, photo albums |
-| `playlists`, `playlist_items` | User playlists, ordered |
-| `metadata_overrides` | User edits, kept apart so a rescan can't overwrite them |
+| `playlists`, `playlist_items` | User playlists, ordered. An item can be in one more than once |
+| `shared_playlists` | View of the playlists that devices may see: those that are shared, with something in them that's shared too |
+| `metadata_overrides` | User edits, kept apart so a rescan can't overwrite them. One row for each field of an item |
+| `item_pictures`, `pictures` | Pictures that users chose |
+| `changes` | Changes to files that have begun, so that a crash can be put right |
+| `trash` | What's in the trash, and where it was. Its rows in `files` count as missing |
+| `uploads` | Files that are being sent to us, and how much of them has arrived |
 | `users`, `web_sessions` | Accounts, with the subtitles each user chose last, and logins |
 | `watch_state` | Position and completion, per user and item |
 | `devices` | What users have chosen for a renderer: so far, the most to send to it, and whether to draw subtitles onto the picture. M9 adds seen clients, profiles and access |
@@ -214,10 +228,12 @@ All under `/api/v1`, on the web listener.
 | Auth | `/setup`, `POST /login`, `POST /logout`, `GET /me`, `PUT /me/password`, `PUT /me/subtitles` (language for the next film), `/users` |
 | Libraries | `/libraries`, `POST /libraries/{id}/scan`, `GET /folders` |
 | Browse | `GET /libraries/{id}/items`, `GET /libraries/{id}/containers?kind=`, `GET /containers/{id}`, `GET /containers/{id}/children`, `GET /containers/{id}/artwork`, `GET /items/{id}`, `GET /items/{id}/artwork`, `GET /search` |
-| Manage | `PATCH /items/{id}`, `POST /items/{id}/move`, `DELETE /items/{id}`, `/uploads`, `/trash`, `/playlists` |
-| Play | `POST /items/{id}/playback` (browser sends capabilities, quality, subtitles and position, gets a decision and URL), `GET /items/{id}/stream`, `GET /items/{id}/subtitles/{track}` (lines as JSON, and whether there'll be more), `GET /streams/{id}/{name}` (HLS), `DELETE /players/{player}` (done with it), `PUT /items/{id}/progress` |
+| Manage | `PATCH /items/{id}`, `GET /items/{id}/edits`, `PUT` and `DELETE /items/{id}/artwork`, `POST /items/{id}/move`, `DELETE /items/{id}` (to the trash), `POST /items/bulk`, `GET /libraries/{id}/folders`, `GET /trash`, `POST /trash/restore`, `POST /trash/delete` (for good) |
+| Uploads | `GET` and `POST /uploads`, `GET`, `PUT` (one part) and `DELETE /uploads/{id}`, `POST /uploads/{id}/finish` |
+| Playlists | `/playlists`, `/playlists/{id}`, `GET /playlists/{id}/artwork`, `GET` and `POST /playlists/{id}/items`, `POST /playlists/{id}/remove`, `POST /playlists/{id}/move` |
+| Play | `POST /items/{id}/playback` (browser sends capabilities, quality, subtitles and position, gets a decision and URL), `GET /items/{id}/stream`, `GET /items/{id}/subtitles/{track}` (lines as JSON, and whether there'll be more), `GET /streams/{id}/{name}` (HLS), `DELETE /players/{player}` (done with it), `PUT /items/{id}/playing` (so that nobody deletes it), `PUT /items/{id}/progress`. Lists of a library, container or playlist take `?shuffle=<number>` |
 | Cast | `GET /renderers`, `PATCH /renderers/{id}` (quality, drawing subtitles), `GET /cast/sessions`, `POST /cast/sessions`, `GET /cast/sessions/{id}`, `POST /cast/sessions/{id}/commands` |
-| Live | `GET /events` (SSE: scans, renderers, cast state) |
+| Live | `GET /events` (SSE: scans, renderers, cast state, changed items and playlists) |
 | Admin | `/devices`, `GET /transcodes`, `DELETE /transcodes/{id}`, `/settings`, `GET /healthz` |
 
 ## 4. Milestones
@@ -492,7 +508,7 @@ Known limits:
 - LG's need for a dot in the title is met when browsing, where the device names itself, but not in "Play to". That's for M9.
 - Drawing takes as much work as converting the picture, even if everything else could stay as it is.
 
-### M8: Media management
+### M8: Media management (built)
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
@@ -506,10 +522,45 @@ Known limits:
 Notes:
 
 - Use `os.Root` for every file change, so paths and symlinks can't escape the library.
-- Items being played or transcoded can't be moved or deleted.
-- Permanent deletion is a separate, admin-only action that needs confirmation.
+- Nothing is ever overwritten. Files are renamed with `renameat2` and `RENAME_NOREPLACE`, or, where that's missing, linked to the new name and then unlinked from the old. This holds on drives that ignore case too.
+- Before a file is touched, what's about to happen is written to `changes`. Then the files are renamed, the film or song last, the folders are flushed to disk, and the result is saved in the same transaction that takes the entry out of `changes`. After a crash, `settle` looks at where the film or song is: if it has moved, the rest follows, and if not, everything goes back. It runs before every scan and every change to that library.
+- A scan and a change to a library never run at the same time. The watcher may ask for a scan after a change of our own, which then finds nothing new, as the rows were updated in place.
+- What happens to files:
 
-**Exit check:** upload, edit, rename, delete and restore a file while a TV is browsing the library.
+| Action | Files | Database |
+|---|---|---|
+| Edit, or choose a picture | Untouched, also in read-only libraries | `metadata_overrides`, `item_pictures`. Undone field by field |
+| Rename or move | Renamed within the library, with the files that belong to it. The ending can't be changed | Same rows, new paths, so all IDs stay |
+| Delete | Renamed into `.omgmedia/trash` | Marked missing. Edits, watch state and places in playlists stay |
+| Restore | Renamed back, unless something else is there now | No longer missing |
+| Delete for good | Only the files that the trash has on record are removed, one by one, never a whole folder | The item goes, with all that belongs to it |
+| Upload | Written to `.omgmedia/uploads`, checked, then renamed into place | A new item, or an old one if exactly one missing file is the same |
+
+- An upload is limited by `library.max_upload_gb` (100) and has to leave 256 MiB free. There can be 200 unfinished ones, and those that nobody touched for a week are cleared away. Each read has a time limit, but the whole upload has none.
+- After a reload the browser can't open a file by itself, so the page asks for it again, and checks its name, size and date.
+- A playlist has the DLNA ID `p7`, in the folder `p`, which is only listed if there are any. Items keep their own IDs in it.
+- What's shuffled is a list path with a number in it, such as `/libraries/1/items?shuffle=5`. The order belongs to the number, so a queue stays an index in a path, here and on a TV.
+- Playlists and anything shuffled carry on from one item to the next, films too. If the item that's playing is taken out of the list, whatever has taken its place comes next.
+- Bulk actions take 100 items a request. The web UI sends 20 at a time, to show progress and to be able to stop.
+- Devices read a list and its total in one transaction. The exit check found that they could disagree if something was changed in between.
+
+**Exit check:** upload, edit, rename, delete and restore a file while a TV is browsing the library. *Passed on 2026-12-22 with a scripted DLNA client in place of the TV, as an automated test in Chromium, on a desktop and a phone-sized screen.*
+
+- The client browses the whole directory over and over, and fetches part of every other film. After each step it has to get through it again, with totals that match. The film keeps its DLNA ID and address throughout, and after a full scan.
+- It comes back from the trash with its new title, its name on disk, its subtitles and its watched mark, and with the same content.
+- Go tests stop each kind of change at every step, as a crash would, and then scan. They also cover links that lead out of the library, collisions, drives that ignore case, bare mount points, read-only libraries, two admins at once, and uploads that are cut off or sent twice.
+- Other browser tests cover an upload that goes on after losing the connection, a restart and a reload; several songs at once, with one that fails; files in use; and a playlist that's put in order by keyboard, mouse and touch, and played here and on a pretend TV.
+- **Not tested:** any TV, a real power cut, network drives (SMB and NFS), exFAT and NTFS, files of many gigabytes, real phones, and choosing files on one.
+
+Known limits:
+
+- A film with a different kind of thing next to it in a playlist, such as a song, carries on with the next of its own kind.
+- On a drive that can't rename without overwriting, a crash can leave one file with two names. Both stay, and show up as two items.
+- Files that couldn't be read have no item, so they can't be moved or deleted here. Nor can folders, and those that a move leaves empty stay.
+- Moving to another library, and making the server forget missing files, aren't offered.
+- Removing a library leaves its trash on the drive, in `.omgmedia`, where nothing lists it any more.
+- A film that's paused in a browser doesn't count as in use.
+- All admins see each other's uploads.
 
 ### M9: Device profiles
 

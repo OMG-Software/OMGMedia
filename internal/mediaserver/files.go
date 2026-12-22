@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -80,7 +81,7 @@ func itemObject(i store.SharedItem, parent string, u urls, outputs []string) upn
 			}
 		}
 		_, cover := i.Info.CoverStream()
-		if i.Kind == media.Video || cover || i.Sidecar {
+		if i.Kind == media.Video || cover || i.Picture {
 			o.Art = u.art(id)
 		}
 		return o
@@ -163,9 +164,22 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 			mentionCaption(w, r, u.subtitle(id.key, tracks[0]))
 		}
 	}
+	if r.Method == http.MethodGet {
+		defer s.Uses.Begin(filepath.Join(lib.Root, filepath.FromSlash(f.Path)), "played by a device at "+clientName(r))()
+	}
 	if err := stream.File(w, r, lib.Root, f.Path); err != nil {
 		s.fail(w, r, err)
 	}
+}
+
+// clientName returns the address of a device, which is all that we know about
+// it.
+func clientName(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return "an unknown address"
+	}
+	return host
 }
 
 // CastPath is where the files are that users play on devices. What follows is
@@ -241,7 +255,7 @@ func (s *Server) cast(w http.ResponseWriter, r *http.Request) {
 		if !negotiate(w, r, scaled(small)) {
 			return
 		}
-		err = stream.Artwork(w, r, s.Artwork, c.Library.Root, c.File, c.Info, sizes[small])
+		err = stream.Artwork(w, r, s.Artwork, s.ChosenPicture, c.Library.Root, c.File, c.Info, sizes[small])
 	case (name == CastSubtitles || name == CastWebVTT) && c.Subtitle != nil && s.Subtitles != nil:
 		err = s.castSubtitles(w, r, c, name == CastWebVTT)
 	default:
@@ -260,12 +274,16 @@ func (s *Server) art(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := []int64{id.key}
-	if id.what == 'c' {
-		var err error
-		if items, err = s.Library.Representatives(r.Context(), id.key); err != nil {
-			s.fail(w, r, err)
-			return
-		}
+	var err error
+	switch id.what {
+	case 'c':
+		items, err = s.Library.Representatives(r.Context(), id.key)
+	case 'p':
+		items, err = s.Library.PlaylistRepresentatives(r.Context(), id.key)
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
 	}
 	if !negotiate(w, r, scaled(r.PathValue("size"))) {
 		return
@@ -273,7 +291,7 @@ func (s *Server) art(w http.ResponseWriter, r *http.Request) {
 	for _, item := range items {
 		lib, f, info, err := s.Library.ItemFile(r.Context(), item)
 		if err == nil {
-			err = stream.Artwork(w, r, s.Artwork, lib.Root, f, info, size)
+			err = stream.Artwork(w, r, s.Artwork, s.Library.Picture, lib.Root, f, info, size)
 		}
 		if err == nil {
 			return

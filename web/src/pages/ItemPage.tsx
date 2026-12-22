@@ -1,11 +1,14 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Check, Play, RotateCcw } from 'lucide-react';
-import { useLocation, useParams } from 'react-router';
-import { APIError, call, type Progress } from '../api';
+import { Check, FolderInput, ListPlus, Pencil, Play, RotateCcw, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
+import { APIError, call, type Item, type Progress } from '../api';
 import { castTo } from '../cast/cast';
 import { CastButton } from '../cast/CastButton';
-import { itemQuery, setProgress } from '../data';
+import { itemQuery, meQuery, setProgress } from '../data';
 import { clock, describeStream, episodeNumber, fileSize, length, subtitleNames, takenOn } from '../format';
+import { AddToPlaylist } from '../manage/AddToPlaylist';
+import { DeleteItems, EditItem, RenameItem, useManageable } from '../manage/items';
 import { ProgressBar } from '../parts/Entry';
 import { NotFound, Problem } from '../parts/Message';
 import { Picture } from '../parts/Picture';
@@ -58,6 +61,7 @@ export function ItemPage() {
               <Check aria-hidden /> {watched ? 'Watched' : 'Mark as watched'}
             </button>
           )}
+          <Managing item={item} />
         </div>
         {mark.error && <p role="alert">{mark.error.message}</p>}
         <h2>File</h2>
@@ -98,5 +102,53 @@ export function ItemPage() {
         </dl>
       </div>
     </article>
+  );
+}
+
+/** What can be done to it besides playing. */
+function Managing({ item }: { item: Item }) {
+  const admin = useQuery(meQuery).data?.role === 'admin';
+  const { writable } = useManageable([item]);
+  const navigate = useNavigate();
+  const [doing, setDoing] = useState<'playlist' | 'edit' | 'move' | 'delete'>();
+  const close = () => setDoing(undefined);
+  return (
+    <>
+      <button type="button" onClick={() => setDoing('playlist')}>
+        <ListPlus aria-hidden /> Add to playlist
+      </button>
+      {admin && (
+        <button type="button" onClick={() => setDoing('edit')}>
+          <Pencil aria-hidden /> Edit
+        </button>
+      )}
+      {admin && writable && (
+        <>
+          <button type="button" onClick={() => setDoing('move')}>
+            <FolderInput aria-hidden /> Rename or move
+          </button>
+          <button type="button" onClick={() => setDoing('delete')}>
+            <Trash2 aria-hidden /> Delete
+          </button>
+        </>
+      )}
+      {admin && !writable && (
+        <p className="card-subtitle wrap">
+          This library is read-only, so the file can't be moved or deleted here. That can be changed in <Link to="/settings">Settings</Link>.
+        </p>
+      )}
+      {doing === 'playlist' && <AddToPlaylist add={{ item_ids: [item.id] }} onClose={close} />}
+      {doing === 'edit' && <EditItem item={item} onClose={close} />}
+      {doing === 'move' && <RenameItem item={item} onClose={close} />}
+      {doing === 'delete' && (
+        <DeleteItems
+          items={[item]}
+          onDone={(failed) => {
+            if (!failed.length) void navigate(`/library/${item.library_id}`, { replace: true });
+          }}
+          onClose={close}
+        />
+      )}
+    </>
   );
 }

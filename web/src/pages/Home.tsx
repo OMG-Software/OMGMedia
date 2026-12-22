@@ -31,7 +31,7 @@ export function Home() {
     return (
       <div className="narrow">
         <h1>Add your first library</h1>
-        <p>A library is a folder of videos, music or photos on the server. Your files are only read, never changed.</p>
+        <p>A library is a folder of videos, music or photos on the server. Your files are only read, never changed, unless you allow it later.</p>
         <AddLibrary />
       </div>
     );

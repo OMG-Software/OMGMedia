@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -205,7 +206,7 @@ func (m *Manager) Start(ctx context.Context, q Request) (Session, error) {
 		return Session{}, err
 	}
 	if q.Queue.List != "" {
-		if _, err := listAt(m.Store, q.Queue.List); err != nil {
+		if _, err := listAt(m.Store, q.User.ID, q.Queue.List); err != nil {
 			return Session{}, err
 		}
 	}
@@ -276,6 +277,23 @@ func (m *Manager) List() []Session {
 		all = append(all, c.snapshot())
 	}
 	slices.SortFunc(all, func(a, b Session) int { return a.Started.Compare(b.Started) })
+	return all
+}
+
+// Using returns the names of the devices that have a file on them now. file is
+// its full path.
+func (m *Manager) Using(file string) []string {
+	if m == nil {
+		return nil
+	}
+	var all []string
+	for _, c := range m.all() {
+		c.mu.Lock()
+		if f := c.sent; c.token != "" && filepath.Join(f.Library.Root, filepath.FromSlash(f.File.Path)) == file {
+			all = append(all, f.Device)
+		}
+		c.mu.Unlock()
+	}
 	return all
 }
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -468,10 +469,16 @@ func TestSharingAndLimits(t *testing.T) {
 	}
 	alive := func(j *Job) bool { return j.ctx.Err() == nil }
 
-	ann, bob, guest := Owner{ID: "ann"}, Owner{ID: "bob"}, Owner{ID: "tv", Jobs: 2, Guest: true}
+	ann, bob, guest := Owner{ID: "ann", Name: "Ann"}, Owner{ID: "bob", Name: "Bob"}, Owner{ID: "tv", Jobs: 2, Guest: true}
 	first := try(ann, 0, nil)
 	if try(bob, 0, nil) != first {
 		t.Error("the same thing is converted twice")
+	}
+	if got := f.Using(filepath.Join(f.library, "a.mkv")); !slices.Equal(got, []string{"Ann", "Bob"}) {
+		t.Errorf("it's in use by %v", got)
+	}
+	if got := f.Using(filepath.Join(f.library, "b.mkv")); len(got) != 0 {
+		t.Errorf("another file is in use by %v", got)
 	}
 	// Ann moves on, but Bob is still watching.
 	second := try(ann, 5*time.Second, nil)

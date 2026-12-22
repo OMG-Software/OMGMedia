@@ -16,6 +16,7 @@ export interface Library {
   name: string;
   kind: LibraryKind;
   dlna_visible: boolean;
+  writable: boolean; // whether admins can change its files
   items: number;
   // Only admins are sent these.
   root?: string;
@@ -123,6 +124,59 @@ export interface List {
   containers: Container[];
   items: Item[];
   total: number;
+  entries?: number[]; // in a playlist, the ID of each item's place
+}
+
+export interface Playlist {
+  id: number;
+  name: string;
+  owner: string;
+  mine: boolean; // only its owner can change it
+  shared: boolean; // with everyone here, and with devices
+  items: number;
+}
+
+/** Something about an item that can be changed. */
+export interface EditableField {
+  name: string;
+  value: string;
+  found: string; // in the file
+  edited: boolean;
+}
+
+export interface Edits {
+  fields: EditableField[];
+  picture: boolean; // whether someone chose one
+}
+
+/** What came of doing something to many things. */
+export interface BulkResult<ID = number> {
+  done: number;
+  failed: { id: ID; title: string; message: string }[];
+}
+
+export interface Trashed {
+  id: string;
+  library_id: number;
+  kind: MediaKind;
+  title: string;
+  path: string; // where it was
+  size: number;
+  others: number; // files that went with it
+  user: string;
+  deleted_at: string;
+}
+
+/** A file that's being sent to the server. */
+export interface Upload {
+  id: string;
+  library_id: number;
+  folder: string;
+  name: string;
+  size: number;
+  received: number;
+  modified: number; // milliseconds since 1970
+  user: string;
 }
 
 export type Method = 'direct' | 'remux' | 'transcode' | 'none';
@@ -274,6 +328,22 @@ export async function call<T = void>(
     if (options.signal?.aborted) throw error;
     throw new APIError(0, 'offline', "The server can't be reached. Check that it's running.");
   }
+  return answer<T>(response);
+}
+
+/** Sends a picture as it is. */
+export async function sendPicture(path: string, file: File): Promise<void> {
+  let response: Response;
+  try {
+    // Some systems don't know what kind of file it is, but the server finds out.
+    response = await fetch('/api/v1' + path, { method: 'PUT', headers: { 'Content-Type': file.type || 'image/unknown' }, body: file });
+  } catch {
+    throw new APIError(0, 'offline', "The picture couldn't be sent.");
+  }
+  return answer(response);
+}
+
+async function answer<T>(response: Response): Promise<T> {
   const isJSON = response.headers.get('Content-Type')?.startsWith('application/json');
   const data: unknown = isJSON ? await response.json() : undefined;
   if (!response.ok) {

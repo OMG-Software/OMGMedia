@@ -2,7 +2,7 @@
 
 A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs.
 
-**Status: M0 (foundations), M1 (library), M2 (API and streaming), M3 (web UI), M4 (DLNA server), M5 (Play to), M6 (transcoding) and M7 (subtitles) are built.** You can set up the server, browse libraries, play nearly any film or song in the browser, find and play shared libraries from DLNA software, and send films and music to renderers. Whatever a browser or device can't play is converted. Subtitles are sent as text, or drawn onto the picture. No real TV has been tried. The next step is M8 (media management) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
+**Status: M0 (foundations), M1 (library), M2 (API and streaming), M3 (web UI), M4 (DLNA server), M5 (Play to), M6 (transcoding), M7 (subtitles) and M8 (media management) are built.** You can set up the server, browse libraries, play nearly any film or song in the browser, find and play shared libraries from DLNA software, and send films and music to renderers. Whatever a browser or device can't play is converted. Subtitles are sent as text, or drawn onto the picture. Admins can edit, upload, rename, move, delete and restore, and everyone can make playlists. No real TV has been tried. The next step is M9 (device profiles) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
 
 ## Before you start work
 
@@ -49,8 +49,8 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 ## Architecture rules
 
 - **Two listeners.** Web (`:8080`) needs a login. DLNA (`:8200`) is plain HTTP, LAN only, with no login. Never put admin routes, API routes or permissive CORS on the DLNA listener.
-- **Every API route needs a login** unless `api.Handler` lists it as public. Changes need the admin role, apart from a user's own password and progress. Add new routes to `TestWhoMayDoWhat`.
-- **Devices only see `store.Shared`.** `internal/mediaserver` must never be given a `*store.Store`. Every query in `Shared` goes through the `shared_items` and `shared_containers` views, so guessing an ID finds nothing.
+- **Every API route needs a login** unless `api.Handler` lists it as public. Changes need the admin role, apart from a user's own password, progress, choice of subtitles and playlists. Add new routes to `TestWhoMayDoWhat`.
+- **Devices only see `store.Shared`.** `internal/mediaserver` must never be given a `*store.Store`. Every query in `Shared` goes through the `shared_items`, `shared_containers` and `shared_playlists` views, so guessing an ID finds nothing.
 - **Say when shared things change.** A write that alters what devices can see must call `sharedChanged` in the same transaction. It raises `SystemUpdateID`.
 - **One decision point.** Only `playback.Decide` chooses between direct play, remux and transcode, and how subtitles are shown. It does no I/O. Don't add format checks elsewhere. Its reasons are shown to people, so they must match what happens.
 - **One place that converts.** Only `internal/transcode` runs ffmpeg for playback. It limits how many run at once, shares them, holds them back and cleans up. Always give it an `Owner`, and never start a conversion for a `HEAD` request.
@@ -60,11 +60,16 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - **`internal/mediaserver` never gets the full store.** It reads shared libraries through `store.Shared`. Cast files come from `Config.Cast`, which needs a valid token.
 - **Subtitles are read in one place.** `subtitle.Cache` reads files and takes tracks out of films. Only its `Cue`s are written out again, so nothing in a file reaches a browser or TV as it was. Never pass on the bytes of a file.
 - **Object IDs are database keys, never paths.** TVs cache them, so they survive renames, rescans and restarts. Never change what a DLNA object ID means; `objectID` in `internal/mediaserver` lists them. The device UUID is persistent too.
-- **User metadata edits live in `metadata_overrides`.** A scan must never overwrite them.
+- **User metadata edits live in `metadata_overrides`,** and pictures that users choose in `item_pictures`. A scan must never overwrite them. Editing never changes a file, so it works in read-only libraries.
+- **Only `internal/manage` changes the files in a library.** It never overwrites, and it survives a crash at any point. Give a new kind of change its own entry in `changes`, written before the first file is touched, and a case in `TestCrashes`.
+- **Say who uses a file.** Whatever plays, sends or converts one must show up in `Manager.Using` in `internal/manage`, or it can be deleted meanwhile.
 
 ## Safety rules
 
 - Libraries are read-only unless `writable` is set. Do all file changes through `os.Root`. Delete means move to trash.
+- Never rename or create over something that exists: use `renameNew` in `internal/manage`, not `Root.Rename`, and `O_EXCL`. Checking first isn't enough, as someone else can be quicker, and some drives ignore case.
+- Never write to a library without its marker (`.omgmedia`), as it may be the empty folder that a drive is mounted on.
+- Never use `RemoveAll` in a library. Delete only files that the trash or an upload has on record. Nothing empties the trash by itself.
 - A missing file or an empty library root may be an unmounted drive. Mark items missing; don't delete their records.
 - Never run tests or experiments against a real media library. Use generated samples in a temporary directory.
 - Run ffmpeg and ffprobe with an argument slice, never a shell. Open library files only with the arguments from `ffmpeg.Input`, or better, `stream.Open` and `ffmpeg.OpenInput`, which hand over the open file so that a link can't lead out of the library. Run them with `ffmpeg.Run`, `RunOn` or `Start`. They limit both the formats (never `concat`, `hls` or `image2`) and the protocols. A file named `.avi` can be a playlist that reads other files, and the protocol list alone doesn't stop it: the `disguised-playlist.avi` sample proves this. Always set a context and a limit on output.
@@ -173,8 +178,10 @@ All of this is from the source of MiniDLNA or Gerbera §. No device has confirme
 - A closed connection must cancel its ffmpeg process and wait for it to exit.
 - `HEAD` on a transcode URL must never start ffmpeg.
 - Transactions take SQLite's write lock at once. Pass `sql.TxOptions{ReadOnly: true}` for ones that only read, or they wait for the writer.
+- A list and its total have to come from one read transaction, or a change in between makes them disagree.
 - SQLite allows one writer. Keep write transactions short, and never hold one while running ffprobe.
 - File names on Linux needn't be valid UTF-8, and `io/fs` rejects those that aren't. Use `os` functions for library paths, and `printable` before showing a name.
+- A rename is only safe from a power cut once both folders have been synced.
 - `fsnotify` isn't recursive and often misses changes on network mounts.
 - `http.Transport` keeps connecting after the request that wanted it is cancelled. Give the dialler its own time limit.
 - After `-ss`, ffmpeg copies packets from before that point too, so copied sound starts early. Give `-copypriorss 0`.
@@ -193,7 +200,7 @@ All of this is from the source of MiniDLNA or Gerbera §. No device has confirme
 ## Testing
 
 - Every bug found on a device gets a regression test built from its captured request.
-- Browser tests are in `web/e2e`, each with its own server and generated media. They also check accessibility, so call `checkAccessibility` on new screens. The controls over a film hide themselves, so use `pressControl` and `seek`.
+- Browser tests are in `web/e2e`, each with its own server and generated media. Tests share that media, so one that changes files needs a copy: use `addWritable`. They also check accessibility, so call `checkAccessibility` on new screens. The controls over a film hide themselves, so use `pressControl` and `seek`.
 - The controls over a film hide after 3 s, and a click on a hidden one waits. Use `pressControl` in browser tests.
 - Use `testing/synctest` for timers and expiry. No `time.Sleep` in tests.
 - Every `Renderer` implementation runs the shared contract tests in `internal/renderer/renderertest`.
@@ -213,7 +220,7 @@ All of this is from the source of MiniDLNA or Gerbera §. No device has confirme
 - Migrations are `internal/store/migrations/NNNN_name.sql`, numbered without gaps, and only go forward. Never edit one that has been released.
 - The web UI is in `web/`: React, TypeScript, Vite and plain CSS. Server data lives in the query cache (`data.ts`) and live events keep it fresh (`live.ts`). The player (`player/player.ts`) is outside React. In converted films the media element's clock starts at `offset`, so take times from the player's state, never from the element.
 - An answer and a live event can arrive in either order. Casts carry a `revision`, and the web UI keeps the newer.
-- Lists can be huge, so refer to them by API path and index, as `Queue` does, and never load a whole one.
+- Lists can be huge, so refer to them by API path and index, as `Queue` does, and never load a whole one. The rules for what plays next are in both `internal/session/queue.go` and `web/src/player/queue.ts`: change them together.
 - The web UI must work over plain HTTP on a LAN address, which browsers don't treat as secure: no service workers, `crypto.randomUUID` or clipboard. The content policy also forbids inline scripts, styles, workers and `data:` addresses. `blob:` works for media only.
 - Describe the product as "DLNA-compatible", never "DLNA certified".
 

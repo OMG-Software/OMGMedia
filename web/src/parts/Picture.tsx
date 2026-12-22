@@ -1,6 +1,7 @@
-import { CalendarDays, Clapperboard, Disc3, Folder, Image, Music, Tv, UserRound, type LucideIcon } from 'lucide-react';
+import { CalendarDays, Clapperboard, Disc3, Folder, Image, ListMusic, Music, Tv, UserRound, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
-import type { Container, ContainerKind, Item, MediaKind } from '../api';
+import type { Container, ContainerKind, Item, MediaKind, Playlist } from '../api';
+import { usePictureVersion } from './pictures';
 
 const icons: Record<ContainerKind | MediaKind, LucideIcon> = {
   folder: Folder,
@@ -15,12 +16,13 @@ const icons: Record<ContainerKind | MediaKind, LucideIcon> = {
   photo: Image,
 };
 
-/** An item's or container's picture, or an icon if it has none. */
-export function Picture({ of, size = 'small' }: { of: Item | Container; size?: 'thumbnail' | 'small' | 'medium' }) {
-  const isContainer = !['video', 'audio', 'photo'].includes(of.kind);
-  const source = `/api/v1/${isContainer ? 'containers' : 'items'}/${of.id}/artwork?size=${size}`;
+/** The picture of an item, a container or a playlist, or an icon if it has none. */
+export function Picture({ of, size = 'small' }: { of: Item | Container | Playlist; size?: 'thumbnail' | 'small' | 'medium' }) {
+  const kind = 'kind' in of ? of.kind : undefined;
+  const where = !kind ? 'playlists' : ['video', 'audio', 'photo'].includes(kind) ? 'items' : 'containers';
+  const source = `/api/v1/${where}/${of.id}/artwork?size=${size}${usePictureVersion()}`;
   const [broken, setBroken] = useState('');
-  const Icon = icons[of.kind];
+  const Icon = kind ? icons[kind] : ListMusic;
   return (
     <span className="picture">
       {broken === source ? (

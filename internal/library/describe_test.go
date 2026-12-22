@@ -55,7 +55,7 @@ func TestDescribeVideo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.file, func(t *testing.T) {
-			d := describe(media.Videos, tt.file, 0, &media.Info{Tags: map[string]string{"title": "Encoded by someone"}})
+			d := Describe(media.Videos, tt.file, 0, &media.Info{Tags: map[string]string{"title": "Encoded by someone"}}, nil)
 			if d.Title != tt.title || d.Year != tt.year || summary(d) != tt.groups {
 				t.Errorf("got %q, %d, %q", d.Title, d.Year, summary(d))
 			}
@@ -88,7 +88,7 @@ func TestDescribeMusic(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d := describe(media.Music, "01 file.flac", 0, &media.Info{Tags: tt.tags})
+			d := Describe(media.Music, "01 file.flac", 0, &media.Info{Tags: tt.tags}, nil)
 			if d.Title != tt.title || summary(d) != tt.groups {
 				t.Errorf("got %q, %q", d.Title, summary(d))
 			}
@@ -98,14 +98,14 @@ func TestDescribeMusic(t *testing.T) {
 
 func TestDescribePhoto(t *testing.T) {
 	taken := time.Date(2024, 7, 14, 18, 30, 5, 0, time.UTC)
-	d := describe(media.Photos, "IMG_1.jpg", 0, &media.Info{Taken: taken})
+	d := Describe(media.Photos, "IMG_1.jpg", 0, &media.Info{Taken: taken}, nil)
 	if want := fmt.Sprintf("year:2024 > month:July 2024 @%d", taken.Unix()); summary(d) != want {
 		t.Errorf("got %q, want %q", summary(d), want)
 	}
 
 	// Without EXIF, the file's date in local time decides the month.
 	modified := time.Date(2023, 12, 31, 23, 59, 0, 0, time.Local)
-	d = describe(media.Photos, "IMG_2.jpg", modified.UnixNano(), &media.Info{})
+	d = Describe(media.Photos, "IMG_2.jpg", modified.UnixNano(), &media.Info{}, nil)
 	if !strings.HasPrefix(summary(d), "year:2023 > month:December 2023") {
 		t.Errorf("got %q", summary(d))
 	}

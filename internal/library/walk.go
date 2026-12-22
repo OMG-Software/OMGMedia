@@ -41,9 +41,10 @@ func (l *listing) mayContain(file string) bool {
 	return false
 }
 
-// ignored reports names that are never media: hidden files, which include
+// Ignored reports names that are never media: hidden files, which include
 // the temporary files of rsync and browsers, and folders NAS systems create.
-func ignored(name string) bool {
+// Our own folder, with the trash, is also hidden.
+func Ignored(name string) bool {
 	switch name {
 	case "@eaDir", "#recycle", "$RECYCLE.BIN", "System Volume Information", "lost+found":
 		return true
@@ -77,7 +78,7 @@ func walk(ctx context.Context, root string, kind media.LibraryKind, enter func(d
 		var folders []string            // that hold subtitles
 		for _, e := range entries {
 			name := e.Name()
-			if ignored(name) {
+			if Ignored(name) {
 				continue
 			}
 			file := path.Join(dir, name)

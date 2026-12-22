@@ -98,6 +98,10 @@ func (s *Scanner) Scan(ctx context.Context, lib store.Library, enter func(dir st
 	if err != nil {
 		return sum, err
 	}
+	edits, err := s.Store.LibraryEdits(ctx, lib.ID)
+	if err != nil {
+		return sum, err
+	}
 	found, err := walk(ctx, lib.Root, lib.Kind, enter)
 	if ctx.Err() != nil {
 		return sum, ctx.Err()
@@ -170,7 +174,7 @@ func (s *Scanner) Scan(ctx context.Context, lib store.Library, enter func(dir st
 		file.Path, file.Size, file.ModTime, file.Sidecar, file.Subtitles = e.path, e.size, e.modTime, e.sidecar, e.subtitles
 		file.Fingerprint, file.ScanVersion = prints[e.path], scanVersion
 		if !sameContent {
-			toRead = append(toRead, job{file: file, isNew: f == nil})
+			toRead = append(toRead, job{file: file, isNew: f == nil, edits: edits[file.ItemID]})
 			continue
 		}
 		scanned := store.ScannedFile{File: file}
@@ -181,7 +185,7 @@ func (s *Scanner) Scan(ctx context.Context, lib store.Library, enter func(dir st
 				return sum, err
 			}
 			if info != nil {
-				scanned.Description = describe(lib.Kind, e.path, e.modTime, info)
+				scanned.Description = Describe(lib.Kind, e.path, e.modTime, info, edits[f.ItemID])
 			}
 		}
 		rec.Present = append(rec.Present, scanned)
@@ -233,10 +237,18 @@ func (s *Scanner) settle() time.Duration {
 	return settleTime
 }
 
+// NewFile returns what to save about a file that has just been read, as a scan
+// would. f says where it is and what its content is.
+func NewFile(lib store.Library, f store.File, info *media.Info, edits store.Edits) store.ScannedFile {
+	f.Error, f.ScanVersion = "", scanVersion
+	return store.ScannedFile{File: f, Info: info, Description: Describe(lib.Kind, f.Path, f.ModTime, info, edits)}
+}
+
 // job is a file to probe.
 type job struct {
 	file  store.File
 	isNew bool
+	edits store.Edits
 }
 
 // readAll probes files and saves them in batches. No transaction is open
@@ -261,7 +273,7 @@ func (s *Scanner) readAll(ctx context.Context, lib store.Library, jobs []job, su
 			if ctx.Err() != nil {
 				return
 			}
-			scanned, ok, err := s.read(ctx, lib, j.file)
+			scanned, ok, err := s.read(ctx, lib, j.file, j.edits)
 			select {
 			case results <- result{scanned, j.isNew, !ok, err}:
 			case <-ctx.Done():
@@ -314,7 +326,7 @@ func (s *Scanner) readAll(ctx context.Context, lib store.Library, jobs []job, su
 
 // read probes one file. It returns false if the file changed meanwhile, or
 // the problem may be temporary. It fails only if scanning can't go on.
-func (s *Scanner) read(ctx context.Context, lib store.Library, f store.File) (store.ScannedFile, bool, error) {
+func (s *Scanner) read(ctx context.Context, lib store.Library, f store.File, edits store.Edits) (store.ScannedFile, bool, error) {
 	full := filepath.Join(lib.Root, filepath.FromSlash(f.Path))
 	log := s.Log.With("library", lib.Name, "path", f.Path)
 	scanned := store.ScannedFile{File: f}
@@ -328,7 +340,7 @@ func (s *Scanner) read(ctx context.Context, lib store.Library, f store.File) (st
 	case err == nil:
 		scanned.Error = ""
 		scanned.Info = info
-		scanned.Description = describe(lib.Kind, f.Path, f.ModTime, info)
+		scanned.Description = Describe(lib.Kind, f.Path, f.ModTime, info, edits)
 		return scanned, true, nil
 	case ctx.Err() != nil:
 		return scanned, false, ctx.Err()
@@ -373,9 +385,14 @@ func fingerprint(path string, size int64) (string, error) {
 		return "", err
 	}
 	defer f.Close()
+	return Fingerprint(f, size)
+}
+
+// Fingerprint returns a value that identifies a file's content.
+func Fingerprint(f *os.File, size int64) (string, error) {
 	h := sha256.New()
 	fmt.Fprintln(h, size)
-	if _, err := io.CopyN(h, f, min(size, fingerprintBlock)); err != nil {
+	if _, err := io.CopyN(h, io.NewSectionReader(f, 0, size), min(size, fingerprintBlock)); err != nil {
 		return "", err
 	}
 	if size > fingerprintBlock {

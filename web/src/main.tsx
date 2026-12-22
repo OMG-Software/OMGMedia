@@ -8,10 +8,13 @@ import { ContainerPage } from './pages/ContainerPage';
 import { Home } from './pages/Home';
 import { ItemPage } from './pages/ItemPage';
 import { LibraryPage } from './pages/LibraryPage';
+import { PlaylistPage, Playlists } from './pages/Playlists';
 import { SearchPage } from './pages/SearchPage';
 import { Session } from './pages/Session';
 import { Settings } from './pages/Settings';
 import { Shell } from './pages/Shell';
+import { Trash } from './pages/Trash';
+import { UploadPage } from './pages/UploadPage';
 import { Crash, NotFound } from './parts/Message';
 import './styles.css';
 
@@ -31,6 +34,10 @@ const router = createBrowserRouter([
               { path: 'container/:id', element: <ContainerPage /> },
               { path: 'item/:id', element: <ItemPage /> },
               { path: 'search', element: <SearchPage /> },
+              { path: 'playlists', element: <Playlists /> },
+              { path: 'playlist/:id', element: <PlaylistPage /> },
+              { path: 'upload', element: <UploadPage /> },
+              { path: 'trash', element: <Trash /> },
               { path: 'settings', element: <Settings /> },
               { path: '*', element: <NotFound /> },
             ],

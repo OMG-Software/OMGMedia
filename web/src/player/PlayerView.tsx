@@ -56,11 +56,24 @@ function Film({ state }: { state: State }) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const item = state.item;
 
+  // While the mouse is over the controls, or a finger is on one, they stay.
+  // Hiding just as someone presses a button would lose the click.
+  const busy = useRef(false);
+
   const wake = useCallback(() => {
     setVisible(true);
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => setVisible(false), hideAfter);
+    const hide = () => {
+      if (busy.current) timer.current = setTimeout(hide, hideAfter);
+      else setVisible(false);
+    };
+    timer.current = setTimeout(hide, hideAfter);
   }, []);
+  const touch = (event: PointerEvent) => {
+    const control = (event.target as HTMLElement).closest('.film-top > .icon, .film-controls > *') !== null;
+    busy.current = control && (event.pointerType === 'mouse' || event.type === 'pointerdown');
+    if (event.pointerType === 'mouse' || control) wake();
+  };
 
   useEffect(() => {
     const element = box.current;
@@ -68,7 +81,7 @@ function Film({ state }: { state: State }) {
     const before = document.activeElement;
     element.prepend(player.media);
     element.focus();
-    timer.current = setTimeout(() => setVisible(false), hideAfter);
+    wake();
     const onChange = () => setFull(document.fullscreenElement === element);
     document.addEventListener('fullscreenchange', onChange);
     return () => {
@@ -78,7 +91,7 @@ function Film({ state }: { state: State }) {
       player.media.remove();
       if (before instanceof HTMLElement) before.focus({ preventScroll: true });
     };
-  }, []);
+  }, [wake]);
 
   const toggleFull = useCallback(() => {
     if (document.fullscreenElement) void document.exitFullscreen();
@@ -136,8 +149,14 @@ function Film({ state }: { state: State }) {
       aria-modal
       aria-label={item.title}
       tabIndex={-1}
-      onPointerMove={(e) => e.pointerType === 'mouse' && wake()}
-      onPointerUp={onPicture}
+      onPointerMove={(e) => e.pointerType === 'mouse' && touch(e)}
+      onPointerDown={touch}
+      onPointerUp={(e) => {
+        if (e.pointerType !== 'mouse') busy.current = false;
+        onPicture(e);
+      }}
+      onPointerCancel={() => (busy.current = false)}
+      onPointerLeave={() => (busy.current = false)}
       onFocus={wake}
       onDoubleClick={(e) => e.target === player.media && toggleFull()}
     >
@@ -159,14 +178,15 @@ function Film({ state }: { state: State }) {
           <Transport state={state} skips />
           <span className="spacer" />
           <Volume state={state} />
-          <SubtitleButton state={state} />
-          <ConversionButton item={item} decision={state.decision} quality={state.quality} />
+          {/* Those that appear late go on the left, or the rest would move from under a finger. */}
           <CastButton
             start={async (id) => {
               await player.handOver((position) => castTo(id, item, position, state.queue, player.chosenSubtitle()));
               if (player.current().item === item) void navigate(-1); // which closes it here
             }}
           />
+          <SubtitleButton state={state} />
+          <ConversionButton item={item} decision={state.decision} quality={state.quality} />
           <button type="button" className="icon" onClick={toggleFull} aria-label={full ? 'Leave full screen' : 'Full screen'}>
             {full ? <Minimize aria-hidden /> : <Maximize aria-hidden />}
           </button>

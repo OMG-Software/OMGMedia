@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { Item, MediaKind } from '../api';
 import type { Entry } from '../data';
-import { neighbours } from './queue';
+import { chosen, firstOf, neighbours } from './queue';
 
 const item = (id: number, kind: MediaKind = 'audio'): Item => ({ id, kind, library_id: 1, title: `Item ${id}` });
 const entry = (i: Item): Entry => ({ type: 'item', item: i });
@@ -33,4 +33,25 @@ test('crosses pages', async () => {
 test('finds an item that has moved', async () => {
   const entries = [5, 6, 7, 8].map((id) => entry(item(id)));
   expect(await ids(entries, item(7), 0)).toEqual([[6, 1], [8, 3]]);
+});
+
+test('looks for it on the pages either side, and takes the nearest', async () => {
+  const entries = Array.from({ length: 300 }, (_, i) => entry(item(i === 99 || i === 5 ? 1000 : i)));
+  expect(await ids(entries, item(1000), 100)).toEqual([[98, 98], [100, 100]]);
+});
+
+test('carries on with what followed an item that was taken out', async () => {
+  const entries = [5, 6, 8].map((id) => entry(item(id)));
+  expect(await ids(entries, item(7), 2)).toEqual([[6, 1], [8, 2]]);
+  expect(await ids(entries, item(9), 3)).toEqual([[8, 2], undefined]);
+});
+
+test('starts with the first that plays', async () => {
+  const entries = [folder, entry(item(1, 'photo')), entry(item(2, 'video'))];
+  expect((await firstOf('/x', list(entries)))?.queue).toEqual({ path: '/x', index: 2 });
+  expect(await firstOf('/x', list([folder]))).toBeUndefined();
+});
+
+test('knows which lists were chosen as a whole', () => {
+  expect(['/playlists/1/items', '/libraries/1/items?shuffle=3', '/libraries/1/items'].map((path) => chosen({ path, index: 0 }))).toEqual([true, true, false]);
 });

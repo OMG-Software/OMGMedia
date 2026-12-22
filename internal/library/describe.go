@@ -14,21 +14,30 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/store"
 )
 
-// describe works out an item's title, details and groups from its file's
-// tags, name and place. file is relative to the library.
-func describe(lib media.LibraryKind, file string, modTime int64, info *media.Info) *store.Description {
+// Describe works out an item's title, details and groups from its file's tags,
+// name and place, and from what users have changed. file is relative to the
+// library.
+func Describe(lib media.LibraryKind, file string, modTime int64, info *media.Info, edits store.Edits) *store.Description {
 	d := &store.Description{Item: store.Item{Kind: media.KindOf(file), Duration: info.Duration}}
 	d.Title = strings.TrimSuffix(path.Base(file), path.Ext(file))
+	read, sort := describeVideo, groupVideo
 	switch {
 	case lib == media.Photos:
-		describePhoto(d, modTime, info)
+		read = func(d *store.Description, _ string) { describePhoto(d, modTime, info) }
+		sort = groupPhoto
 	case d.Kind == media.Audio:
-		describeMusic(d, file, info.Tags)
-	default:
-		describeVideo(d, file)
+		read = func(d *store.Description, _ string) { describeMusic(d, info.Tags) }
+		sort = groupMusic
+	}
+	read(d, file)
+	for _, f := range fieldsOf(lib, d.Kind) {
+		if value, ok := edits[f.Name]; ok {
+			_ = f.set(&d.Item, value) // it was checked when it was saved
+		}
 	}
 	d.Title = printable(d.Title)
 	d.SortTitle = sortKey(d.Title)
+	sort(d)
 	groupByFolder(d, file)
 	return d
 }
@@ -61,6 +70,9 @@ func describePhoto(d *store.Description, modTime int64, info *media.Info) {
 	if d.Taken.IsZero() {
 		d.Taken = probe.WallClock(time.Unix(0, modTime))
 	}
+}
+
+func groupPhoto(d *store.Description) {
 	d.Year = d.Taken.Year()
 	month := d.Taken.Format("2006-01")
 	group(d, int(d.Taken.Unix()),
@@ -70,7 +82,7 @@ func describePhoto(d *store.Description, modTime int64, info *media.Info) {
 
 const variousArtists = "Various Artists"
 
-func describeMusic(d *store.Description, file string, tags map[string]string) {
+func describeMusic(d *store.Description, tags map[string]string) {
 	d.Title = cmp.Or(tags["title"], d.Title)
 	d.Artist = tags["artist"]
 	d.AlbumArtist = cmp.Or(tags["album_artist"], tags["albumartist"], tags["album artist"])
@@ -81,7 +93,9 @@ func describeMusic(d *store.Description, file string, tags map[string]string) {
 	if d.AlbumArtist == "" && tags["compilation"] == "1" {
 		d.AlbumArtist = variousArtists
 	}
+}
 
+func groupMusic(d *store.Description) {
 	artist := cmp.Or(d.AlbumArtist, d.Artist)
 	if artist == "" {
 		return // still found through its folder
@@ -144,14 +158,21 @@ func describeVideo(d *store.Description, file string) {
 	}
 	d.Series, d.Season, d.Episode = printable(seriesName), &season, &episode
 
-	seasonTitle := "Season " + strconv.Itoa(season)
-	if season == 0 {
+	d.Title = cmp.Or(spaced(name[m[1]:]), "Episode "+strconv.Itoa(episode))
+}
+
+func groupVideo(d *store.Description) {
+	if d.Series == "" || d.Season == nil || d.Episode == nil {
+		d.Series, d.Season, d.Episode = "", nil, nil // one is no use without the others
+		return
+	}
+	seasonTitle := "Season " + strconv.Itoa(*d.Season)
+	if *d.Season == 0 {
 		seasonTitle = "Specials"
 	}
-	d.Title = cmp.Or(spaced(name[m[1]:]), "Episode "+strconv.Itoa(episode))
-	key := groupKey(seriesName)
-	group(d, episode, ref(store.Series, key, seriesName, 0),
-		ref(store.Season, key+"/"+strconv.Itoa(season), seasonTitle, season))
+	key := groupKey(d.Series)
+	group(d, *d.Episode, ref(store.Series, key, d.Series, 0),
+		ref(store.Season, key+"/"+strconv.Itoa(*d.Season), seasonTitle, *d.Season))
 }
 
 // folderAbove returns the name of the folder holding file, or "" at the top.

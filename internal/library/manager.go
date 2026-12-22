@@ -36,6 +36,9 @@ type Manager struct {
 	Interval time.Duration // between regular scans
 	// Changed is called when a library's status changes. It must not block.
 	Changed func(Status)
+	// Prepare is called before each scan, when nothing else is changing the
+	// library's files. It may be nil.
+	Prepare func(context.Context, store.Library)
 
 	turn chan struct{} // held while scanning, one at a time, as scans compete for disks
 	wg   sync.WaitGroup
@@ -44,6 +47,18 @@ type Manager struct {
 	ctx     context.Context // nil until Run
 	stopped bool
 	keepers map[int64]*keeper
+	locks   map[int64]*lock
+}
+
+// lock makes scans of a library and changes to its files take turns. A scan
+// that ran at the same time as a change could undo what's known about it, as
+// it goes by what the database said at the start.
+type lock struct {
+	held chan struct{}
+	// These need the manager's mu. interrupt stops the scan that holds the
+	// lock, and is nil if there's none.
+	interrupt context.CancelFunc
+	waiting   int // changes that want the lock, or have it
 }
 
 // Status says what is happening with a library.
@@ -135,6 +150,79 @@ func (m *Manager) Scan(id int64) bool {
 	return true
 }
 
+func (m *Manager) lockOf(id int64) *lock {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.locks == nil {
+		m.locks = map[int64]*lock{}
+	}
+	if m.locks[id] == nil {
+		m.locks[id] = &lock{held: make(chan struct{}, 1)}
+	}
+	return m.locks[id]
+}
+
+// Exclusive runs f while nothing else changes a library, and no scan of it is
+// under way. It doesn't wait for a scan, which can take hours: it stops it,
+// and the scan soon carries on from where it was.
+func (m *Manager) Exclusive(ctx context.Context, id int64, f func() error) error {
+	l := m.lockOf(id)
+	m.mu.Lock()
+	l.waiting++
+	if l.interrupt != nil {
+		l.interrupt()
+	}
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		l.waiting--
+	}()
+	select {
+	case l.held <- struct{}{}:
+		defer func() { <-l.held }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return f()
+}
+
+// scan scans a library once. interrupted means that it made way for a change,
+// so there's still something to do.
+func (m *Manager) scan(ctx context.Context, lib store.Library, enter func(string)) (sum Summary, interrupted bool, err error) {
+	l := m.lockOf(lib.ID)
+	select {
+	case l.held <- struct{}{}:
+		defer func() { <-l.held }()
+	case <-ctx.Done():
+		return sum, false, ctx.Err()
+	}
+	scanning, stop := context.WithCancel(ctx)
+	defer stop()
+	m.mu.Lock()
+	busy := l.waiting > 0
+	if !busy {
+		l.interrupt = stop
+	}
+	m.mu.Unlock()
+	if busy {
+		return sum, true, nil
+	}
+	defer func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		l.interrupt = nil
+	}()
+	if m.Prepare != nil {
+		m.Prepare(scanning, lib)
+	}
+	sum, err = m.Scanner.Scan(scanning, lib, enter)
+	if scanning.Err() != nil && ctx.Err() == nil && err != nil {
+		return sum, true, nil
+	}
+	return sum, false, err
+}
+
 // Status returns the status of every library, by ID.
 func (m *Manager) Status() []Status {
 	m.mu.Lock()
@@ -171,10 +259,17 @@ func (m *Manager) keep(ctx context.Context, lib store.Library, k *keeper) {
 		}
 		start := time.Now()
 		m.update(k, func(s *Status) { s.Scanning = true })
-		sum, err := m.Scanner.Scan(ctx, lib, w.add)
+		sum, interrupted, err := m.scan(ctx, lib, w.add)
 		<-m.turn
 		if ctx.Err() != nil {
 			return
+		}
+		if interrupted {
+			m.update(k, func(s *Status) { s.Scanning = false })
+			if wait(ctx, nil, k.rescan, quietTime) != nil {
+				return
+			}
+			continue
 		}
 		m.update(k, func(s *Status) {
 			s.Scanning, s.LastScan, s.Failed, s.Unavailable = false, time.Now(), err != nil, sum.Unavailable
@@ -298,7 +393,7 @@ func (w *watch) listen(events <-chan fsnotify.Event, errs <-chan error) {
 				events = nil
 				continue
 			}
-			if e.Op == fsnotify.Chmod || ignored(filepath.Base(e.Name)) {
+			if e.Op == fsnotify.Chmod || Ignored(filepath.Base(e.Name)) {
 				continue
 			}
 		case err, ok := <-errs:

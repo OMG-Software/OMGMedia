@@ -25,17 +25,18 @@ type Library struct {
 	Name        string
 	Kind        media.LibraryKind
 	Root        string // absolute
-	Writable    bool
+	Writable    bool   // whether we may change the files, which an admin has to choose
 	DLNAVisible bool
+	Marker      string // the file that shows that it's the right folder; see the manage package
 }
 
 // AddLibrary saves a new library and returns it with its ID.
 func (s *Store) AddLibrary(ctx context.Context, l Library) (Library, error) {
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx,
-			`INSERT INTO libraries (name, kind, root, writable, dlna_visible) VALUES (?, ?, ?, ?, ?)
+			`INSERT INTO libraries (name, kind, root, writable, dlna_visible, marker) VALUES (?, ?, ?, ?, ?, ?)
 			 ON CONFLICT DO NOTHING RETURNING id`,
-			l.Name, l.Kind, l.Root, l.Writable, l.DLNAVisible).Scan(&l.ID)
+			l.Name, l.Kind, l.Root, l.Writable, l.DLNAVisible, l.Marker).Scan(&l.ID)
 		if err != nil {
 			return err
 		}
@@ -52,10 +53,10 @@ func (s *Store) Libraries(ctx context.Context) ([]Library, error) {
 	return query(ctx, s.db, scanLibrary, `SELECT `+libraryColumns+` FROM libraries ORDER BY id`)
 }
 
-const libraryColumns = `id, name, kind, root, writable, dlna_visible`
+const libraryColumns = `id, name, kind, root, writable, dlna_visible, marker`
 
 func scanLibrary(rows *sql.Rows, l *Library) error {
-	return rows.Scan(&l.ID, &l.Name, &l.Kind, &l.Root, &l.Writable, &l.DLNAVisible)
+	return rows.Scan(&l.ID, &l.Name, &l.Kind, &l.Root, &l.Writable, &l.DLNAVisible, &l.Marker)
 }
 
 // Library returns one library.
@@ -77,15 +78,29 @@ func (s *Store) UpdateLibrary(ctx context.Context, l Library) error {
 	})
 }
 
+// SetWritable says whether we may change a library's files. It's apart from
+// UpdateLibrary so that renaming a library can't also bring back an older
+// answer to this. The manage package is what calls it, after preparing the
+// folder.
+func (s *Store) SetWritable(ctx context.Context, id int64, writable bool, marker string) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE libraries SET writable = ?, marker = ? WHERE id = ?`, writable, marker, id)
+		return err
+	})
+}
+
 // DeleteLibrary forgets a library and everything known about its files,
-// including watch state. The files themselves aren't touched. No scan of it
-// may be running.
+// including watch state. The files themselves aren't touched, not even those in
+// the trash. No scan of it may be running.
 func (s *Store) DeleteLibrary(ctx context.Context, id int64) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		if err := sharedChanged(ctx, tx, id); err != nil {
 			return err
 		}
 		for _, stmt := range []string{
+			`DELETE FROM changes WHERE library_id = ?`,
+			`DELETE FROM uploads WHERE library_id = ?`,
+			`DELETE FROM trash WHERE library_id = ?`,
 			`DELETE FROM items_fts WHERE rowid IN (SELECT id FROM items WHERE library_id = ?)`,
 			`DELETE FROM files WHERE library_id = ?`,
 			`DELETE FROM items WHERE library_id = ?`,
@@ -96,7 +111,7 @@ func (s *Store) DeleteLibrary(ctx context.Context, id int64) error {
 				return err
 			}
 		}
-		return nil
+		return dropPictures(ctx, tx)
 	})
 }
 
@@ -111,7 +126,7 @@ type LibraryCounts struct {
 func (s *Store) Counts(ctx context.Context, libraryID int64) (c LibraryCounts, err error) {
 	err = s.db.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM visible_items WHERE library_id = ?1),
-		(SELECT count(*) FROM files WHERE library_id = ?1 AND missing_since IS NOT NULL),
+		(SELECT count(*) FROM files WHERE library_id = ?1 AND missing_since IS NOT NULL AND id NOT IN (SELECT file_id FROM trash)),
 		(SELECT count(*) FROM files WHERE library_id = ?1 AND missing_since IS NULL AND error != '')`,
 		libraryID).Scan(&c.Items, &c.Missing, &c.Unreadable)
 	return c, err
@@ -255,7 +270,7 @@ func (s *Store) Representatives(ctx context.Context, containerID int64) ([]int64
 	return representatives(ctx, s.db, "visible_items", containerID)
 }
 
-func representatives(ctx context.Context, db *sql.DB, view string, containerID int64) ([]int64, error) {
+func representatives(ctx context.Context, db querier, view string, containerID int64) ([]int64, error) {
 	const enough = 4
 	return query(ctx, db, func(rows *sql.Rows, id *int64) error { return rows.Scan(id) }, `
 		WITH RECURSIVE inside (inside_id) AS (
@@ -270,7 +285,10 @@ func representatives(ctx context.Context, db *sql.DB, view string, containerID i
 type Listing struct {
 	Containers []Container
 	Items      []Item
-	Total      int // of both, in the whole container
+	// Entries are the IDs of the places that a playlist's items have in it, as
+	// the same item can be there twice. In any other list there are none.
+	Entries []int64
+	Total   int // of both, in the whole container
 }
 
 // Browse returns a page of what is directly inside a container.
@@ -317,6 +335,61 @@ func (s *Store) Items(ctx context.Context, libraryID int64, p Page) ([]Item, int
 	return items, total, err
 }
 
+// ItemsInside returns the playable items in a container, at any depth, in the
+// order that browsing shows them: what's in the containers inside comes first.
+func (s *Store) ItemsInside(ctx context.Context, containerID int64, most int) (items []int64, err error) {
+	for p := (Page{Limit: 500}); ; p.Offset += p.Limit {
+		l, err := s.Browse(ctx, containerID, p)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range l.Containers {
+			if most <= len(items) {
+				break
+			}
+			inside, err := s.ItemsInside(ctx, c.ID, most-len(items))
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, inside...)
+		}
+		for _, i := range l.Items {
+			items = append(items, i.ID)
+		}
+		if len(items) >= most || p.Offset+p.Limit >= l.Total {
+			return items[:min(len(items), most)], nil
+		}
+	}
+}
+
+// ShuffledItems returns a library's playable items in the random but fixed
+// order that belongs to a seed.
+func (s *Store) ShuffledItems(ctx context.Context, libraryID, seed int64, p Page) (Listing, error) {
+	return s.shuffled(ctx, `i.library_id = ?`, libraryID, seed, p)
+}
+
+// ShuffledContainer returns the playable items in a container, at any depth,
+// in the order that belongs to a seed.
+func (s *Store) ShuffledContainer(ctx context.Context, containerID, seed int64, p Page) (Listing, error) {
+	if _, err := s.Container(ctx, containerID); err != nil {
+		return Listing{}, err
+	}
+	return s.shuffled(ctx, `i.id IN (
+		WITH RECURSIVE inside (inside_id) AS (
+			SELECT ? UNION ALL SELECT id FROM containers JOIN inside ON parent_id = inside_id)
+		SELECT item_id FROM container_items JOIN inside ON inside_id = container_id)`, containerID, seed, p)
+}
+
+func (s *Store) shuffled(ctx context.Context, where string, id, seed int64, p Page) (l Listing, err error) {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM visible_items i WHERE `+where, id).Scan(&l.Total); err != nil {
+		return l, err
+	}
+	limit, offset := p.args()
+	l.Items, err = query(ctx, s.db, scanItem, `SELECT `+itemColumns+` FROM visible_items i WHERE `+where+`
+		ORDER BY shuffle(?, i.id), i.id LIMIT ? OFFSET ?`, id, seed, limit, offset)
+	return l, err
+}
+
 // usedContainers finds a library's containers that hold a playable item, at
 // any depth. It takes the library's ID.
 const usedContainers = `
@@ -361,12 +434,17 @@ func (s *Store) ItemFile(ctx context.Context, itemID int64) (File, *media.Info, 
 	return f, info, err
 }
 
+// File returns a file by its ID, whether or not it's there.
+func (s *Store) File(ctx context.Context, id int64) (File, error) {
+	return one(query(ctx, s.db, scanFile, `SELECT `+fileColumns+` FROM files WHERE id = ?`, id))
+}
+
 // FileInfo returns what probing a file found, or nil if it was unreadable.
 func (s *Store) FileInfo(ctx context.Context, fileID int64) (*media.Info, error) {
 	return fileInfo(ctx, s.db, fileID)
 }
 
-func fileInfo(ctx context.Context, db *sql.DB, fileID int64) (*media.Info, error) {
+func fileInfo(ctx context.Context, db reader, fileID int64) (*media.Info, error) {
 	var data sql.NullString
 	if err := db.QueryRowContext(ctx, `SELECT info FROM files WHERE id = ?`, fileID).Scan(&data); err != nil || !data.Valid {
 		return nil, err
@@ -419,6 +497,12 @@ func matchExpression(text string) string {
 // querier is a database or a transaction.
 type querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// reader is a database, or a transaction.
+type reader interface {
+	querier
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // query runs a statement and scans every row.
