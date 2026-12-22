@@ -294,7 +294,7 @@ func TestAwkwardDevices(t *testing.T) {
 			}
 		}},
 		"won't say what it can play": {fakerenderer.Behaviour{Refuse: map[string]int{"GetProtocolInfo": 501}}, func(h *home, r renderer.Renderer) {
-			if caps, err := r.Capabilities(h.Context()); err != nil || caps.Containers[0].Name != playback.Any {
+			if caps, err := r.Capabilities(h.Context()); err != nil || caps.Photos[0] != playback.Any {
 				h.Errorf("got %+v, %v", caps, err)
 			}
 		}},
@@ -404,13 +404,16 @@ func TestCapabilities(t *testing.T) {
 	h264 := &media.Info{Format: "mov,mp4,m4a,3gp,3g2,mj2", Streams: []media.Stream{{Type: media.VideoStream, Codec: "h264"}, {Type: media.AudioStream, Codec: "aac"}}}
 	hevc := &media.Info{Format: "matroska,webm", Streams: []media.Stream{{Type: media.VideoStream, Codec: "hevc", HDR: media.HDR10}, {Type: media.AudioStream, Codec: "dts"}}}
 	mpeg := &media.Info{Format: "mpegts", Streams: []media.Stream{{Type: media.VideoStream, Codec: "mpeg2video"}}}
+	quiet := &media.Info{Format: "matroska,webm", Streams: []media.Stream{{Type: media.VideoStream, Codec: "hevc", HDR: media.HDR10}, {Type: media.AudioStream, Codec: "ac3"}}}
 	flac := &media.Info{Format: "flac", Streams: []media.Stream{{Type: media.AudioStream, Codec: "flac"}}}
 	song := &media.Info{Format: "mov,mp4,m4a,3gp,3g2,mj2", Streams: []media.Stream{{Type: media.AudioStream, Codec: "aac"}}}
 	jpeg := &media.Info{Format: "jpeg_pipe"}
+	// What a TV does with sound that it doesn't know can't be seen from here, so
+	// dts.mkv isn't on any of these lists.
 	files := []struct {
 		name string
 		info *media.Info
-	}{{"h264.mp4", h264}, {"hevc.mkv", hevc}, {"mpeg.ts", mpeg}, {"a.flac", flac}, {"a.m4a", song}, {"a.jpg", jpeg}}
+	}{{"h264.mp4", h264}, {"hevc.mkv", quiet}, {"dts.mkv", hevc}, {"mpeg.ts", mpeg}, {"a.flac", flac}, {"a.m4a", song}, {"a.jpg", jpeg}}
 	const get = "http-get:*:"
 	for name, tt := range map[string]struct{ list, plays string }{
 		"nothing said":     {"", "h264.mp4 hevc.mkv mpeg.ts a.flac a.m4a a.jpg"},
@@ -427,7 +430,7 @@ func TestCapabilities(t *testing.T) {
 		caps := capabilities(upnp.ParseFormats(tt.list))
 		var plays []string
 		for _, f := range files {
-			d := playback.Decide(playback.Media{Kind: media.KindOf(f.name), Container: media.Container(f.name, f.info), Info: f.info}, caps)
+			d := playback.Decide(playback.Media{Kind: media.KindOf(f.name), Container: media.Container(f.name, f.info), Info: f.info}, caps, playback.Preferences{})
 			if d.Method == playback.Direct {
 				plays = append(plays, f.name)
 			} else if len(d.Reasons) == 0 {

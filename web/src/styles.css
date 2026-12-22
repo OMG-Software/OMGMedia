@@ -135,6 +135,15 @@ input:not([type='range'], [type='radio'], [type='checkbox']) {
   border-radius: var(--radius);
   background: var(--raised);
 }
+select {
+  font: inherit;
+  color: inherit;
+  min-height: 42px;
+  padding: 0 0.6em;
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
 input::placeholder {
   color: var(--quiet);
   opacity: 1;
@@ -191,7 +200,9 @@ form:not([role='search']) {
   display: grid;
   gap: 18px;
 }
-form .field {
+form .field,
+.stack .field,
+.remote .field {
   display: grid;
   gap: 4px;
 }
@@ -665,6 +676,23 @@ main {
   font-size: 0.85rem;
 }
 
+.stack {
+  display: grid;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+.field select {
+  justify-self: start;
+}
+.explanation ul {
+  margin: 6px 0;
+  padding-left: 1.2em;
+  list-style: disc;
+}
+.explanation p:last-child {
+  color: var(--quiet);
+}
+
 /* Playing */
 
 .film,
@@ -911,6 +939,9 @@ button.bar-title {
   .bar > :is(.position, .problems, .bar-problem) {
     grid-column: 1 / -1;
     grid-row: 2;
+  }
+  .bar > .buttons .icon {
+    width: 38px; /* or there's no room for the title */
   }
   .film .volume input,
   .bar > .buttons .volume {

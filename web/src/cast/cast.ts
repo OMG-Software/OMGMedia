@@ -2,7 +2,7 @@
 // carries on when this page is closed, and every browser sees the same.
 
 import { queryOptions } from '@tanstack/react-query';
-import { call, type Cast, type CastEnd, type Item, type Renderers } from '../api';
+import { call, type Cast, type CastEnd, type Item, type Quality, type Renderers } from '../api';
 import { client } from '../data';
 import type { Queue } from '../player/queue';
 
@@ -66,6 +66,11 @@ export async function command(id: string, what: Command): Promise<Cast> {
     client.setQueryData(castsQuery.queryKey, (all) => all?.map((c) => (c.id === id ? newer(c, cast) : c)));
   }
   return cast;
+}
+
+/** Chooses the most to send to a device. The server remembers it, for everyone. */
+export function setQuality(rendererID: string, quality: Quality): Promise<void> {
+  return call('PATCH', `/renderers/${rendererID}`, { quality });
 }
 
 /** Why something is no longer playing, if that isn't obvious. */

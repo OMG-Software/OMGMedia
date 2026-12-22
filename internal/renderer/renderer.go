@@ -71,6 +71,10 @@ type Playable struct {
 	Size     int64
 	Info     *media.Info
 	Duration time.Duration
+	// Plan is what we make of the file, and Start the place in it where that
+	// begins. Without a plan, it's the file as it is.
+	Plan  *playback.Decision
+	Start time.Duration
 
 	Title       string
 	Artist      string

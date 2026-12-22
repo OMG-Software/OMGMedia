@@ -2,8 +2,10 @@ package upnp
 
 import (
 	"strings"
+	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/media"
+	"github.com/OMG-Software/OMGMedia/internal/playback"
 )
 
 // Class returns the UPnP class of an item.
@@ -38,6 +40,29 @@ func Original(name string, info *media.Info) ProtocolInfo {
 	return ProtocolInfo{
 		MIMEType: media.MIMEType(name), Profile: profile(name, info), Seek: SeekBytes, Image: media.KindOf(name) == media.Photo,
 	}
+}
+
+// ConvertedResource describes what we make of a file as it's played from url,
+// from some point on. Nobody knows its size beforehand.
+func ConvertedResource(url string, plan playback.Decision, length time.Duration) Resource {
+	r := Resource{URL: url, ProtocolInfo: Converted(plan), Duration: length}
+	if v := plan.Video; v != nil {
+		r.Width, r.Height = v.Width, v.Height
+		r.BitRate = v.BitRate
+	}
+	if a := plan.Audio; a != nil {
+		r.Channels, r.SampleRate = a.Channels, a.SampleRate
+		if plan.Video == nil || r.BitRate > 0 {
+			r.BitRate += a.BitRate
+		}
+	}
+	return r
+}
+
+// Converted describes what we make of a file as it's played. It has no profile,
+// as ffmpeg doesn't promise to keep to one.
+func Converted(plan playback.Decision) ProtocolInfo {
+	return ProtocolInfo{MIMEType: media.MIMEType("a" + media.Extension(plan.Container)), Seek: SeekTime, Converted: true}
 }
 
 // Profiles lists every media profile that we ever claim.

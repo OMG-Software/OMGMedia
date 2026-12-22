@@ -14,7 +14,23 @@ const (
 	WebM     = "webm"
 	MPEGTS   = "mpegts"
 	Ogg      = "ogg"
+	MP3      = "mp3"
+	ADTS     = "aac" // AAC on its own
+	// HLS is a stream in short pieces, as browsers want it. No file is one,
+	// but films are converted to it.
+	HLS = "hls"
 )
+
+// Extension returns what the names of files in a container that we can make end
+// with.
+func Extension(container string) string {
+	switch container {
+	case MPEGTS:
+		return ".ts"
+	default:
+		return "." + container
+	}
+}
 
 // containers maps ffprobe's names to ours, where they differ.
 var containers = map[string]string{

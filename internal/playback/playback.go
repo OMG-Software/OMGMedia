@@ -66,9 +66,66 @@ var Browser = Capabilities{
 		{Name: "flac", Audio: []string{"flac"}},
 		{Name: "aac", Audio: []string{"aac"}},
 		{Name: "wav", Audio: []string{"pcm_s16le"}},
+		{Name: media.HLS, Video: []string{"h264"}, Audio: []string{"aac"}},
 	},
 	Video:  map[string]VideoLimits{"h264": {BitDepth: 8}, "vp9": {BitDepth: 8}},
 	Photos: []string{"jpeg", "png", "gif", "webp", "bmp"},
+}
+
+// TV is what nearly every TV or player that uses DLNA can play. It's used for
+// devices that say little about themselves, so it leaves out whatever only
+// some can play, such as HEVC, HDR and DTS.
+var TV = Capabilities{
+	Containers: []ContainerSupport{
+		{Name: media.MP4, Video: []string{"h264", "mpeg4"}, Audio: []string{"aac", "mp3", "ac3"}},
+		{Name: media.MPEGTS, Video: []string{"h264", "mpeg2video"}, Audio: []string{"aac", "ac3", "mp3", "mp2"}},
+		{Name: media.Matroska, Video: []string{"h264"}, Audio: []string{"aac", "ac3", "mp3"}},
+		{Name: "mpeg", Video: []string{"mpeg2video", "mpeg1video"}, Audio: []string{"mp2", "ac3", "mp3"}},
+		{Name: "avi", Video: []string{"mpeg4", "h264"}, Audio: []string{"mp3", "ac3"}},
+		{Name: media.MP3, Audio: []string{"mp3"}},
+		{Name: media.ADTS, Audio: []string{"aac"}},
+		{Name: "wav", Audio: []string{"pcm_s16le"}},
+		{Name: "flac", Audio: []string{"flac"}},
+	},
+	Video:  map[string]VideoLimits{"h264": {Width: 1920, Height: 1080, BitDepth: 8, Level: 42}},
+	Photos: []string{"jpeg"},
+}
+
+// Preferences say what else matters, besides what the device can play.
+type Preferences struct {
+	// Outputs are the containers that something can be converted to for this
+	// device, best first. With none, nothing is converted.
+	Outputs []string
+	// Quality is the most that someone wants.
+	Quality Quality
+	// Failed means that the device couldn't play the original, whatever it
+	// says about itself. It's sent something that nearly any device can play.
+	Failed bool
+}
+
+// Quality limits the picture, and how much has to be sent. The zero value
+// doesn't.
+type Quality struct {
+	Name    string
+	Height  int   // of a picture that's wider than it's high
+	BitRate int64 // bits a second
+}
+
+// Qualities are the limits to choose from.
+var Qualities = []Quality{
+	{"1080p", 1080, 10_000_000}, {"720p", 720, 5_000_000}, {"480p", 480, 2_000_000}, {"360p", 360, 800_000},
+}
+
+// QualityNamed finds a quality. An empty name means no limit.
+func QualityNamed(name string) (Quality, bool) {
+	if name == "" {
+		return Quality{}, true
+	}
+	i := slices.IndexFunc(Qualities, func(q Quality) bool { return q.Name == name })
+	if i < 0 {
+		return Quality{}, false
+	}
+	return Qualities[i], true
 }
 
 // Method is how an item is sent.
@@ -77,6 +134,10 @@ type Method string
 const (
 	// Direct sends the file as it is.
 	Direct Method = "direct"
+	// Remux puts the same picture and sound in another container.
+	Remux Method = "remux"
+	// Transcode converts the picture, the sound or both.
+	Transcode Method = "transcode"
 	// None means it can't be played on this device.
 	None Method = "none"
 )
@@ -86,15 +147,276 @@ type Decision struct {
 	Method Method
 	// Reasons explain, to a person, why the file can't be sent as it is.
 	Reasons []string
+
+	// The rest is for Remux and Transcode.
+	Container string
+	// Video and Audio are nil if there's no such track.
+	Video, Audio *Track
 }
 
-// Decide picks how a device with these capabilities should be sent m.
-func Decide(m Media, caps Capabilities) Decision {
+// Track is what to do with one track.
+type Track struct {
+	Index int // ffmpeg's number for it
+	// Copy leaves it as it is. Then the rest doesn't matter.
+	Copy    bool
+	Codec   string // of the result, either way
+	BitRate int64  // the most, in bits a second
+
+	// Video. The size is that of the result, the right way up.
+	Width, Height int
+	FrameRate     float64 // 0 to leave it alone
+	ToneMap       bool    // from HDR to normal
+
+	// Audio.
+	Channels   int
+	SampleRate int // 0 to leave it alone
+}
+
+// holds lists what we can put in each container that we make. It's shorter
+// than what each can hold in theory.
+var holds = map[string]ContainerSupport{
+	// Apple's rules for HLS in fragmented MP4, and what browsers add to them.
+	media.HLS:      {Video: []string{"h264", "hevc", "av1", "vp9"}, Audio: []string{"aac", "ac3", "eac3", "mp3", "flac", "opus"}},
+	media.MPEGTS:   {Video: []string{"h264", "hevc", "mpeg2video"}, Audio: []string{"aac", "ac3", "eac3", "mp3", "mp2", "dts"}},
+	media.Matroska: {Video: []string{"h264", "hevc", "av1", "vp8", "vp9", "mpeg2video", "mpeg4"}, Audio: []string{"aac", "ac3", "eac3", "mp3", "mp2", "dts", "truehd", "flac", "opus", "vorbis"}},
+	media.MP4:      {Video: []string{"h264", "hevc", "av1", "mpeg4"}, Audio: []string{"aac", "ac3", "eac3", "mp3"}},
+	media.MP3:      {Audio: []string{"mp3"}},
+	media.ADTS:     {Audio: []string{"aac"}},
+}
+
+// safest are the codecs for a device that failed to play the original.
+var safest = []string{"h264", "aac", "mp3", "ac3"}
+
+// Decide picks how a device with these capabilities should be sent m. It
+// prefers the original, then a new container, then converting only the sound,
+// and only then converting the picture. A track that the device can play is
+// never converted.
+func Decide(m Media, caps Capabilities, prefs Preferences) Decision {
 	reasons := direct(m, caps)
-	if len(reasons) == 0 {
+	if video, ok := first(m.Info, media.VideoStream); ok && m.Kind == media.Video && exceeds(video, m.Info, prefs.Quality) {
+		reasons = append(reasons, "you chose at most "+prefs.Quality.Name)
+	}
+	if len(reasons) == 0 && !prefs.Failed {
 		return Decision{Method: Direct}
 	}
-	return Decision{Method: None, Reasons: reasons}
+	if prefs.Failed {
+		reasons = append([]string{"the original didn't play"}, reasons...)
+	}
+	if m.Kind == media.Photo || len(prefs.Outputs) == 0 {
+		return Decision{Method: None, Reasons: reasons}
+	}
+	var best Decision
+	least := -1
+	for _, output := range prefs.Outputs {
+		if d, cost := convert(m, caps, prefs, output); cost >= 0 && (least < 0 || cost < least) {
+			best, least = d, cost
+		}
+	}
+	if least < 0 {
+		return Decision{Method: None, Reasons: append(reasons, "it can't be converted to anything that would play")}
+	}
+	best.Reasons = append(reasons, best.Reasons...)
+	return best
+}
+
+// convert works out how to put m in a container. The cost is how much it
+// loses, or -1 if it can't be done. The reasons are only those that direct
+// doesn't know of.
+func convert(m Media, caps Capabilities, prefs Preferences, output string) (Decision, int) {
+	if m.Kind == media.Audio && output != media.HLS && len(holds[output].Video) > 0 {
+		return Decision{}, -1 // a speaker wouldn't know what to do with it
+	}
+	d := Decision{Method: Remux, Container: output}
+	cost := 0
+	if v, ok := first(m.Info, media.VideoStream); ok && m.Kind == media.Video {
+		var reason string
+		if d.Video, reason = picture(v, m, caps, prefs, output); d.Video == nil {
+			return Decision{}, -1
+		}
+		if !d.Video.Copy {
+			d.Method = Transcode
+			cost += 100
+		}
+		if reason != "" {
+			d.Reasons = append(d.Reasons, reason)
+		}
+	}
+	if a, ok := first(m.Info, media.AudioStream); ok {
+		var reason string
+		if d.Audio, reason = sound(a, m, caps, prefs, output); d.Audio == nil {
+			return Decision{}, -1
+		}
+		if !d.Audio.Copy {
+			d.Method = Transcode
+			cost += 10
+			if d.Audio.Channels < a.Channels {
+				cost++
+			}
+		}
+		if reason != "" {
+			d.Reasons = append(d.Reasons, reason)
+		}
+	}
+	if d.Video == nil && d.Audio == nil {
+		return Decision{}, -1
+	}
+	return d, cost
+}
+
+// plays reports whether a codec works in a container.
+func (c Capabilities) plays(container string, t media.StreamType, codec string) bool {
+	for _, s := range c.Containers {
+		list := s.Video
+		if t == media.AudioStream {
+			list = s.Audio
+		}
+		if (container == Any || s.Name == container || s.Name == Any) && allows(list, codec) {
+			return true
+		}
+	}
+	return false
+}
+
+// opens reports whether a device plays anything from a container.
+func (c Capabilities) opens(container string) bool {
+	return slices.ContainsFunc(c.Containers, func(s ContainerSupport) bool { return s.Name == container || s.Name == Any })
+}
+
+// original reports whether a track can go in a container as it is, as far as
+// its codec is concerned. If not, and that isn't because of the codec itself,
+// it says why.
+func original(s media.Stream, container string, caps Capabilities, prefs Preferences, output string) (bool, string) {
+	if prefs.Failed && !slices.Contains(safest, s.Codec) {
+		return false, ""
+	}
+	kind, list := "video", holds[output].Video
+	if s.Type == media.AudioStream {
+		kind, list = "sound", holds[output].Audio
+	}
+	if slices.Contains(list, s.Codec) && caps.plays(output, s.Type, s.Codec) {
+		return true, ""
+	}
+	if !caps.plays(Any, s.Type, s.Codec) || (caps.opens(container) && !caps.plays(container, s.Type, s.Codec)) {
+		return false, "" // which has been said
+	}
+	return false, fmt.Sprintf("%s %s only plays from its own kind of file", codecName(s.Codec), kind)
+}
+
+const (
+	// No picture is converted to more than this. H.264 beyond it is too much
+	// for many devices to play, and for many servers to make.
+	mostLong, mostShort = 1920, 1080
+	mostFrames          = 60
+)
+
+// picture decides what to do with the video. It returns nil if it can't be
+// played in that container.
+func picture(v media.Stream, m Media, caps Capabilities, prefs Preferences, output string) (*Track, string) {
+	ok, reason := original(v, m.Container, caps, prefs, output)
+	switch {
+	case !ok:
+	case len(videoReasons(v, caps)) > 0 || exceeds(v, m.Info, prefs.Quality) || (prefs.Failed && len(videoReasons(v, TV)) > 0):
+		ok = false
+	case v.Rotation != 0:
+		// Most of what we make has no place to say which way up it goes.
+		ok, reason = false, "the picture has to be turned the right way up"
+	}
+	if ok {
+		return &Track{Index: v.Index, Copy: true, Codec: v.Codec, Width: v.Width, Height: v.Height, BitRate: v.BitRate}, ""
+	}
+	if !caps.plays(output, media.VideoStream, "h264") || !slices.Contains(holds[output].Video, "h264") || v.Width <= 0 || v.Height <= 0 {
+		return nil, ""
+	}
+
+	t := &Track{Index: v.Index, Codec: "h264", Width: v.Width, Height: v.Height, ToneMap: v.HDR != ""}
+	if v.Rotation%180 != 0 {
+		t.Width, t.Height = v.Height, v.Width
+	}
+	limits := caps.Video["h264"]
+	long, short := mostLong, mostShort
+	if limits.Width > 0 && limits.Height > 0 {
+		long, short = min(long, max(limits.Width, limits.Height)), min(short, min(limits.Width, limits.Height))
+	}
+	if h := prefs.Quality.Height; h > 0 {
+		short = min(short, h)
+		long = min(long, (h*16+8)/9)
+	}
+	scale := min(1, float64(long)/float64(max(t.Width, t.Height)), float64(short)/float64(min(t.Width, t.Height)))
+	even := func(n int) int { return max(2, int(float64(n)*scale/2+0.5)*2) } // as H.264 needs
+	t.Width, t.Height = even(t.Width), even(t.Height)
+
+	fastest := float64(mostFrames)
+	if limits.FrameRate > 0 {
+		fastest = min(fastest, limits.FrameRate)
+	}
+	if limits.Level > 0 && limits.Level < 42 {
+		fastest = min(fastest, 30)
+	}
+	if v.FrameRate > fastest {
+		t.FrameRate = v.FrameRate
+		for t.FrameRate > fastest {
+			t.FrameRate /= 2 // leaving out every other frame looks smoother than anything else
+		}
+	}
+
+	// Enough for each size to look good.
+	t.BitRate = 10_000_000
+	for _, q := range Qualities {
+		if min(t.Width, t.Height) <= q.Height {
+			t.BitRate = q.BitRate
+		}
+	}
+	if q := prefs.Quality.BitRate; q > 0 {
+		t.BitRate = min(t.BitRate, q)
+	}
+	return t, reason
+}
+
+// exceeds reports whether the video is more than someone wants.
+func exceeds(v media.Stream, info *media.Info, q Quality) bool {
+	if q.Height == 0 {
+		return false
+	}
+	// Some films are a few lines higher than their name says.
+	return min(v.Width, v.Height) > q.Height+16 || max(v.BitRate, info.BitRate) > q.BitRate*5/4
+}
+
+// sound decides what to do with the audio. It returns nil if it can't be
+// played in that container.
+func sound(a media.Stream, m Media, caps Capabilities, prefs Preferences, output string) (*Track, string) {
+	fits := func(codec string, channels int) bool {
+		limit := caps.Audio[codec].Channels
+		return limit == 0 || channels <= limit
+	}
+	ok, reason := original(a, m.Container, caps, prefs, output)
+	if ok && fits(a.Codec, a.Channels) && !(prefs.Failed && a.Channels > 2) {
+		return &Track{Index: a.Index, Copy: true, Codec: a.Codec, Channels: a.Channels, BitRate: a.BitRate}, ""
+	}
+	stereo := 2
+	if a.Channels == 1 {
+		stereo = 1
+	}
+	for _, choice := range []struct {
+		codec    string
+		channels int
+		bitRate  int64
+	}{{"ac3", 6, 640_000}, {"aac", stereo, 192_000}, {"mp3", stereo, 256_000}, {"ac3", stereo, 256_000}} {
+		if choice.channels == 6 && (a.Channels < 6 || prefs.Failed) {
+			continue
+		}
+		if !slices.Contains(holds[output].Audio, choice.codec) || !caps.plays(output, media.AudioStream, choice.codec) || !fits(choice.codec, choice.channels) {
+			continue
+		}
+		t := &Track{Index: a.Index, Codec: choice.codec, Channels: choice.channels, BitRate: choice.bitRate}
+		if m.Kind == media.Audio {
+			t.BitRate = max(t.BitRate, 256_000) // music deserves it
+		}
+		if a.SampleRate > 48_000 || (choice.codec == "ac3" && !slices.Contains([]int{32_000, 44_100, 48_000}, a.SampleRate)) {
+			t.SampleRate = 48_000
+		}
+		return t, reason
+	}
+	return nil, ""
 }
 
 // direct returns the reasons that m can't be played as it is.
@@ -107,37 +429,37 @@ func direct(m Media, caps Capabilities) []string {
 	}
 
 	var reasons []string
-	i := slices.IndexFunc(caps.Containers, func(c ContainerSupport) bool { return c.Name == m.Container || c.Name == Any })
-	if i < 0 {
-		reasons = append(reasons, fmt.Sprintf("%s files aren't supported", strings.ToUpper(m.Container)))
+	container := m.Container
+	if !caps.opens(container) {
+		reasons = append(reasons, fmt.Sprintf("%s files aren't supported", strings.ToUpper(container)))
+		// Report codec problems too, whatever the container, as they matter
+		// more: changing the container is cheap.
+		container = Any
 	}
-	// Report codec problems too, whatever the container, as they matter more:
-	// changing the container is cheap.
-	codecOK := func(t media.StreamType, codec string) bool {
-		for j, c := range caps.Containers {
-			list := c.Video
-			if t == media.AudioStream {
-				list = c.Audio
-			}
-			if (i < 0 || i == j) && allows(list, codec) {
-				return true
-			}
+	// unsupported says that a codec can't be played, if that's so.
+	unsupported := func(s media.Stream, what string) string {
+		if caps.plays(container, s.Type, s.Codec) {
+			return ""
 		}
-		return false
+		where := ""
+		if caps.plays(Any, s.Type, s.Codec) {
+			where = fmt.Sprintf(" in %s files", strings.ToUpper(container))
+		}
+		return fmt.Sprintf("%s %s isn't supported%s", codecName(s.Codec), what, where)
 	}
 
 	if m.Kind == media.Video {
 		if v, ok := first(m.Info, media.VideoStream); ok {
-			if !codecOK(media.VideoStream, v.Codec) {
-				reasons = append(reasons, fmt.Sprintf("%s video isn't supported", codecName(v.Codec)))
+			if why := unsupported(v, "video"); why != "" {
+				reasons = append(reasons, why)
 			} else {
 				reasons = append(reasons, videoReasons(v, caps)...)
 			}
 		}
 	}
 	if a, ok := first(m.Info, media.AudioStream); ok {
-		if !codecOK(media.AudioStream, a.Codec) {
-			reasons = append(reasons, fmt.Sprintf("%s sound isn't supported", codecName(a.Codec)))
+		if why := unsupported(a, "sound"); why != "" {
+			reasons = append(reasons, why)
 		} else if limit := caps.Audio[a.Codec].Channels; limit > 0 && a.Channels > limit {
 			reasons = append(reasons, fmt.Sprintf("%d sound channels are too many (at most %d)", a.Channels, limit))
 		}

@@ -5,13 +5,18 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"reflect"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/media"
+	"github.com/OMG-Software/OMGMedia/internal/mediaserver"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/stream"
+	"github.com/OMG-Software/OMGMedia/internal/transcode"
 )
 
 const (
@@ -38,6 +43,7 @@ const (
 	// session that ends without the device noticing.
 	tokenSlack = time.Hour
 
+	convertTime  = 30 * time.Second // for the first few seconds of something
 	goodbyeTime  = 10 * time.Second // for the last things to do
 	shutdownTime = 3 * time.Second
 	// drift is how far the position can be from where it was expected before
@@ -58,6 +64,7 @@ type cast struct {
 	mu      sync.Mutex
 	session Session
 	token   string
+	sent    mediaserver.Cast // what the token is for
 
 	// The rest is only for run.
 	told   Session // what others were last told
@@ -76,6 +83,11 @@ type loaded struct {
 	paused bool
 	given  bool // it couldn't be played, and we've given up
 	notice bool // the problem is about something else, so playing doesn't solve it
+
+	converted bool          // it isn't the original
+	start     time.Duration // the place in the item where what the device has starts
+	failed    bool          // it wouldn't play the original
+	again     bool          // it has to be loaded again before it goes on, at seek.to
 
 	position time.Duration // the last that the device gave while playing
 	when     time.Time     // it did; zero if it isn't moving
@@ -102,10 +114,11 @@ func (c *cast) snapshot() Session {
 	return c.session
 }
 
-func (c *cast) uses(token string) bool {
+// file returns what a token is for, if the device has it now.
+func (c *cast) file(token string) (mediaserver.Cast, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.token == token
+	return c.sent, c.token != "" && c.token == token
 }
 
 func (c *cast) change(f func(*Session)) {
@@ -129,7 +142,8 @@ func (c *cast) explain(err error) error {
 		return ErrReplaced
 	case cause != nil:
 		return ErrNotFound
-	case errors.Is(err, ErrNoNeighbour), errors.Is(err, store.ErrNotFound), errors.Is(err, ErrList):
+	case errors.Is(err, ErrNoNeighbour), errors.Is(err, store.ErrNotFound), errors.Is(err, ErrList),
+		errors.Is(err, transcode.ErrBusy), errors.Is(err, transcode.ErrStopped), errors.Is(err, transcode.ErrStopping), errors.Is(err, stream.ErrGone):
 		return err
 	}
 	if _, ok := errors.AsType[*UnsupportedError](err); ok {
@@ -217,16 +231,41 @@ func (c *cast) tell() {
 
 // load gives the device something to play. If the device can't play it, nothing
 // changes.
-func (c *cast) load(t track, at time.Duration, auto bool) error {
-	f, info, err := c.m.playable(c.ctx, t.item, c.caps)
+func (c *cast) load(t track, at time.Duration, auto bool) error { return c.loadAs(t, at, auto, false) }
+
+// loadAs is load for something that the device may already have failed to play.
+func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
+	quality, _ := playback.QualityNamed(c.snapshot().Quality)
+	f, info, plan, err := c.m.playable(c.ctx, t.item, c.caps, quality, failed)
+	if err != nil {
+		return err
+	}
+	lib, err := c.m.Store.Library(c.ctx, f.LibraryID)
 	if err != nil {
 		return err
 	}
 	if t.item.Duration > 0 && at >= t.item.Duration {
 		at = 0
 	}
+	sent := mediaserver.Cast{ID: c.id(), Device: c.snapshot().Renderer.Name, Item: t.item, Library: lib, File: f, Info: info}
+	if plan.Method != playback.Direct {
+		sent.Plan, sent.Start = &plan, at
+		// Start now, so that the device doesn't have to wait. From here on it
+		// can't go on with what it had, if that was converted as well.
+		ctx, cancel := context.WithTimeout(c.ctx, convertTime)
+		sent.Start, err = c.m.Convert(ctx, sent.Request())
+		cancel()
+		if err != nil {
+			err = explainConversion(t.item.Title, err)
+			if c.loaded.converted {
+				c.giveUp(err.Error())
+			}
+			return err
+		}
+		at = sent.Start
+	}
 	token := c.m.Signer.Sign(t.item.ID, time.Now().Add(t.item.Duration+tokenSlack))
-	file, picture, err := c.m.Address(c.r.Info().Addr, token, f.Path)
+	file, picture, err := c.m.Address(c.r.Info().Addr, token, sent.Name())
 	if err != nil {
 		return err
 	}
@@ -235,12 +274,17 @@ func (c *cast) load(t track, at time.Duration, auto bool) error {
 	}
 	c.save()
 
-	c.loaded = loaded{id: rand.Text(), at: time.Now(), auto: auto}
-	if at > 0 {
+	if c.loaded.converted && sent.Plan == nil {
+		c.m.Release(sent.Owner())
+	}
+
+	c.loaded = loaded{id: rand.Text(), at: time.Now(), auto: auto, converted: sent.Plan != nil, start: sent.Start, failed: failed}
+	if at > 0 && sent.Plan == nil {
 		c.loaded.seek = &seek{to: at}
 	}
 	c.change(func(s *Session) {
-		c.token = token
+		c.token, c.sent = token, sent
+		s.Method, s.Reasons = plan.Method, strings.Join(plan.Reasons, "\n")
 		s.Item, s.Queue, s.Previous, s.Next = t.item, t.place, false, false
 		s.Status, s.Position, s.At, s.Duration, s.Problem = renderer.Loading, at, time.Now(), t.item.Duration, ""
 	})
@@ -249,16 +293,78 @@ func (c *cast) load(t track, at time.Duration, auto bool) error {
 	err = c.r.Load(c.ctx, renderer.Playable{
 		ID: c.loaded.id, URL: file, Picture: picture, Kind: t.item.Kind, Name: f.Path, Size: f.Size, Info: info, Duration: t.item.Duration,
 		Title: t.item.Title, Artist: t.item.Artist, AlbumArtist: t.item.AlbumArtist, Album: t.item.Album, Track: t.item.Track,
+		Plan: sent.Plan, Start: sent.Start,
 	})
 	if err == nil {
 		err = c.r.Play(c.ctx)
 	}
 	if err != nil {
+		if renderer.Refused(err) && c.canTryAgain() {
+			c.m.Log.Info("a device refused something, so converting it", "device", sent.Device, "item", t.item.ID, "error", err)
+			if c.loadAs(t, at, auto, true) == nil {
+				return nil
+			}
+		}
 		c.giveUp(c.explain(err).Error())
 		return err
 	}
 	c.loaded.at = time.Now()
 	return nil
+}
+
+// explainConversion says why something can't be converted.
+func explainConversion(title string, err error) error {
+	if _, ok := errors.AsType[*transcode.FailedError](err); ok {
+		return &UnsupportedError{title, []string{"it has to be converted, and that failed"}}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &UnsupportedError{title, []string{"it has to be converted, and that takes too long"}}
+	}
+	return err
+}
+
+// canTryAgain reports whether there's another way to send what the device has
+// failed to play.
+func (c *cast) canTryAgain() bool {
+	return !c.loaded.converted && !c.loaded.failed && len(c.m.Outputs) > 0
+}
+
+// reload loads the same item again, to go on from somewhere else or in another
+// way.
+func (c *cast) reload(at time.Duration, failed bool) error {
+	err := c.loadAs(c.track(), at, c.loaded.auto, failed)
+	c.look()
+	return err
+}
+
+// setQuality changes the most to send, now and later.
+func (c *cast) setQuality(q playback.Quality) error {
+	was, now := c.snapshot(), Session{}
+	c.change(func(s *Session) { s.Quality = q.Name; now = *s })
+	if was.Quality == now.Quality || c.loaded.given {
+		return nil
+	}
+	_, _, plan, err := c.m.playable(c.ctx, now.Item, c.caps, q, c.loaded.failed)
+	if err != nil {
+		return err
+	}
+	before := playback.Decision{Method: playback.Direct}
+	c.mu.Lock()
+	if c.sent.Plan != nil {
+		before = *c.sent.Plan
+	}
+	c.mu.Unlock()
+	after := plan
+	before.Reasons, after.Reasons = nil, nil
+	switch {
+	case reflect.DeepEqual(before, after):
+		c.change(func(s *Session) { s.Reasons = strings.Join(plan.Reasons, "\n") })
+		return nil
+	case was.Status == renderer.Paused:
+		c.loaded.seek, c.loaded.again = &seek{to: was.Now()}, true
+		return nil
+	}
+	return c.reload(was.Now(), c.loaded.failed)
 }
 
 // look finds out what comes before and after.
@@ -335,10 +441,13 @@ func (c *cast) play() error {
 		c.look()
 		return err
 	}
+	if c.loaded.again {
+		return c.reload(c.loaded.seek.to, c.loaded.failed)
+	}
 	return c.r.Play(c.ctx)
 }
 
-func (c *cast) seekTo(to time.Duration) {
+func (c *cast) seekTo(to time.Duration) error {
 	s := c.snapshot()
 	if s.Duration > 0 {
 		to = min(to, s.Duration-time.Second)
@@ -346,13 +455,19 @@ func (c *cast) seekTo(to time.Duration) {
 	to = max(to, 0)
 	c.change(func(s *Session) { s.Position, s.At = to, time.Now() })
 	if c.loaded.given {
-		return // it's where to try again from
+		return nil // it's where to try again from
 	}
 	c.change(func(s *Session) { s.Problem = "" })
-	c.loaded.seek = &seek{to: to}
+	if c.loaded.converted && s.Status != renderer.Paused {
+		// Few devices can move around in something that has no size, so give
+		// it another that starts there.
+		return c.reload(to, c.loaded.failed)
+	}
+	c.loaded.seek, c.loaded.again = &seek{to: to}, c.loaded.again || c.loaded.converted
 	if s.Status == renderer.Playing {
 		c.trySeek(s.Now())
 	}
+	return nil
 }
 
 // trySeek carries out a change of position. Devices may refuse until they've
@@ -398,9 +513,22 @@ func (c *cast) observe(s renderer.State) Reason {
 	if s.Foreign {
 		return TakenOver
 	}
+	// It only knows about what it was given, which may start further on.
+	s.Position += l.start
+	if s.Duration > 0 {
+		s.Duration += l.start
+	}
 	now := time.Now()
 	if s.Status == renderer.Stopped {
 		return c.stopped(now, s.Duration)
+	}
+	if s.Status == renderer.Playing && l.again {
+		// Someone pressed play on the device itself.
+		if err := c.reload(l.seek.to, l.failed); err != nil {
+			c.m.Log.Info("can't go on with something", "error", err)
+			c.giveUp(c.explain(err).Error())
+		}
+		return ""
 	}
 	if l.given && s.Status == renderer.Loading {
 		return "" // it hasn't noticed that we've given up
@@ -492,6 +620,9 @@ func (c *cast) stopped(now time.Time, length time.Duration) Reason {
 func (c *cast) unplayable() Reason {
 	s := c.snapshot()
 	c.m.Log.Info("a device stopped without playing something", "device", s.Renderer.Name, "item", s.Item.ID)
+	if c.canTryAgain() && c.reload(s.Position, true) == nil {
+		return ""
+	}
 	if c.loaded.auto {
 		c.skips++
 		if c.skip(1, true) == nil {
@@ -572,6 +703,9 @@ func (c *cast) finish(why Reason) {
 		if err := c.r.Stop(ctx); err != nil {
 			c.m.Log.Debug("a device didn't stop", "device", last.Renderer.Name, "error", err)
 		}
+	}
+	if c.m.Release != nil {
+		c.m.Release(mediaserver.Cast{ID: last.ID}.Owner())
 	}
 	c.m.mu.Lock()
 	if c.m.casts[last.Renderer.ID] == c {

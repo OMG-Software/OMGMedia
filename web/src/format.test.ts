@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Item } from './api';
-import { clock, fileSize, length, subtitle } from './format';
+import { clock, describeConversion, fileSize, length, subtitle } from './format';
 
 test('clock', () => {
   expect([0, 5, 65, 3725, -1, NaN, Infinity].map(clock)).toEqual(['0:00', '0:05', '1:05', '1:02:05', '0:00', '0:00', '0:00']);
@@ -18,4 +18,19 @@ test('subtitle leaves out what is not known', () => {
   const item: Item = { id: 1, library_id: 1, kind: 'video', title: 'Pilot' };
   expect(subtitle(item)).toBe('');
   expect(subtitle({ ...item, series: 'Show', season: 0, episode: 1, duration: 1500 })).toBe('Show · S0 E1 · 25 min');
+});
+
+test('describeConversion says what changed', () => {
+  const picture = { codec: 'h264', converted: true, width: 1280, height: 720, tone_map: true };
+  const sound = { codec: 'aac', converted: true, channels: 2 };
+  expect(describeConversion({ video: picture, audio: { ...sound, converted: false } })).toBe(
+    'The picture is converted to H.264, 1280×720, and from HDR to normal colours. The sound is the original.',
+  );
+  expect(describeConversion({ video: { codec: 'h264', converted: false }, audio: sound })).toBe(
+    'The sound is converted to AAC, stereo. The picture is the original.',
+  );
+  expect(describeConversion({ video: { codec: 'hevc', converted: false }, audio: { codec: 'aac', converted: false } })).toBe(
+    'The picture and sound are the original, in another kind of file.',
+  );
+  expect(describeConversion({ audio: { codec: 'flac', converted: false } })).toBe('The sound is the original, in another kind of file.');
 });

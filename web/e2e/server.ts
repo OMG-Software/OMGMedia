@@ -2,16 +2,17 @@
 
 import { test as base, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { makeMusic, makePhotos, makeVideos } from './media';
+import { makeMusic, makePhotos, makeRecording, makeVideos } from './media';
 
 export { expect };
 export const admin = { name: 'jo', password: 'password1' };
 
-type Kind = 'videos' | 'music' | 'photos';
-const expected: Record<Kind, number> = { videos: 5, music: 3, photos: 230 };
+type Kind = 'videos' | 'music' | 'photos' | 'samples' | 'talks';
+const libraryKinds: Partial<Record<Kind, Kind>> = { samples: 'videos', talks: 'music' }; // the rest are named after theirs
+const expected: Record<Kind, number> = { videos: 6, music: 3, photos: 230, samples: 14, talks: 1 };
 
 /** Waits for a program to print something, and returns the part in brackets. */
 function said(child: ChildProcess, what: RegExp): Promise<string> {
@@ -110,7 +111,7 @@ export class Server {
     expect((await request.post(`${api}/setup`, { data: admin })).status()).toBe(201);
     const ids: Record<string, number> = {};
     for (const kind of kinds) {
-      const added = await request.post(`${api}/libraries`, { data: { kind, root: this.media[kind], dlna_visible: false } });
+      const added = await request.post(`${api}/libraries`, { data: { kind: libraryKinds[kind] ?? kind, root: this.media[kind], dlna_visible: false } });
       ids[kind] = ((await added.json()) as { id: number }).id;
     }
     await expect
@@ -137,8 +138,21 @@ export function playing(page: Page) {
   return page.locator('video').evaluate((v: HTMLVideoElement) => ({ time: v.currentTime, paused: v.paused, width: v.videoWidth }));
 }
 
+/** The time the player shows, in seconds. */
+export async function shownTime(page: Page): Promise<number> {
+  return Number(await page.getByRole('slider', { name: 'Position' }).inputValue());
+}
+
+/** Shows the controls over a film, which hide themselves, and then can't be clicked. */
+export async function showControls(page: Page) {
+  await page.mouse.move(200, 200);
+  await page.mouse.move(210, 210);
+  await expect(page.locator('.film.idle')).toHaveCount(0);
+}
+
 /** Moves to a point in what's playing, as a share of the whole. */
 export async function seek(page: Page, share: number) {
+  await showControls(page);
   const box = await page.getByRole('slider', { name: 'Position' }).boundingBox();
   if (!box) throw new Error('nothing to seek in');
   await page.mouse.click(box.x + box.width * share, box.y + box.height / 2);
@@ -149,14 +163,17 @@ export const test = base.extend<{ server: Server; tv: TV }, { media: Record<Kind
     // eslint-disable-next-line no-empty-pattern -- Playwright insists on the braces
     async ({}, use) => {
       const root = mkdtempSync(join(tmpdir(), 'omgmedia-e2e-media-'));
-      const media = { videos: join(root, 'Films'), music: join(root, 'Songs'), photos: join(root, 'Pictures') };
+      const media = { videos: join(root, 'Films'), music: join(root, 'Songs'), photos: join(root, 'Pictures'), samples: join(root, 'Samples'), talks: join(root, 'Talks') };
       makeVideos(media.videos);
       makeMusic(media.music);
       makePhotos(media.photos, expected.photos);
+      makeRecording(media.talks);
+      mkdirSync(media.samples);
+      execFileSync('go', ['run', './internal/testmedia/gensamples', '-out', media.samples], { cwd: resolve('..'), stdio: ['ignore', 'ignore', 'inherit'] });
       await use(media);
       rmSync(root, { recursive: true });
     },
-    { scope: 'worker', timeout: 60_000 },
+    { scope: 'worker', timeout: 180_000 },
   ],
   tvProgram: [
     // eslint-disable-next-line no-empty-pattern -- Playwright insists on the braces

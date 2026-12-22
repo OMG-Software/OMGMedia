@@ -20,13 +20,16 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/media"
+	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/testmedia"
+	"github.com/OMG-Software/OMGMedia/internal/transcode"
 )
 
 var update = flag.Bool("update", false, "write the golden files")
@@ -83,6 +86,31 @@ func copyFile(t *testing.T, from, to string) {
 	}
 }
 
+// converter returns one that's running, and checks that nothing is left of it
+// at the end.
+func converter(t *testing.T) *transcode.Manager {
+	t.Helper()
+	m, err := transcode.New(transcode.Config{
+		FFmpeg: "ffmpeg", FFprobe: "ffprobe", Dir: filepath.Join(t.TempDir(), "transcode"), DiskLimit: 100 << 20, MaxJobs: 3,
+		Encoder: transcode.Software, Log: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	started, done := make(chan struct{}), make(chan struct{})
+	go func() { close(started); _ = m.Run(ctx); close(done) }()
+	<-started
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		if left, _ := os.ReadDir(m.Dir); len(left) > 0 {
+			t.Errorf("left behind: %v", left)
+		}
+	})
+	return m
+}
+
 // newFixture serves three shared libraries of real files.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
@@ -120,7 +148,9 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.server = New(Config{Library: db.Shared(), Artwork: cache, UUID: testUUID, Name: "Test & server", Log: slog.New(slog.DiscardHandler)})
+	f.server = New(Config{
+		Library: db.Shared(), Artwork: cache, Convert: converter(t), UUID: testUUID, Name: "Test & server", Log: slog.New(slog.DiscardHandler),
+	})
 	f.http = httptest.NewServer(f.server.Handler())
 	t.Cleanup(f.http.Close)
 	return f
@@ -228,7 +258,18 @@ type object struct {
 		ProtocolInfo string `xml:"protocolInfo,attr"`
 		Size         int64  `xml:"size,attr"`
 		Resolution   string `xml:"resolution,attr"`
+		Duration     string `xml:"duration,attr"`
 	} `xml:"res"`
+}
+
+// original returns the address of the file as it is.
+func (o object) original() string {
+	for _, r := range o.Res {
+		if strings.Contains(r.URL, "/media/") {
+			return r.URL
+		}
+	}
+	return ""
 }
 
 type result struct {
@@ -579,7 +620,7 @@ func TestProtocolInfoIsHonest(t *testing.T) {
 				t.Errorf("%s: status %d", u, resp.StatusCode)
 			}
 		}
-		for i, res := range o.Res {
+		for _, res := range o.Res {
 			parts := strings.SplitN(res.ProtocolInfo, ":", 4)
 			resp, body := f.do("GET", res.URL, "", "getcontentFeatures.dlna.org", "1")
 			if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != parts[2] || resp.Header.Get("Contentfeatures.dlna.org") != parts[3] {
@@ -593,7 +634,11 @@ func TestProtocolInfoIsHonest(t *testing.T) {
 			if !slices.Contains(formats, known+"*") || (strings.HasPrefix(parts[3], "DLNA.ORG_PN") && !slices.Contains(formats, known+"DLNA.ORG_PN="+profile)) {
 				t.Errorf("GetProtocolInfo doesn't list %s", res.ProtocolInfo)
 			}
-			if i == 0 {
+			if strings.Contains(res.URL, "/converted/") {
+				if parts[3] != "DLNA.ORG_OP=10;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000" || res.Size != 0 || resp.ContentLength >= 0 {
+					t.Errorf("%s is listed as %+v and sent with %v", res.URL, res, resp.Header)
+				}
+			} else if res.URL == o.original() {
 				names[filepath.Ext(res.URL)] = parts[3][:strings.Index(parts[3], ";")]
 			}
 			if size, ok := sizes[profile]; ok {
@@ -617,10 +662,10 @@ func TestPlaying(t *testing.T) {
 	f := newFixture(t)
 	film := f.children(objectID{'l', f.videos.ID, everything}.String()).objects[0]
 	photo := f.children(objectID{'l', f.photos.ID, everything}.String()).objects[0]
-	_, whole := f.do("GET", film.Res[0].URL, "")
+	_, whole := f.do("GET", film.original(), "")
 	last := len(whole) - 1
 
-	resp, body := f.do("GET", film.Res[0].URL, "", "Range", "bytes=100-199")
+	resp, body := f.do("GET", film.original(), "", "Range", "bytes=100-199")
 	if resp.StatusCode != 206 || body != whole[100:200] || resp.Header.Get("Content-Range") != fmt.Sprintf("bytes 100-199/%d", len(whole)) {
 		t.Errorf("a range: status %d, %d bytes, %v", resp.StatusCode, len(body), resp.Header)
 	}
@@ -631,21 +676,21 @@ func TestPlaying(t *testing.T) {
 		status      int
 		mode        string
 	}{
-		{"HEAD", film.Res[0].URL, nil, 200, "Streaming"},
-		{"GET", film.Res[0].URL, []string{mode, "Streaming"}, 200, "Streaming"},
-		{"GET", film.Res[0].URL, []string{mode, "Background"}, 200, "Background"},
-		{"GET", film.Res[0].URL, []string{mode, "Interactive"}, 406, ""},
-		{"GET", film.Res[0].URL, []string{mode, "Teleport"}, 406, ""},
-		{"GET", film.Res[0].URL, []string{features, "2"}, 400, ""},
-		{"GET", film.Res[0].URL, []string{seek, "npt=10.0-"}, 406, ""},
-		{"GET", film.Res[0].URL, []string{speed, "speed=2"}, 406, ""},
-		{"GET", film.Res[0].URL, []string{seek, "npt=0.0-", "Range", "bytes=0-"}, 206, "Streaming"},
-		{"GET", film.Res[0].URL, []string{"Range", fmt.Sprintf("bytes=%d-", last+1)}, 416, "Streaming"},
+		{"HEAD", film.original(), nil, 200, "Streaming"},
+		{"GET", film.original(), []string{mode, "Streaming"}, 200, "Streaming"},
+		{"GET", film.original(), []string{mode, "Background"}, 200, "Background"},
+		{"GET", film.original(), []string{mode, "Interactive"}, 406, ""},
+		{"GET", film.original(), []string{mode, "Teleport"}, 406, ""},
+		{"GET", film.original(), []string{features, "2"}, 400, ""},
+		{"GET", film.original(), []string{seek, "npt=10.0-"}, 406, ""},
+		{"GET", film.original(), []string{speed, "speed=2"}, 406, ""},
+		{"GET", film.original(), []string{seek, "npt=0.0-", "Range", "bytes=0-"}, 206, "Streaming"},
+		{"GET", film.original(), []string{"Range", fmt.Sprintf("bytes=%d-", last+1)}, 416, "Streaming"},
 		{"GET", photo.Res[0].URL, nil, 200, "Interactive"},
 		{"GET", photo.Res[0].URL, []string{mode, "Streaming"}, 406, ""},
 		{"GET", photo.Res[1].URL, []string{mode, "Interactive"}, 200, "Interactive"},
 		{"HEAD", photo.Res[1].URL, []string{mode, "Background"}, 200, "Background"},
-		{"POST", film.Res[0].URL, nil, 405, ""},
+		{"POST", film.original(), nil, 405, ""},
 		{"GET", "/media/i99999.mp4", nil, 404, ""},
 		{"GET", "/media/c1.mp4", nil, 404, ""},
 		{"GET", "/media/..%2f..%2fetc%2fpasswd", nil, 404, ""},
@@ -696,6 +741,10 @@ func TestHeadersOnTheWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := f.http.Listener.Addr().String()
+	converted, err := url.Parse(f.children(objectID{'l', f.videos.ID, everything}.String()).get(t, "Pilot").Res[1].URL)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const subscribe = "SUBSCRIBE /ContentDirectory/events HTTP/1.1\r\nHost: x\r\nCALLBACK: <http://127.0.0.1:9/>\r\nNT: upnp:event\r\n\r\n"
 	for _, tt := range []struct {
 		request string
@@ -705,6 +754,8 @@ func TestHeadersOnTheWire(t *testing.T) {
 			[]string{"HTTP/1.1 206 ", "contentFeatures.dlna.org: DLNA.ORG_", "transferMode.dlna.org: Streaming\r\n", "Content-Length: 10\r\n", "Accept-Ranges: bytes\r\n"}},
 		{"GET " + u.Path + " HTTP/1.0\r\n\r\n", // no Host, as old devices may do
 			[]string{"HTTP/1.0 200 ", "contentFeatures.dlna.org: ", "Content-Length: "}},
+		{"HEAD " + converted.Path + " HTTP/1.1\r\nHost: " + host + "\r\nTimeSeekRange.dlna.org: npt=0.5-\r\n\r\n", // DLNA wants these names just so
+			[]string{"HTTP/1.1 206 ", "contentFeatures.dlna.org: DLNA.ORG_OP=10;DLNA.ORG_CI=1;", "transferMode.dlna.org: Streaming\r\n", "TimeSeekRange.dlna.org: npt=0:00:00.500-/*\r\n", "Accept-Ranges: none\r\n"}},
 		{"GET /device.xml HTTP/1.1\r\nHost: " + host + "\r\n\r\n",
 			[]string{"HTTP/1.1 200 ", "EXT: \r\n", "Content-Type: text/xml; charset=\"utf-8\"\r\n", "Server: ", " UPnP/1.0 ", "Content-Length: "}},
 		{strings.Replace(subscribe, "Host: x", "Host: "+host, 1), []string{"HTTP/1.1 503 "}}, // as Run isn't running
@@ -791,24 +842,31 @@ func TestCasting(t *testing.T) {
 	f.share(f.videos, false)
 	f.share(f.music, false)
 	var log bytes.Buffer
-	const film, song = "FILMSECRET", "SONGSECRET"
-	paths := map[string]string{film: "videos/Film", song: "music/a/tone.mp3"}
+	const film, song, converted = "FILMSECRET", "SONGSECRET", "CONVERTEDSECRET"
+	paths := map[string]string{film: "videos/Film", song: "music/a/tone.mp3", converted: "videos/Film"}
 	server := New(Config{
 		Library: f.db.Shared(), Artwork: f.server.Artwork, UUID: testUUID, Name: "x", Log: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		Cast: func(ctx context.Context, token string) (store.Library, store.File, *media.Info, error) {
+		Convert: f.server.Convert,
+		Cast: func(ctx context.Context, token string) (Cast, error) {
 			for _, lib := range []store.Library{f.videos, f.music} {
 				items, _, err := f.db.Items(ctx, lib.ID, store.Page{})
 				if err != nil {
-					return lib, store.File{}, nil, err
+					return Cast{}, err
 				}
 				for _, i := range items {
 					file, info, err := f.db.ItemFile(ctx, i.ID)
 					if err == nil && paths[token] != "" && strings.HasPrefix(string(lib.Kind)+"/"+file.Path, paths[token]) {
-						return lib, file, info, nil
+						c := Cast{ID: "1", Device: "TV", Item: i, Library: lib, File: file, Info: info}
+						if token == converted {
+							plan := playback.Decide(playback.Media{Kind: media.Video, Container: media.MP4, Info: info}, playback.TV,
+								playback.Preferences{Outputs: []string{media.MPEGTS}, Failed: true})
+							c.Plan, c.Start = &plan, time.Second
+						}
+						return c, nil
 					}
 				}
 			}
-			return store.Library{}, store.File{}, nil, store.ErrNotFound
+			return Cast{}, store.ErrNotFound
 		},
 		Notify: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusPreconditionFailed) }),
 	})
@@ -823,6 +881,7 @@ func TestCasting(t *testing.T) {
 	}
 	for path, want := range map[string]int{
 		film + "/art.jpg": 200, song + "/media.mp3": 200, song + "/media.mp4": 404, film + "/media": 404, film + "/": 404, film: 404,
+		converted + "/converted.ts": 200, converted + "/media.mp4": 404, converted + "/converted.mp4": 404, film + "/converted.ts": 404,
 		film + "/other": 404, "guess/media.mp4": 404, "guess/art.jpg": 404, film + "/../media.mp4": 404, film + "/media.mp4/x": 404,
 	} {
 		for _, method := range []string{"GET", "HEAD"} {
@@ -830,6 +889,15 @@ func TestCasting(t *testing.T) {
 				t.Errorf("%s %s: status %d, want %d", method, path, resp.StatusCode, want)
 			}
 		}
+	}
+	resp, body := f.do("GET", "/cast/"+converted+"/converted.ts", "", "getcontentFeatures.dlna.org", "1", "Range", "bytes=0-")
+	codecs, length := contains(t, body)
+	if resp.StatusCode != 200 || resp.ContentLength >= 0 || resp.Header.Get("contentFeatures.dlna.org") != "DLNA.ORG_OP=10;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000" ||
+		codecs != "h264 aac" || length > 2.5 {
+		t.Errorf("converted: status %d, %v, %s, %.1f seconds", resp.StatusCode, resp.Header, codecs, length)
+	}
+	if jobs := f.server.Convert.List(); len(jobs) != 1 || jobs[0].For[0] != "TV" {
+		t.Errorf("converting %+v", jobs)
 	}
 	if resp, _ := f.do("POST", "/cast/"+film+"/media.mp4", ""); resp.StatusCode != 405 {
 		t.Errorf("POST: status %d", resp.StatusCode)
@@ -915,7 +983,7 @@ func TestCapturedRequests(t *testing.T) {
 	go func() { stopped <- f.server.Run(ctx) }()
 	defer func() { stop(); <-stopped }()
 	film := f.children(objectID{'l', f.videos.ID, everything}.String()).objects[0]
-	u, err := url.Parse(film.Res[0].URL)
+	u, err := url.Parse(film.original())
 	if err != nil {
 		t.Fatal(err)
 	}

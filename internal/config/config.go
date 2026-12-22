@@ -19,6 +19,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/OMG-Software/OMGMedia/internal/transcode"
 )
 
 const envPrefix = "OMGMEDIA_"
@@ -31,17 +33,25 @@ type Config struct {
 	// look up.
 	FFprobe string
 	// FFmpeg is the program that makes thumbnails.
-	FFmpeg  string
-	Library Library
-	Artwork Artwork
-	Web     Web
-	DLNA    DLNA
-	Log     Log
+	FFmpeg    string
+	Library   Library
+	Artwork   Artwork
+	Transcode Transcode
+	Web       Web
+	DLNA      DLNA
+	Log       Log
 }
 
 // Artwork controls the thumbnail cache.
 type Artwork struct {
 	CacheSize int64 // bytes
+}
+
+// Transcode controls how media is converted for what can't play it as it is.
+type Transcode struct {
+	MaxJobs   int    // at once; 0 turns it off
+	CacheSize int64  // bytes, for all jobs together
+	Encoder   string // one of transcode.Encoders
 }
 
 // Web controls the web interface's listener.
@@ -100,6 +110,9 @@ var settings = []setting{
 	{"ffprobe_path", "the ffprobe program (default ffprobe)", setString(func(c *Config) *string { return &c.FFprobe })},
 	{"ffmpeg_path", "the ffmpeg program (default ffmpeg)", setString(func(c *Config) *string { return &c.FFmpeg })},
 	{"artwork.cache_mb", "most space for cached thumbnails, in MB (default 512)", setCacheSize},
+	{"transcode.max_jobs", "how many films or songs can be converted at once, or 0 for none (default 3)", setMaxJobs},
+	{"transcode.cache_mb", "most space for what's being converted, in MB (default 4096)", setTranscodeSize},
+	{"transcode.encoder", "what may convert pictures: auto, software, nvenc, qsv or vaapi (default auto, which uses the first hardware that works)", setEncoder},
 	{"web.listen", "address and port for the web interface (default :8080)", setListen(func(c *Config) *string { return &c.Web.Listen })},
 	{"web.allowed_hosts", "more names the web interface can be reached by, separated by commas", setAllowedHosts},
 	{"web.tls_cert", "certificate file, to use HTTPS", setString(func(c *Config) *string { return &c.Web.TLSCert })},
@@ -143,13 +156,14 @@ func (l *Loader) Load(lookupEnv func(string) (string, bool)) (Config, error) {
 	}
 
 	cfg := Config{
-		FFprobe: "ffprobe",
-		FFmpeg:  "ffmpeg",
-		Artwork: Artwork{CacheSize: 512 << 20},
-		Web:     Web{Listen: ":8080"},
-		DLNA:    DLNA{Enabled: true, Listen: ":8200"},
-		Library: Library{RescanInterval: time.Hour},
-		Log:     Log{Level: slog.LevelInfo, Format: "text"},
+		FFprobe:   "ffprobe",
+		FFmpeg:    "ffmpeg",
+		Artwork:   Artwork{CacheSize: 512 << 20},
+		Transcode: Transcode{MaxJobs: 3, CacheSize: 4 << 30, Encoder: transcode.Auto},
+		Web:       Web{Listen: ":8080"},
+		DLNA:      DLNA{Enabled: true, Listen: ":8200"},
+		Library:   Library{RescanInterval: time.Hour},
+		Log:       Log{Level: slog.LevelInfo, Format: "text"},
 	}
 	file, path, err := l.readFile(env(envPrefix + "CONFIG"))
 	if err != nil {
@@ -293,12 +307,37 @@ func setString(field func(*Config) *string) func(*Config, string) error {
 	}
 }
 
-func setCacheSize(c *Config, v string) error {
-	mb, err := strconv.Atoi(v)
-	if err != nil || mb < 10 || mb > 1<<20 {
-		return fmt.Errorf("must be a whole number from 10 to %d, not %q", 1<<20, v)
+// whole reads a whole number.
+func whole(v string, least, most int) (int, error) {
+	n, err := strconv.Atoi(v)
+	if err != nil || n < least || n > most {
+		return 0, fmt.Errorf("must be a whole number from %d to %d, not %q", least, most, v)
 	}
+	return n, nil
+}
+
+func setCacheSize(c *Config, v string) error {
+	mb, err := whole(v, 10, 1<<20)
 	c.Artwork.CacheSize = int64(mb) << 20
+	return err
+}
+
+func setMaxJobs(c *Config, v string) (err error) {
+	c.Transcode.MaxJobs, err = whole(v, 0, 100)
+	return err
+}
+
+func setTranscodeSize(c *Config, v string) error {
+	mb, err := whole(v, 100, 1<<24)
+	c.Transcode.CacheSize = int64(mb) << 20
+	return err
+}
+
+func setEncoder(c *Config, v string) error {
+	if !slices.Contains(transcode.Encoders, v) {
+		return fmt.Errorf("must be one of %s, not %q", strings.Join(transcode.Encoders, ", "), v)
+	}
+	c.Transcode.Encoder = v
 	return nil
 }
 

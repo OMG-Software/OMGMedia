@@ -13,13 +13,15 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import type { Quality } from '../api';
 import { meQuery } from '../data';
 import { clock, subtitle } from '../format';
 import { Dialog } from '../parts/Dialog';
 import { Picture } from '../parts/Picture';
 import { Slider, useSlow } from '../parts/Slider';
 import { useOpen } from '../player/usePlayer';
-import { castsQuery, command, positionAt, type Command, type KnownCast } from './cast';
+import { Explanation, QualityChoice } from '../player/Conversion';
+import { castsQuery, command, positionAt, setQuality, type Command, type KnownCast } from './cast';
 
 const skip = 10; // seconds
 
@@ -90,7 +92,8 @@ function Remote({ cast, control, problem, close }: { cast: KnownCast; control: C
       open(last.item, last.queue, last.position);
     },
   });
-  const error = bring.error?.message ?? problem;
+  const quality = useMutation({ mutationFn: (q: Quality) => setQuality(cast.renderer.id, q) });
+  const error = bring.error?.message ?? quality.error?.message ?? problem;
   return (
     <Dialog title={cast.item.title} onClose={close}>
       <div className="remote">
@@ -108,6 +111,14 @@ function Remote({ cast, control, problem, close }: { cast: KnownCast; control: C
           <Transport cast={cast} control={control} skips />
         </div>
         <Volume cast={cast} />
+        {cast.item.kind === 'video' && (
+          <QualityChoice
+            value={quality.isPending ? quality.variables : cast.quality}
+            onChange={(q) => quality.mutate(q)}
+            hint={`Less suits a slow connection. It's remembered for ${cast.renderer.name}.`}
+          />
+        )}
+        <Explanation of={cast} />
         <div className="actions">
           <button type="button" className="primary" disabled={bring.isPending} onClick={() => bring.mutate()}>
             <MonitorDown aria-hidden /> Play here instead

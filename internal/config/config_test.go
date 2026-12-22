@@ -46,14 +46,15 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{
-		DataDir: filepath.Join(os.Getenv("HOME"), ".local", "share", "omgmedia"),
-		FFprobe: "ffprobe",
-		FFmpeg:  "ffmpeg",
-		Artwork: Artwork{CacheSize: 512 << 20},
-		Web:     Web{Listen: ":8080"},
-		DLNA:    DLNA{Enabled: true, Listen: ":8200"},
-		Library: Library{RescanInterval: time.Hour},
-		Log:     Log{Level: slog.LevelInfo, Format: "text"},
+		DataDir:   filepath.Join(os.Getenv("HOME"), ".local", "share", "omgmedia"),
+		FFprobe:   "ffprobe",
+		FFmpeg:    "ffmpeg",
+		Artwork:   Artwork{CacheSize: 512 << 20},
+		Transcode: Transcode{MaxJobs: 3, CacheSize: 4 << 30, Encoder: "auto"},
+		Web:       Web{Listen: ":8080"},
+		DLNA:      DLNA{Enabled: true, Listen: ":8200"},
+		Library:   Library{RescanInterval: time.Hour},
+		Log:       Log{Level: slog.LevelInfo, Format: "text"},
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Errorf("got %+v, want %+v", cfg, want)

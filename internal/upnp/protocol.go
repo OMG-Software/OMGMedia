@@ -151,3 +151,27 @@ func ParseTime(s string) (time.Duration, bool) {
 	}
 	return total, true
 }
+
+// ParseTimeSeek reads a TimeSeekRange.dlna.org header, such as npt=335.1- or
+// npt=0:05:35.1-0:06:00, and returns where it starts.
+func ParseTimeSeek(s string) (time.Duration, bool) {
+	s, ok := strings.CutPrefix(strings.TrimSpace(s), "npt=")
+	from, _, isRange := strings.Cut(s, "-")
+	if !ok || !isRange {
+		return 0, false
+	}
+	if strings.Contains(from, ":") {
+		return ParseTime(from)
+	}
+	f, err := strconv.ParseFloat(from, 64)
+	if err != nil || !(f >= 0 && f < 1e7) {
+		return 0, false
+	}
+	return time.Duration(f * float64(time.Second)).Round(time.Millisecond), true
+}
+
+// TimeSeek writes the header that answers one. The length is left open, as an
+// exact one is said to confuse some devices.
+func TimeSeek(from time.Duration) string {
+	return fmt.Sprintf("npt=%s.%03d-/*", Time(from), from.Milliseconds()%1000)
+}

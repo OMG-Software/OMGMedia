@@ -9,6 +9,7 @@ import { Dialog } from '../parts/Dialog';
 import { Field } from '../parts/Field';
 import { Problem } from '../parts/Message';
 import { useTitle } from '../parts/useTitle';
+import { Converting } from './Converting';
 
 export function Settings() {
   useTitle('Settings');
@@ -19,6 +20,7 @@ export function Settings() {
       <h1>Settings</h1>
       {me.role === 'admin' && <Libraries />}
       {me.role === 'admin' && <People me={me} />}
+      {me.role === 'admin' && <Converting />}
       <Account me={me} />
     </div>
   );

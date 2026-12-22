@@ -32,7 +32,7 @@ test('from first start to watching a film', async ({ page, server }) => {
   await page.getByRole('button', { name: 'Add library' }).click();
 
   // The count arrives when the scan ends, without reloading.
-  await expect(page.getByRole('main').getByRole('link', { name: /Films.*5 videos/ })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('link', { name: /Films.*6 videos/ })).toBeVisible();
   await checkAccessibility(page);
   await page.getByRole('main').getByRole('link', { name: /Films/ }).click();
   await page.getByRole('link', { name: /Long Film/ }).click();
@@ -82,7 +82,7 @@ test('WebM plays', async ({ page, server }) => {
   await expect.poll(async () => (await playing(page)).time).toBeGreaterThan(1);
 });
 
-test('episodes follow each other, and unsupported files say why', async ({ page, server }) => {
+test('episodes follow each other', async ({ page, server }) => {
   const { videos } = await server.prepare(page.request, 'videos');
   await page.goto(`${server.url}/library/${videos}/series`);
   await page.getByRole('link', { name: /Harbour/ }).click();
@@ -91,14 +91,6 @@ test('episodes follow each other, and unsupported files say why', async ({ page,
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('S1 E1');
   await expect(page.getByRole('dialog')).toContainText('S1 E2', { timeout: 15_000 });
-
-  await page.goto(`${server.url}/search?q=old`);
-  await page.getByRole('link', { name: /Old Film/ }).click();
-  await page.getByRole('button', { name: 'Play', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText("This can't be played here");
-  await expect(page.getByRole('alert')).toContainText('MPEG-2 video');
-  await page.getByRole('link', { name: 'About this file' }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('music carries on while browsing', async ({ page, server }) => {

@@ -282,3 +282,23 @@ func TestDatabaseIsPrivate(t *testing.T) {
 		}
 	}
 }
+
+func TestDevices(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "omgmedia.db"))
+	for _, want := range []Device{{}, {Quality: "720p"}, {Quality: ""}} {
+		if want != (Device{}) {
+			if err := s.SetDevice(t.Context(), "tv", want); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := s.Device(t.Context(), "tv"); err != nil || got != want {
+			t.Errorf("got %+v, %v, want %+v", got, err, want)
+		}
+		if got, err := s.Device(t.Context(), "another"); err != nil || got != (Device{}) {
+			t.Errorf("another has %+v, %v", got, err)
+		}
+		if err := s.SetDevice(t.Context(), "tv", Device{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

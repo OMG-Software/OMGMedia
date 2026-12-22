@@ -16,9 +16,11 @@ import (
 
 	"github.com/OMG-Software/OMGMedia/internal/auth"
 	"github.com/OMG-Software/OMGMedia/internal/media"
+	"github.com/OMG-Software/OMGMedia/internal/mediaserver"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/transcode"
 )
 
 // Session is something being played on a renderer, as it was at one moment.
@@ -39,6 +41,12 @@ type Session struct {
 	Duration time.Duration // 0 if it isn't known
 	Volume   int           // percent, or -1 if it can't be changed
 	Muted    bool
+	// Quality is the most to send to the device, as chosen by a user, or "".
+	Quality string
+	// Method is how the item is sent. Reasons say why it isn't sent as it is,
+	// one on each line.
+	Method  playback.Method
+	Reasons string
 	// Problem says, to a person, what went wrong last, or is "".
 	Problem string
 	// Revision goes up with every change, to tell which of two is newer.
@@ -116,6 +124,15 @@ type Manager struct {
 	Address func(device netip.Addr, token, name string) (file, picture string, err error)
 	Log     *slog.Logger
 
+	// Outputs lists what an item can be converted to for a device, best first.
+	// It's empty if that's turned off.
+	Outputs []string
+	// Convert starts to convert something, or joins in if that's being done.
+	// It returns where the result really starts, once there's something to
+	// play. Release ends what an owner has.
+	Convert func(context.Context, transcode.Request) (time.Duration, error)
+	Release func(owner string)
+
 	// These say that something has happened, and must not block. Any may be
 	// nil.
 	Changed  func() // the list, or anything in it but the time
@@ -170,7 +187,12 @@ func (m *Manager) Start(ctx context.Context, q Request) (Session, error) {
 	if err != nil {
 		return Session{}, &DeviceError{r.Info().Name, err}
 	}
-	if _, _, err := m.playable(ctx, item, caps); err != nil {
+	device, err := m.Store.Device(ctx, q.Renderer)
+	if err != nil {
+		return Session{}, err
+	}
+	quality, _ := playback.QualityNamed(device.Quality) // one that's gone means no limit
+	if _, _, _, err := m.playable(ctx, item, caps, quality, false); err != nil {
 		return Session{}, err
 	}
 	at, err := m.resume(ctx, q.User.ID, item)
@@ -190,7 +212,7 @@ func (m *Manager) Start(ctx context.Context, q Request) (Session, error) {
 		m: m, r: r, caps: caps, commands: make(chan command), done: make(chan struct{}),
 		session: Session{
 			ID: uuid.NewV4().String(), UserID: q.User.ID, UserName: q.User.Name, Renderer: r.Info(), Started: time.Now(),
-			Item: item, Queue: q.Queue, Status: renderer.Loading, Position: at, At: time.Now(), Duration: item.Duration, Volume: -1,
+			Item: item, Queue: q.Queue, Status: renderer.Loading, Position: at, At: time.Now(), Duration: item.Duration, Volume: -1, Quality: quality.Name, Method: playback.Direct,
 		},
 	}
 	c.ctx, c.cancel = context.WithCancelCause(m.ctx)
@@ -276,7 +298,7 @@ func (m *Manager) Pause(ctx context.Context, id string) (Session, error) {
 
 // Seek moves to another part of the item. The device may take a moment.
 func (m *Manager) Seek(ctx context.Context, id string, to time.Duration) (Session, error) {
-	return m.command(ctx, id, func(c *cast) error { c.seekTo(to); return nil })
+	return m.command(ctx, id, func(c *cast) error { return c.seekTo(to) })
 }
 
 // Skip plays what comes after, or before if step is -1.
@@ -306,6 +328,26 @@ func (m *Manager) SetMute(ctx context.Context, id string, muted bool) (Session, 
 	})
 }
 
+// SetQuality remembers the most to send to a device. If something's playing
+// there, it changes at once.
+func (m *Manager) SetQuality(ctx context.Context, renderer string, q playback.Quality) error {
+	if _, ok := m.Renderers.Get(renderer); !ok {
+		return ErrNoRenderer
+	}
+	if err := m.Store.SetDevice(ctx, renderer, store.Device{Quality: q.Name}); err != nil {
+		return err
+	}
+	for _, c := range m.all() {
+		if s := c.snapshot(); s.Renderer.ID == renderer {
+			_, err := m.command(ctx, s.ID, func(c *cast) error { return c.setQuality(q) })
+			if !errors.Is(err, ErrNotFound) { // it has just ended
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 type command struct {
 	do     func(*cast) error
 	result chan error
@@ -332,36 +374,50 @@ func (m *Manager) command(ctx context.Context, id string, do func(*cast) error) 
 	}
 }
 
-// File finds the file that a token is for. It fails with store.ErrNotFound if
-// the token isn't ours, or has expired. That doesn't happen while its session
-// is going on, as a film can be paused for days.
-func (m *Manager) File(ctx context.Context, token string) (store.Library, store.File, *media.Info, error) {
+// File finds what a token is for. It fails with store.ErrNotFound if the token
+// isn't ours, or has expired. That doesn't happen while its session is going
+// on, as a film can be paused for days.
+//
+// How something is converted is only known here, not in the address, and only
+// for as long as it's playing.
+func (m *Manager) File(ctx context.Context, token string) (mediaserver.Cast, error) {
 	id, expires, ok := m.Signer.Verify(token)
-	if !ok || (time.Now().After(expires) && !slices.ContainsFunc(m.all(), func(c *cast) bool { return c.uses(token) })) {
-		return store.Library{}, store.File{}, nil, store.ErrNotFound
+	if !ok {
+		return mediaserver.Cast{}, store.ErrNotFound
+	}
+	for _, c := range m.all() {
+		if file, ok := c.file(token); ok {
+			return file, nil
+		}
+	}
+	if time.Now().After(expires) {
+		return mediaserver.Cast{}, store.ErrNotFound
 	}
 	f, info, err := m.Store.ItemFile(ctx, id)
 	if err != nil {
-		return store.Library{}, store.File{}, nil, err
+		return mediaserver.Cast{}, err
 	}
 	lib, err := m.Store.Library(ctx, f.LibraryID)
-	return lib, f, info, err
+	return mediaserver.Cast{Library: lib, File: f, Info: info}, err
 }
 
-// playable finds an item's file, and fails if the device can't play it.
-func (m *Manager) playable(ctx context.Context, item store.Item, caps playback.Capabilities) (store.File, *media.Info, error) {
+// playable finds an item's file, and how to send it if the device can't play it
+// as it is. It fails if that's not possible either. failed means that the
+// device has tried.
+func (m *Manager) playable(ctx context.Context, item store.Item, caps playback.Capabilities, quality playback.Quality, failed bool) (store.File, *media.Info, playback.Decision, error) {
 	if item.Kind == media.Photo {
-		return store.File{}, nil, ErrPhoto
+		return store.File{}, nil, playback.Decision{}, ErrPhoto
 	}
 	f, info, err := m.Store.ItemFile(ctx, item.ID)
 	if err != nil {
-		return store.File{}, nil, err
+		return store.File{}, nil, playback.Decision{}, err
 	}
-	d := playback.Decide(playback.Media{Kind: media.KindOf(f.Path), Container: media.Container(f.Path, info), Info: info}, caps)
-	if d.Method != playback.Direct {
-		return store.File{}, nil, &UnsupportedError{item.Title, d.Reasons}
+	d := playback.Decide(playback.Media{Kind: media.KindOf(f.Path), Container: media.Container(f.Path, info), Info: info}, caps,
+		playback.Preferences{Outputs: m.Outputs, Quality: quality, Failed: failed})
+	if d.Method == playback.None {
+		return store.File{}, nil, d, &UnsupportedError{item.Title, d.Reasons}
 	}
-	return f, info, nil
+	return f, info, d, nil
 }
 
 const (

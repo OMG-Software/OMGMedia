@@ -24,16 +24,39 @@ func (s *Server) itemStream(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 	return stream.File(w, r, lib.Root, f.Path)
 }
 
+// worthResuming is how far someone must have got for a browser to go on from
+// there. The web interface has the same rule.
+const worthResuming = 10 * time.Second
+
 // playback tells a browser how to play an item.
 func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.Session) error {
 	var in struct {
 		// Capabilities may be left out by a client that doesn't know them.
 		Capabilities *playback.Capabilities `json:"capabilities"`
+		// Quality names the most to send, such as 720p. Left out, there's no
+		// limit.
+		Quality string `json:"quality"`
+		// Failed means that the browser couldn't play the original.
+		Failed bool `json:"failed"`
+		// Position is where to start, in seconds, if it has to be converted.
+		// Left out, it's where the user got to.
+		Position *float64 `json:"position"`
+		// Player is a name that a page makes up. Something new for the same
+		// player ends what was being converted for it.
+		Player string `json:"player"`
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
 	}
-	_, f, info, err := s.itemFile(r)
+	quality, ok := playback.QualityNamed(in.Quality)
+	if !ok {
+		return invalid("There's no such quality.")
+	}
+	player, err := owner(session, in.Player)
+	if err != nil {
+		return err
+	}
+	lib, f, info, err := s.itemFile(r)
 	if err != nil {
 		return err
 	}
@@ -41,7 +64,8 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 	if in.Capabilities != nil {
 		caps = *in.Capabilities
 	}
-	d := playback.Decide(playback.Media{Kind: media.KindOf(f.Path), Container: media.Container(f.Path, info), Info: info}, caps)
+	d := playback.Decide(playback.Media{Kind: media.KindOf(f.Path), Container: media.Container(f.Path, info), Info: info}, caps,
+		playback.Preferences{Outputs: s.Convert.Outputs(true), Quality: quality, Failed: in.Failed})
 
 	progress, err := s.Store.Progress(r.Context(), session.User.ID, []int64{f.ItemID})
 	if err != nil {
@@ -52,11 +76,41 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 		URL      string          `json:"url,omitempty"`
 		MIMEType string          `json:"mime_type,omitempty"`
 		Reasons  []string        `json:"reasons"`
-		Position float64         `json:"position"` // where to resume, in seconds
-	}{Method: d.Method, Reasons: convert(d.Reasons, func(r string) string { return r }), Position: progress[f.ItemID].Position.Seconds()}
-	if d.Method == playback.Direct {
+		Position float64         `json:"position"` // where the user got to, in seconds
+		// Offset is the place in the item where what's at the URL starts, in
+		// seconds.
+		Offset float64    `json:"offset"`
+		Video  *trackJSON `json:"video,omitempty"` // if it's converted
+		Audio  *trackJSON `json:"audio,omitempty"`
+	}{Method: d.Method, Reasons: convert(d.Reasons, same), Position: progress[f.ItemID].Position.Seconds()}
+	switch d.Method {
+	case playback.Direct:
 		out.URL = fmt.Sprintf("/api/v1/items/%d/stream", f.ItemID)
 		out.MIMEType = media.MIMEType(f.Path)
+	case playback.Remux, playback.Transcode:
+		at := progress[f.ItemID].Position
+		if at < worthResuming {
+			at = 0
+		}
+		if in.Position != nil {
+			if at, err = seconds(*in.Position); err != nil {
+				return err
+			}
+		}
+		if info.Duration > 0 {
+			at = min(at, max(0, info.Duration-2*time.Second)) // there's nothing to convert at the end
+		}
+		job, err := s.prepare(r.Context(), player, lib, f, info, d, at)
+		if err != nil {
+			return err
+		}
+		out.URL = "/api/v1/streams/" + job.ID + "/index.m3u8"
+		out.MIMEType = "application/vnd.apple.mpegurl"
+		out.Offset = job.Start.Seconds()
+		out.Video, out.Audio = toTrack(d.Video), toTrack(d.Audio)
+	}
+	if d.Method != playback.Remux && d.Method != playback.Transcode {
+		s.Convert.Release(player.ID) // it's done with whatever that was
 	}
 	return send(w, http.StatusOK, out)
 }

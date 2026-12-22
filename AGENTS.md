@@ -2,7 +2,7 @@
 
 A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs.
 
-**Status: M0 (foundations), M1 (library), M2 (API and streaming), M3 (web UI), M4 (DLNA server) and M5 (Play to) are built.** You can set up the server, browse libraries, play files the browser supports, find and play shared libraries from DLNA software, and send films and music to renderers. No real TV has been tried. The next step is M6 (transcoding) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
+**Status: M0 (foundations), M1 (library), M2 (API and streaming), M3 (web UI), M4 (DLNA server), M5 (Play to) and M6 (transcoding) are built.** You can set up the server, browse libraries, play nearly any film or song in the browser, find and play shared libraries from DLNA software, and send films and music to renderers. Whatever a browser or device can't play is converted. No real TV has been tried. The next steps are M7 (subtitles) and M8 (media management) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
 
 ## Before you start work
 
@@ -52,7 +52,8 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - **Every API route needs a login** unless `api.Handler` lists it as public. Changes need the admin role, apart from a user's own password and progress. Add new routes to `TestWhoMayDoWhat`.
 - **Devices only see `store.Shared`.** `internal/mediaserver` must never be given a `*store.Store`. Every query in `Shared` goes through the `shared_items` and `shared_containers` views, so guessing an ID finds nothing.
 - **Say when shared things change.** A write that alters what devices can see must call `sharedChanged` in the same transaction. It raises `SystemUpdateID`.
-- **One decision point.** Only `playback.Decide` chooses between direct play, remux and transcode. It does no I/O. Don't add format checks elsewhere.
+- **One decision point.** Only `playback.Decide` chooses between direct play, remux and transcode. It does no I/O. Don't add format checks elsewhere. Its reasons are shown to people, so they must match what happens.
+- **One place that converts.** Only `internal/transcode` runs ffmpeg for playback. It limits how many run at once, shares them, holds them back and cleans up. Always give it an `Owner`, and never start a conversion for a `HEAD` request.
 - **Workarounds are data.** Device-specific behaviour goes in a device profile, never `if samsung` in a handler.
 - **Protocol stays at the edge.** Sessions and the API use the `renderer.Renderer` interface and never see SOAP or DIDL-Lite.
 - **The server owns cast sessions and queues.** They must continue when every browser is closed. Every user sees and controls every session (D21).
@@ -65,7 +66,7 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - Libraries are read-only unless `writable` is set. Do all file changes through `os.Root`. Delete means move to trash.
 - A missing file or an empty library root may be an unmounted drive. Mark items missing; don't delete their records.
 - Never run tests or experiments against a real media library. Use generated samples in a temporary directory.
-- Run ffmpeg and ffprobe with an argument slice, never a shell. Open library files only with the arguments from `ffmpeg.Input`, and run them with `ffmpeg.Run`. They limit both the formats (never `concat`, `hls` or `image2`) and the protocols. A file named `.avi` can be a playlist that reads other files, and the protocol list alone doesn't stop it: the `disguised-playlist.avi` sample proves this. Always set a context and a limit on output.
+- Run ffmpeg and ffprobe with an argument slice, never a shell. Open library files only with the arguments from `ffmpeg.Input`, or better, `stream.Open` and `ffmpeg.OpenInput`, which hand over the open file so that a link can't lead out of the library. Run them with `ffmpeg.Run`, `RunOn` or `Start`. They limit both the formats (never `concat`, `hls` or `image2`) and the protocols. A file named `.avi` can be a playlist that reads other files, and the protocol list alone doesn't stop it: the `disguised-playlist.avi` sample proves this. Always set a context and a limit on output.
 - Never place user filenames in an ffmpeg filter string. Link to a generated name in a temp directory instead.
 - Treat everything from the network as hostile, LAN included: SSDP packets, `LOCATION` URLs, SOAP bodies, device descriptions, event callbacks. Cap sizes, set timeouts, and only contact LAN addresses.
 - Accept a GENA callback only if it points back to the subscriber's own LAN address (CallStranger, CVE-2020-12695).
@@ -162,6 +163,10 @@ Answer `406` to a transfer mode that doesn't suit the file, and to `TimeSeekRang
 - File names on Linux needn't be valid UTF-8, and `io/fs` rejects those that aren't. Use `os` functions for library paths, and `printable` before showing a name.
 - `fsnotify` isn't recursive and often misses changes on network mounts.
 - `http.Transport` keeps connecting after the request that wanted it is cancelled. Give the dialler its own time limit.
+- After `-ss`, ffmpeg copies packets from before that point too, so copied sound starts early. Give `-copypriorss 0`.
+- `zscale` finds no way to convert colours that a file doesn't name. State its output in full, matrix and primaries included.
+- A copied picture can only start at a keyframe. Use `Job.Start`, not the time that was asked for.
+- With a growing playlist, hls.js takes it for live television and starts at the end. Always set `startPosition`.
 - `ffmpeg -encoders` lists what was compiled in, not what the hardware can do. Run a test encode.
 
 ## Testing
@@ -184,10 +189,10 @@ Answer `406` to a transfer mode that doesn't suit the file, and to `TimeSeekRang
 - Pass `context.Context` first. Every goroutine needs an owner that stops it.
 - Wrap errors with `%w` and useful context. Log with `log/slog`, once, where the error is handled.
 - Migrations are `internal/store/migrations/NNNN_name.sql`, numbered without gaps, and only go forward. Never edit one that has been released.
-- The web UI is in `web/`: React, TypeScript, Vite and plain CSS. Server data lives in the query cache (`data.ts`) and live events keep it fresh (`live.ts`). The player (`player/player.ts`) is outside React.
+- The web UI is in `web/`: React, TypeScript, Vite and plain CSS. Server data lives in the query cache (`data.ts`) and live events keep it fresh (`live.ts`). The player (`player/player.ts`) is outside React. In converted films the media element's clock starts at `offset`, so take times from the player's state, never from the element.
 - An answer and a live event can arrive in either order. Casts carry a `revision`, and the web UI keeps the newer.
 - Lists can be huge, so refer to them by API path and index, as `Queue` does, and never load a whole one.
-- The web UI must work over plain HTTP on a LAN address, which browsers don't treat as secure: no service workers, `crypto.randomUUID` or clipboard. The content policy also forbids inline scripts, styles and `data:` addresses.
+- The web UI must work over plain HTTP on a LAN address, which browsers don't treat as secure: no service workers, `crypto.randomUUID` or clipboard. The content policy also forbids inline scripts, styles, workers and `data:` addresses. `blob:` works for media only.
 - Describe the product as "DLNA-compatible", never "DLNA certified".
 
 ## Development machine
@@ -195,6 +200,6 @@ Answer `406` to a transfer mode that doesn't suit the file, and to `TimeSeekRang
 Recorded 2026-12-22. Check again before relying on it.
 
 - Fedora, Go 1.27.5, ffmpeg 9.0.3 with `libx264`, `libx265`, VAAPI, NVENC and QSV compiled in.
-- NVIDIA RTX 5080 and an AMD integrated GPU, so there are two `/dev/dri/renderD*` devices. Don't assume `renderD128`. Hardware encoding hasn't been tested, and there is no Intel GPU for testing QSV.
+- NVIDIA RTX 5080 and an AMD integrated GPU, so there are two `/dev/dri/renderD*` devices. Don't assume `renderD128`. NVENC works. VAAPI can't encode H.264 on either, as Fedora's Mesa leaves it out and NVIDIA has no driver for it, and there is no Intel GPU for testing QSV.
 - Node, npm and Podman are installed. Docker, VLC, Kodi and gupnp-tools aren't on the `PATH`.
 - The `FedoraWorkstation` firewall zone opens TCP and UDP 1025–65535, so SSDP and both listeners work here. Other systems will usually need rules, so don't take local success as proof.

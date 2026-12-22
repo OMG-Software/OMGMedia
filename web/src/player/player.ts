@@ -1,10 +1,11 @@
 // Plays things. It lives outside React, so that music carries on whatever is
 // on the screen.
 
-import { APIError, call, type Decision, type Item, type Progress } from '../api';
+import { APIError, call, qualities, type Decision, type Item, type Progress, type Quality } from '../api';
 import { setProgress } from '../data';
 import { subtitle } from '../format';
 import { capabilities } from './capabilities';
+import { playHLS, type HLS } from './hls';
 import { neighbours, type Neighbours, type Queue } from './queue';
 
 export interface State {
@@ -13,9 +14,13 @@ export interface State {
   neighbours: Neighbours;
   /** Why it isn't playing, when it can't be. */
   problems: string[];
+  /** How it's played, once that's known. */
+  decision?: Decision | undefined;
+  /** The most to be sent. It's remembered for this browser. */
+  quality: Quality;
   loading: boolean;
   paused: boolean;
-  time: number;
+  time: number; // in the item, as are all times here unless they say otherwise
   duration: number;
   volume: number; // 0 to 1
   muted: boolean;
@@ -25,6 +30,8 @@ const saveEvery = 10; // seconds
 const worthResuming = 10; // seconds: before this, start again
 const skip = 10; // seconds
 const volumeKey = 'omgmedia-volume';
+const qualityKey = 'omgmedia-quality';
+const settle = 250; // ms: how long to wait for a slider to stop
 
 /** Songs start from the beginning, but films and audiobooks resume. */
 export function resumes(item: Item): boolean {
@@ -43,6 +50,7 @@ export class Player {
   private state: State = {
     neighbours: {},
     problems: [],
+    quality: qualities.find((q) => q === localStorage.getItem(qualityKey)) ?? '',
     loading: false,
     paused: true,
     time: 0,
@@ -52,9 +60,26 @@ export class Player {
   };
   private listeners = new Set<() => void>();
   private attempt = 0; // goes up with each item, so late answers can be ignored
-  private startAt = 0;
+  private startAt = 0; // by the media element's clock
   private started = false; // the position means something
   private saved = -1;
+
+  // What's converted starts at the place that was asked for, not at the start
+  // of the film, and can only be moved about in as far as it has got. For
+  // anywhere else the server has to start again from there.
+  private offset = 0; // where in the item the media element's clock starts
+  private hls?: HLS | undefined;
+  /** A move that needs something new from the server. */
+  private going?: { to: number; play: boolean } | undefined;
+  private timer?: ReturnType<typeof setTimeout>;
+  private requests = 0; // goes up with each, so that only the newest counts
+  private answered = 0; // the newest that was
+  private converting = false; // the server may be
+  private failed = false; // the original didn't play
+  private lostAt = -1;
+  // The server ends what it's converting for a player when that wants something
+  // else, so each page needs a name.
+  private readonly name = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 
   constructor() {
     const { media } = this;
@@ -66,30 +91,35 @@ export class Player {
       media.addEventListener(event, refresh);
     }
     media.addEventListener('waiting', () => this.set({ loading: true }));
-    for (const event of ['playing', 'canplay', 'pause']) media.addEventListener(event, () => this.set({ loading: false }));
+    for (const event of ['playing', 'canplay', 'seeked', 'pause']) {
+      media.addEventListener(event, () => {
+        // A pause may be our own, while waiting for the server.
+        const there = event === 'playing' || (event !== 'pause' && Math.abs(this.offset + media.currentTime - (this.going?.to ?? 0)) < 2);
+        if (there && this.requests === this.answered) this.going = undefined;
+        if (!this.going) this.set({ loading: false });
+        this.refresh();
+      });
+    }
     media.addEventListener('loadedmetadata', () => {
-      if (this.startAt > 0 && this.startAt < media.duration) media.currentTime = this.startAt;
+      if (!this.hls && this.startAt > 0 && this.startAt < media.duration) media.currentTime = this.startAt;
       this.started = true;
     });
     media.addEventListener('timeupdate', () => {
-      if (!media.paused && Math.abs(media.currentTime - this.saved) >= saveEvery) this.save();
+      if (!media.paused && Math.abs(this.position() - this.saved) >= saveEvery) this.save();
     });
     media.addEventListener('pause', () => this.save());
     media.addEventListener('volumechange', () => localStorage.setItem(volumeKey, String(media.volume)));
     media.addEventListener('ended', () => void this.ended());
     media.addEventListener('error', () => {
-      if (!media.getAttribute('src')) return; // only cleared
-      this.set({
-        loading: false,
-        problems: [
-          media.error?.code === MediaError.MEDIA_ERR_NETWORK
-            ? 'The connection to the server was lost.'
-            : "The browser couldn't play this file.",
-        ],
-      });
+      if (!media.getAttribute('src') || media.src.startsWith('blob:')) return; // only cleared, or hls.js sees to it
+      if (media.error?.code === MediaError.MEDIA_ERR_NETWORK) this.giveUp('The connection to the server was lost.');
+      else this.cannotPlay();
     });
     // Closing a tab doesn't pause it first.
-    window.addEventListener('pagehide', () => this.save());
+    window.addEventListener('pagehide', () => {
+      this.save();
+      this.release();
+    });
     this.refresh();
     this.offerMediaKeys();
   }
@@ -113,29 +143,121 @@ export class Player {
         () => undefined, // only the buttons for them are missing
       );
     }
+    await this.load(start && Math.min(start, Math.max(0, (item.duration ?? start) - 2)));
+  }
+
+  /**
+   * Asks the server how to play the item from a time, or from where the user
+   * got to, and does so.
+   */
+  private async load(at?: number) {
+    const { item, quality } = this.state;
+    if (!item) return;
+    const request = ++this.requests;
+    const now = () => request === this.requests;
     try {
-      const decision = await call<Decision>('POST', `/items/${item.id}/playback`, { capabilities: await capabilities() });
-      if (attempt !== this.attempt) return;
-      if (decision.method !== 'direct' || !decision.url) {
-        this.set({ loading: false, problems: decision.reasons });
+      const decision = await call<Decision>('POST', `/items/${item.id}/playback`, {
+        capabilities: await capabilities(),
+        quality,
+        failed: this.failed,
+        position: at,
+        player: this.name,
+      });
+      const { method, url, reasons } = decision;
+      this.converting = method === 'remux' || method === 'transcode';
+      if (!now()) {
+        if (!this.state.item) this.release(); // it was closed in the meantime
         return;
       }
-      this.startAt = start ?? resumePosition({ ...item, progress: { position: decision.position, completed: false } });
-      this.media.src = decision.url;
-      await this.media.play();
+      this.answered = request;
+      if (method === 'none' || !url) {
+        this.detach();
+        this.set({ loading: false, problems: reasons });
+        return;
+      }
+      const start = at ?? resumePosition({ ...item, progress: { position: decision.position, completed: false } });
+      const play = this.going?.play ?? true;
+      this.detach();
+      this.offset = decision.offset;
+      this.startAt = Math.max(0, start - decision.offset);
+      this.set({ decision, problems: [], duration: item.duration ?? 0 });
+      if (method === 'direct') {
+        this.media.src = url;
+      } else {
+        const hls = await playHLS(
+          this.media,
+          url,
+          this.startAt,
+          () => now() && this.lost(),
+          () => now() && this.cannotPlay(),
+        );
+        if (!now()) {
+          hls.close();
+          return;
+        }
+        this.hls = hls;
+      }
+      if (this.going?.play ?? play) await this.media.play();
     } catch (error) {
-      if (attempt !== this.attempt) return;
-      if (error instanceof APIError) this.set({ loading: false, problems: [error.message] });
+      if (!now()) return;
+      if (error instanceof APIError) this.giveUp(error.message);
       // Otherwise the browser wants a press of the play button first, or the
       // error event has more to say.
       else this.set({ loading: false });
     }
   }
 
+  /** Starts again from a time, with something new from the server. */
+  private go(to: number, wait = 0) {
+    to = Math.min(to, Math.max(0, this.state.duration - 2)); // there's nothing to convert at the end
+    this.going = { to, play: this.going?.play ?? !this.media.paused };
+    this.requests++; // so that no answer to an earlier one counts
+    this.media.pause();
+    this.set({ loading: true });
+    this.refresh();
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.load(to), wait);
+  }
+
+  /** The server no longer has what was playing, such as after a long pause. */
+  private lost() {
+    const at = this.position();
+    if (Math.abs(at - this.lostAt) < 1) {
+      this.giveUp('The connection to the server was lost.');
+      return;
+    }
+    this.lostAt = at;
+    this.go(at);
+  }
+
+  private cannotPlay() {
+    if (this.failed) {
+      this.giveUp("The browser couldn't play this file.");
+      return;
+    }
+    // Then it's worth trying what any browser can play.
+    this.failed = true;
+    const start = this.startAt + this.offset;
+    if (!this.going && !this.started) this.going = { to: start, play: true };
+    this.go(this.started ? this.position() : start);
+  }
+
+  private giveUp(problem: string) {
+    this.going = undefined;
+    this.media.pause();
+    this.set({ loading: false, problems: [problem] });
+  }
+
+  /** Where in the item it is, or is going to be. */
+  private position(): number {
+    return this.going?.to ?? this.offset + this.media.currentTime;
+  }
+
   /** Stops, and forgets what was playing. */
   close() {
     this.attempt++;
     this.unload();
+    this.release();
     this.set({ item: undefined, queue: undefined, neighbours: {}, problems: [], loading: false, time: 0, duration: 0 });
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
   }
@@ -146,10 +268,11 @@ export class Player {
    */
   async handOver(to: (position?: number) => Promise<unknown>) {
     const { attempt, started } = this;
-    const playing = started && !this.media.paused;
+    const playing = started && !this.state.paused;
+    if (this.going) this.going.play = false;
     this.media.pause();
     try {
-      await to(started ? this.media.currentTime : undefined);
+      await to(started ? this.position() : undefined);
     } catch (error) {
       if (playing && attempt === this.attempt) this.toggle();
       throw error;
@@ -157,16 +280,28 @@ export class Player {
   }
 
   toggle() {
-    if (this.media.paused) void this.media.play().catch(() => undefined);
+    if (this.going) {
+      this.going.play = !this.going.play;
+      this.refresh();
+    } else if (this.media.paused) void this.media.play().catch(() => undefined);
     else this.media.pause();
   }
 
   seek(time: number) {
-    if (this.media.readyState > 0) this.media.currentTime = Math.min(Math.max(0, time), this.state.duration);
+    if (!this.started) return;
+    const to = Math.min(Math.max(0, time), this.state.duration);
+    if (this.going || (this.hls && !this.hls.reaches(to - this.offset))) this.go(to, settle);
+    else this.media.currentTime = to - this.offset;
   }
 
   skip(direction: 1 | -1) {
-    this.seek(this.media.currentTime + direction * skip);
+    this.seek(this.position() + direction * skip);
+  }
+
+  setQuality(quality: Quality) {
+    localStorage.setItem(qualityKey, quality);
+    this.set({ quality });
+    if (this.state.item && this.started) this.go(this.position());
   }
 
   next() {
@@ -177,7 +312,7 @@ export class Player {
   /** Goes back to the start, or, if it's there already, to the one before. */
   previous() {
     const { previous } = this.state.neighbours;
-    if (previous && this.media.currentTime < 5) void this.play(previous.item, previous.queue);
+    if (previous && this.position() < 5) void this.play(previous.item, previous.queue);
     else this.seek(0);
   }
 
@@ -203,18 +338,39 @@ export class Player {
 
   private unload() {
     this.save();
-    this.started = false;
-    this.startAt = 0;
+    clearTimeout(this.timer);
+    this.requests++;
+    this.going = undefined;
+    this.failed = false;
+    this.lostAt = -1;
     this.saved = -1;
+    this.offset = 0;
+    this.startAt = 0;
+    this.detach();
+    this.set({ decision: undefined });
+  }
+
+  /** Takes away what the media element is playing. */
+  private detach() {
+    this.started = this.going !== undefined; // when moving, it's known where to
+    this.hls?.close();
+    this.hls = undefined;
     if (this.media.getAttribute('src')) {
       this.media.removeAttribute('src');
       this.media.load();
     }
   }
 
+  /** Lets the server stop converting. It would anyway, but not at once. */
+  private release() {
+    if (!this.converting) return;
+    this.converting = false;
+    call('DELETE', `/players/${this.name}`, undefined, { keepalive: true }).catch(() => undefined);
+  }
+
   private save() {
     const { item } = this.state;
-    const position = this.media.currentTime;
+    const position = this.position();
     if (!item || !this.started || !resumes(item) || position === this.saved) return;
     this.saved = position;
     call<Progress>('PUT', `/items/${item.id}/progress`, { position }, { keepalive: true }).then(
@@ -225,17 +381,22 @@ export class Player {
 
   private refresh() {
     const { media } = this;
+    const paused = this.going ? !this.going.play : media.paused;
+    const time = this.started ? this.position() : this.state.time;
+    // What's converted only knows how much there is so far.
+    const known = !this.hls && !this.going && Number.isFinite(media.duration);
+    const duration = known ? media.duration : (this.state.item?.duration ?? 0);
     this.set({
-      paused: media.paused,
-      time: this.started ? media.currentTime : this.state.time,
-      duration: Number.isFinite(media.duration) ? media.duration : (this.state.item?.duration ?? 0),
+      paused,
+      time,
+      duration,
       volume: media.volume,
       muted: media.muted,
     });
     if ('mediaSession' in navigator) {
-      navigator.mediaSession.playbackState = this.state.item ? (media.paused ? 'paused' : 'playing') : 'none';
-      if (this.started && Number.isFinite(media.duration) && media.currentTime <= media.duration) {
-        navigator.mediaSession.setPositionState({ duration: media.duration, position: media.currentTime });
+      navigator.mediaSession.playbackState = this.state.item ? (paused ? 'paused' : 'playing') : 'none';
+      if (this.started && duration > 0 && time <= duration) {
+        navigator.mediaSession.setPositionState({ duration, position: time });
       }
     }
   }
@@ -259,9 +420,9 @@ export class Player {
   private offerMediaKeys() {
     if (!('mediaSession' in navigator)) return;
     const actions: Partial<Record<MediaSessionAction, MediaSessionActionHandler>> = {
-      play: () => this.media.paused && this.toggle(),
-      pause: () => this.media.pause(),
-      stop: () => this.media.pause(),
+      play: () => this.state.paused && this.toggle(),
+      pause: () => this.state.paused || this.toggle(),
+      stop: () => this.state.paused || this.toggle(),
       previoustrack: () => this.previous(),
       nexttrack: () => this.next(),
       seekbackward: () => this.skip(-1),

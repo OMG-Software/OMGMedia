@@ -14,8 +14,11 @@ import (
 //go:embed all:dist
 var embedded embed.FS
 
-// policy allows the page to use only what this server sends.
-const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; " +
+// policy allows the page to use only what this server sends. A script that
+// feeds the player piece by piece, as for converted films, has to use a blob:
+// address. Only the page's own scripts can make one, and here it can only be
+// played.
+const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; " +
 	"font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 // Handler serves the web interface.

@@ -21,6 +21,16 @@ export function makeVideos(root: string) {
   ffmpeg(root, 'Long Film (2020).mp4', ...picture(90), ...tone(90), ...h264, '-movflags', '+faststart');
   ffmpeg(root, 'Open Film (2021).webm', ...picture(20), ...tone(20), '-c:v', 'libvpx', '-deadline', 'realtime', '-c:a', 'libopus');
   ffmpeg(root, 'Old Film (1999).mpg', ...picture(2), ...tone(2), '-r', '25', '-c:v', 'mpeg2video', '-c:a', 'mp2');
+  // Browsers play the picture but not the sound. Its brightness tells the time:
+  // it goes up by two every second.
+  ffmpeg(
+    root,
+    'Disc Film (2003).mkv',
+    ...['-f', 'lavfi', '-i', "color=black:size=640x480:rate=12:duration=100,geq=lum='20+2*T':cb=128:cr=128"],
+    ...tone(100),
+    ...h264,
+    ...['-g', '60', '-c:a', 'dca', '-strict', '-2', '-ar', '48000', '-ac', '2'],
+  );
   for (const episode of [1, 2]) {
     ffmpeg(root, `Harbour/Harbour S01E0${episode}.mp4`, ...picture(3), ...tone(3), ...h264);
   }
@@ -36,6 +46,11 @@ export function makeMusic(root: string) {
       ...Object.entries(tags).flatMap(([k, v]) => ['-metadata', `${k}=${v}`]),
     );
   }
+}
+
+/** A long recording in a format that only Apple's browsers play. */
+export function makeRecording(root: string) {
+  ffmpeg(root, 'Lecture.m4a', ...tone(700, 330), '-ar', '16000', '-c:a', 'alac', '-metadata', 'title=Lecture');
 }
 
 export function makePhotos(root: string, howMany: number) {

@@ -84,13 +84,58 @@ export interface List {
   total: number;
 }
 
+export type Method = 'direct' | 'remux' | 'transcode' | 'none';
+
+/** What's done to the picture or the sound. */
+export interface Track {
+  codec: string;
+  converted: boolean;
+  width?: number;
+  height?: number;
+  tone_map?: boolean; // from HDR to normal
+  channels?: number;
+}
+
 export interface Decision {
-  method: 'direct' | 'none';
+  method: Method;
   url?: string;
   mime_type?: string;
-  reasons: string[];
-  position: number;
+  reasons: string[]; // why it isn't sent as it is
+  position: number; // where the user got to
+  offset: number; // where in the item what's at the URL starts
+  video?: Track; // if it's converted
+  audio?: Track;
 }
+
+/** Something that the server is converting. */
+export interface Transcode {
+  id: string;
+  item_id: number;
+  title: string;
+  for: string[]; // users and devices
+  method: Method;
+  reasons: string[];
+  container: string;
+  video?: Track;
+  audio?: Track;
+  encoder?: string; // for the picture
+  state: 'starting' | 'converting' | 'waiting' | 'finished';
+  start: number; // seconds
+  reached: number; // the place in the film
+  duration: number; // of the film
+  speed: number; // times as fast as playing, or 0 if it isn't known yet
+}
+
+export interface Transcodes {
+  limit: number; // how many at once, or 0 if it's turned off
+  hardware: string[]; // what can convert pictures, best first
+  checked: boolean; // whether that's known yet
+  jobs: Transcode[];
+}
+
+/** The most to send. An empty name has no limit. */
+export const qualities = ['', '1080p', '720p', '480p', '360p'] as const;
+export type Quality = (typeof qualities)[number];
 
 export interface Scan {
   library_id: number;
@@ -128,6 +173,9 @@ export interface Cast {
   volume: number | null; // percent, or null if it can't be changed
   muted: boolean;
   problem?: string;
+  quality: Quality; // the most to send to the device
+  method: Method;
+  reasons: string[]; // why it isn't sent as it is
   revision: number; // goes up with every change
 }
 

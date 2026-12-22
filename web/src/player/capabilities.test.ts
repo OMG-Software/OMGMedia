@@ -2,8 +2,9 @@ import { expect, test } from 'vitest';
 import { detect, type Browser } from './capabilities';
 
 /** A browser that supports types matching a pattern, up to a height. */
-function fake(pattern: RegExp, { height = 2160, hdr = false } = {}): Browser {
+function fake(pattern: RegExp, { height = 2160, hdr = false, pieces = /^$/ } = {}): Browser {
   return {
+    canPlayPieces: (type) => pieces.test(type),
     canPlayType: () => '',
     decodingInfo: async ({ video, audio }) => {
       if (video?.transferFunction && !hdr) return { supported: false };
@@ -35,4 +36,11 @@ test('falls back when a browser cannot answer in detail', async () => {
   for (const browser of [{ canPlayType }, { canPlayType, decodingInfo: refuses }]) {
     expect((await detect(browser)).containers).toEqual([{ name: 'mp4', video: ['h264'], audio: [] }]);
   }
+});
+
+test('reports what a script can put together, or the browser itself', async () => {
+  const caps = await detect(fake(/^video\/mp4.*avc1.64/, { pieces: /^video\/mp4.*(avc1|hvc1.1)|^audio\/mp4.*mp4a/ }));
+  expect(caps.containers).toContainEqual({ name: 'hls', video: ['h264', 'hevc'], audio: ['aac'] });
+  const apple = await detect({ canPlayType: (type) => (/mpegurl.*(avc1|mp4a)/.test(type) ? 'maybe' : '') });
+  expect(apple.containers).toEqual([{ name: 'hls', video: ['h264'], audio: ['aac'] }]);
 });

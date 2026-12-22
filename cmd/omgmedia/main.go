@@ -26,6 +26,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/transcode"
 	"github.com/OMG-Software/OMGMedia/web"
 )
 
@@ -90,7 +91,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 	}
 	ffmpeg, err := exec.LookPath(cfg.FFmpeg)
 	if err != nil {
-		return fmt.Errorf("ffmpeg is needed to make thumbnails; install it or set ffmpeg_path: %w", err)
+		return fmt.Errorf("ffmpeg is needed to make thumbnails and to convert media; install it or set ffmpeg_path: %w", err)
 	}
 	db, err := openStore(ctx, cfg)
 	if err != nil {
@@ -102,6 +103,13 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 	if err != nil {
 		return fmt.Errorf("open the artwork cache: %w", err)
 	}
+	converter, err := transcode.New(transcode.Config{
+		FFmpeg: ffmpeg, FFprobe: ffprobe, Dir: filepath.Join(cfg.DataDir, "transcode"), DiskLimit: cfg.Transcode.CacheSize,
+		MaxJobs: cfg.Transcode.MaxJobs, Encoder: cfg.Transcode.Encoder, Log: log,
+	})
+	if err != nil {
+		return fmt.Errorf("prepare to convert media: %w", err)
+	}
 	accounts := auth.New(db)
 	setup, err := accounts.NeedsSetup(ctx)
 	if err != nil {
@@ -112,7 +120,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		return fmt.Errorf("web.listen: %w", err)
 	}
 	defer listener.Close()
-	devices, err := listenDLNA(ctx, cfg, db, pictures, log)
+	devices, err := listenDLNA(ctx, cfg, db, pictures, converter, log)
 	if err != nil {
 		return err
 	}
@@ -124,7 +132,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 	}
 	server := &api.Server{
 		Store: db, Auth: accounts, Libraries: libraries, Artwork: pictures, Events: &events.Hub{},
-		UI: web.Handler(), Log: log, Hosts: cfg.Web.AllowedHosts, Stopping: ctx.Done(),
+		Convert: converter, UI: web.Handler(), Log: log, Hosts: cfg.Web.AllowedHosts, Stopping: ctx.Done(),
 	}
 	libraries.Changed = server.PublishScan
 	devices.connect(server)
@@ -135,6 +143,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 	}
 	tasks := append(devices.tasks(),
 		lifecycle.Task{Name: "libraries", Run: libraries.Run},
+		lifecycle.Task{Name: "converting", Run: converter.Run},
 		lifecycle.Task{Name: "web", Run: func(ctx context.Context) error {
 			return httpserver.Run(ctx, httpserver.Config{
 				Listener: listener, Handler: server.Handler(), Log: log, TLSCert: cfg.Web.TLSCert, TLSKey: cfg.Web.TLSKey,

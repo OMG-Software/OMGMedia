@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"time"
 
 	"golang.org/x/net/netutil"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/session"
 	"github.com/OMG-Software/OMGMedia/internal/ssdp"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/transcode"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
 )
 
@@ -46,7 +48,7 @@ type dlna struct {
 	log       *slog.Logger
 }
 
-func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, pictures *artwork.Cache, log *slog.Logger) (*dlna, error) {
+func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, pictures *artwork.Cache, converter *transcode.Manager, log *slog.Logger) (*dlna, error) {
 	if !cfg.DLNA.Enabled {
 		return nil, nil
 	}
@@ -77,15 +79,23 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 	d.finder = controller.NewFinder(controller.Config{Client: &upnp.Client{HTTP: client}, Events: events, Here: here, Log: log}, &d.renderers)
 	d.casts = &session.Manager{
 		Store: db, Renderers: &d.renderers, Signer: auth.NewSigner(key), Log: log,
+		Outputs: converter.Outputs(false), Release: converter.Release,
+		Convert: func(ctx context.Context, q transcode.Request) (time.Duration, error) {
+			job, err := converter.Open(ctx, q)
+			if err != nil {
+				return 0, err
+			}
+			return job.Start, nil
+		},
 		Address: func(device netip.Addr, token, name string) (file, picture string, err error) {
 			at, err := here(device)
 			folder := "http://" + at.String() + mediaserver.CastPath + token + "/"
-			return folder + mediaserver.CastFile(name), folder + mediaserver.CastPicture, err
+			return folder + name, folder + mediaserver.CastPicture, err
 		},
 	}
 	d.server = mediaserver.New(mediaserver.Config{
 		Library: db.Shared(), Artwork: pictures, UUID: uuid, Name: deviceName(cfg.DLNA.Name), Log: log,
-		Cast: d.casts.File, Notify: events,
+		Convert: converter, Cast: d.casts.File, Notify: events,
 	})
 	d.discovery = &ssdp.Server{
 		UUID: uuid, Types: d.server.Types(), Product: upnp.Product, Log: log,

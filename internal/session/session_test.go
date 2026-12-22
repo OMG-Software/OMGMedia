@@ -26,6 +26,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/ssdp"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/testnet"
+	"github.com/OMG-Software/OMGMedia/internal/transcode"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
 )
 
@@ -48,9 +49,12 @@ type fixture struct {
 	lib     store.Library
 	stop    func() // the manager
 
-	mu      sync.Mutex
-	ended   []Reason
-	changes int
+	mu        sync.Mutex
+	converted []transcode.Request // what was asked of the converter
+	released  []string
+	cantStart error // what it answers with instead
+	ended     []Reason
+	changes   int
 }
 
 // test runs a test in a bubble. The library isn't shared with devices.
@@ -90,18 +94,42 @@ func newFixture(t *testing.T) *fixture {
 		Store: f.db, Renderers: registry, Signer: auth.NewSigner([]byte("key")), Log: log,
 		Address: func(_ netip.Addr, token, name string) (string, string, error) {
 			base := "http://" + ourAddress + ":8200" + mediaserver.CastPath + token + "/"
-			return base + mediaserver.CastFile(name), base + mediaserver.CastPicture, nil
+			return base + name, base + mediaserver.CastPicture, nil
 		},
 		Changed: func() { f.mu.Lock(); f.changes++; f.mu.Unlock() },
 		Ended:   func(_ Session, why Reason) { f.mu.Lock(); f.ended = append(f.ended, why); f.mu.Unlock() },
 	}
 	f.stop = f.run(f.Manager.Run)
-	f.network.Serve(t, ourAddress+":8200", mediaserver.New(mediaserver.Config{
-		Library: f.db.Shared(), UUID: "x", Name: "x", Log: log, Cast: f.File, Notify: events,
-	}).Handler())
+	server := mediaserver.New(mediaserver.Config{Library: f.db.Shared(), UUID: "x", Name: "x", Log: log, Cast: f.File, Notify: events}).Handler()
+	f.network.Serve(t, ourAddress+":8200", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Real conversions need processes, which don't go with a pretend clock.
+		if parts := strings.Split(r.URL.Path, "/"); strings.HasPrefix(parts[len(parts)-1], "converted.") {
+			if c, err := f.File(r.Context(), parts[len(parts)-2]); err != nil || c.Name() != parts[len(parts)-1] {
+				http.NotFound(w, r)
+			}
+			return
+		}
+		server.ServeHTTP(w, r)
+	}))
 	finder.Heard(ssdp.Announcement{Type: dlna.Type, ID: tvUUID, Location: "http://" + tvAddress + "/device.xml", From: netip.MustParseAddr(tvAddress)})
 	synctest.Wait()
 	return f
+}
+
+// converts turns converting on. Like the real one, it can only start at some
+// places: here, every ten seconds.
+func (f *fixture) converts() {
+	f.Outputs = []string{media.MPEGTS, media.MP3}
+	f.Convert = func(_ context.Context, r transcode.Request) (time.Duration, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.cantStart != nil {
+			return 0, f.cantStart
+		}
+		f.converted = append(f.converted, r)
+		return r.Start.Truncate(10 * time.Second), nil
+	}
+	f.Release = func(owner string) { f.mu.Lock(); f.released = append(f.released, owner); f.mu.Unlock() }
 }
 
 // run runs a task until the test ends, or the function returned is called.
@@ -150,7 +178,7 @@ func (f *fixture) add(kind media.Kind, length time.Duration, names ...string) (i
 		files = append(files, store.ScannedFile{
 			File: store.File{Path: path, Fingerprint: path, Size: 20}, Description: d,
 			Info: &media.Info{Format: map[string]string{".avi": "avi", ".flac": "flac", ".mp4": "mov,mp4,m4a,3gp,3g2,mj2", ".mp3": "mp3", ".jpg": "jpeg_pipe"}[extension],
-				Duration: length, Streams: []media.Stream{{Type: stream, Codec: codec}}},
+				Duration: length, Streams: []media.Stream{{Type: stream, Codec: codec, Width: 1920, Height: 1080, Channels: 2, SampleRate: 48000}}},
 		})
 	}
 	if err := f.db.SaveScanned(f.Context(), f.lib.ID, files, time.Now()); err != nil {
@@ -674,12 +702,12 @@ func TestTokens(t *testing.T) {
 
 		for _, bad := range []string{token[1:], token + "x", "x", f.Signer.Sign(film, time.Now().Add(-time.Second)),
 			auth.NewSigner([]byte("guess")).Sign(film, time.Now().Add(time.Hour)), f.Signer.Sign(999, time.Now().Add(time.Hour))} {
-			if _, _, _, err := f.File(f.Context(), bad); !errors.Is(err, store.ErrNotFound) {
+			if _, err := f.File(f.Context(), bad); !errors.Is(err, store.ErrNotFound) {
 				f.Errorf("%s: %v", bad, err)
 			}
 		}
-		if _, file, _, err := f.File(f.Context(), f.Signer.Sign(film, time.Now().Add(time.Hour))); err != nil || file.ItemID != film {
-			f.Errorf("a good one: %+v, %v", file, err)
+		if c, err := f.File(f.Context(), f.Signer.Sign(film, time.Now().Add(time.Hour))); err != nil || c.File.ItemID != film {
+			f.Errorf("a good one: %+v, %v", c, err)
 		}
 	})
 }

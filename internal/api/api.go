@@ -24,6 +24,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/session"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
+	"github.com/OMG-Software/OMGMedia/internal/transcode"
 )
 
 const (
@@ -44,7 +45,10 @@ type Server struct {
 	// that's turned off.
 	Renderers *renderer.Registry
 	Casts     *session.Manager
-	Log       *slog.Logger
+	// Convert is for what a browser can't play as it is. It's nil if that's
+	// not done.
+	Convert *transcode.Manager
+	Log     *slog.Logger
 	// UI serves everything that isn't the API. It may be nil.
 	UI http.Handler
 	// Hosts are extra names the server may be reached by.
@@ -117,7 +121,13 @@ func (s *Server) Handler() http.Handler {
 	route(store.Viewer, "POST "+v1+"/items/{id}/playback", s.playback)
 	route(store.Viewer, "PUT "+v1+"/items/{id}/progress", s.setProgress)
 
+	route(store.Viewer, "GET "+v1+"/streams/{id}/{name}", s.stream)
+	route(store.Viewer, "DELETE "+v1+"/players/{player}", s.closePlayer)
+	route(store.Admin, "GET "+v1+"/transcodes", s.transcodes)
+	route(store.Admin, "DELETE "+v1+"/transcodes/{id}", s.stopTranscode)
+
 	route(store.Viewer, "GET "+v1+"/renderers", s.renderers)
+	route(store.Viewer, "PATCH "+v1+"/renderers/{id}", s.updateRenderer)
 	route(store.Viewer, "GET "+v1+"/cast/sessions", s.casts)
 	route(store.Viewer, "POST "+v1+"/cast/sessions", s.startCast)
 	route(store.Viewer, "GET "+v1+"/cast/sessions/{id}", s.cast)
@@ -156,6 +166,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	wait, isWait := errors.AsType[auth.WaitError](err)
 	unsupported, isUnsupported := errors.AsType[*session.UnsupportedError](err)
 	device, isDevice := errors.AsType[*session.DeviceError](err)
+	conversion, isConversion := errors.AsType[*transcode.FailedError](err)
 	_, isTooLarge := errors.AsType[*http.MaxBytesError](err)
 	switch {
 	case isRequest:
@@ -186,6 +197,18 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case isDevice:
 		status, code, message = http.StatusBadGateway, "device", device.Error()+"."
 		s.Log.Info("a device didn't do as it was told", "device", device.Name, "error", device.Err)
+	case isConversion:
+		status, code, message = http.StatusConflict, "not_converted", "This has to be converted to play here, and that failed. The server's log has details."
+		s.Log.Info("couldn't convert something for a browser", "path", r.URL.Path, "error", conversion.Err)
+	case errors.Is(err, context.DeadlineExceeded):
+		status, code, message = http.StatusServiceUnavailable, "too_slow", "This has to be converted to play here, and that takes too long."
+	case errors.Is(err, transcode.ErrBusy):
+		w.Header().Set("Retry-After", "60")
+		status, code, message = http.StatusServiceUnavailable, "busy", "This has to be converted to play here, and the server is busy converting other things. Try again later."
+	case errors.Is(err, transcode.ErrStopped):
+		status, code, message = http.StatusGone, "stopped", "An admin stopped this from being converted. Try again in a minute."
+	case errors.Is(err, transcode.ErrNotFound):
+		status, code, message = http.StatusNotFound, "ended", "That has already ended."
 	case errors.Is(err, session.ErrPhoto):
 		status, code, message = http.StatusConflict, "unsupported", "Photos can't be played on another device yet."
 	case errors.Is(err, session.ErrNoRenderer):
@@ -196,7 +219,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		status, code, message = http.StatusConflict, "no_more", "There's nothing more to play."
 	case errors.Is(err, session.ErrReplaced):
 		status, code, message = http.StatusConflict, "replaced", "Something else was started on that device."
-	case errors.Is(err, session.ErrStopping):
+	case errors.Is(err, session.ErrStopping), errors.Is(err, transcode.ErrStopping):
 		status, code, message = http.StatusServiceUnavailable, "starting", "The server is starting or stopping. Try again in a moment."
 	case errors.Is(err, session.ErrList):
 		status, code, message = http.StatusBadRequest, "invalid", "That isn't a list to play from."

@@ -1,6 +1,6 @@
 // Turning data into words.
 
-import type { Container, Item, Stream } from './api';
+import type { Container, Item, Quality, Stream, Track } from './api';
 
 /** 65 → "1:05", 3725 → "1:02:05" */
 export function clock(seconds: number): string {
@@ -92,4 +92,31 @@ export function describeStream(s: Stream): string {
   ]
     .filter(Boolean)
     .join(', ');
+}
+
+const codecNames: Record<string, string> = { h264: 'H.264', ac3: 'Dolby Digital' };
+
+/** What was done to something that couldn't be sent as it is. */
+export function describeConversion({ video, audio }: { video?: Track | undefined; audio?: Track | undefined }): string {
+  const name = ({ codec }: Track) => codecNames[codec] ?? codec.toUpperCase();
+  const said: string[] = [];
+  const same: string[] = [];
+  if (video?.converted) {
+    said.push(`The picture is converted to ${name(video)}, ${video.width}×${video.height}${video.tone_map ? ', and from HDR to normal colours' : ''}.`);
+  } else if (video) {
+    same.push('picture');
+  }
+  if (audio?.converted) {
+    said.push(`The sound is converted to ${name(audio)}, ${channelNames[audio.channels ?? 0] ?? `${audio.channels} channels`}.`);
+  } else if (audio) {
+    same.push('sound');
+  }
+  if (same.length) {
+    said.push(`The ${same.join(' and ')} ${same.length > 1 ? 'are' : 'is'} the original${said.length ? '' : ', in another kind of file'}.`);
+  }
+  return said.join(' ');
+}
+
+export function qualityName(quality: Quality): string {
+  return quality ? `Up to ${quality}` : 'The best there is';
 }

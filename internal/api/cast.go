@@ -2,10 +2,12 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/auth"
 	"github.com/OMG-Software/OMGMedia/internal/events"
+	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
 	"github.com/OMG-Software/OMGMedia/internal/session"
 )
@@ -36,6 +38,30 @@ func (s *Server) renderers(w http.ResponseWriter, _ *http.Request, _ auth.Sessio
 	return send(w, http.StatusOK, s.rendererList())
 }
 
+// updateRenderer changes what users have chosen for a device.
+func (s *Server) updateRenderer(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	var in struct {
+		Quality *string `json:"quality"` // the most to send, or "" for no limit
+	}
+	if err := receive(w, r, &in); err != nil {
+		return err
+	}
+	if in.Quality == nil {
+		return invalid("Give a quality.")
+	}
+	q, ok := playback.QualityNamed(*in.Quality)
+	if !ok {
+		return invalid("There's no such quality.")
+	}
+	if s.Casts == nil {
+		return session.ErrNoRenderer
+	}
+	if err := s.Casts.SetQuality(r.Context(), r.PathValue("id"), q); err != nil {
+		return err
+	}
+	return done(w)
+}
+
 type queueJSON struct {
 	Path  string `json:"path"` // of a list in this API
 	Index int    `json:"index"`
@@ -56,6 +82,9 @@ type castJSON struct {
 	Duration float64         `json:"duration"` // seconds, or 0 if it isn't known
 	Volume   *int            `json:"volume"`   // percent, or null if it can't be changed
 	Muted    bool            `json:"muted"`
+	Quality  string          `json:"quality"` // the most to send to the device, or "" for no limit
+	Method   playback.Method `json:"method"`
+	Reasons  []string        `json:"reasons"` // why the file isn't sent as it is
 	Problem  string          `json:"problem,omitempty"`
 	// Revision goes up with every change. An answer and an event can arrive in
 	// either order, and this tells which is newer.
@@ -66,6 +95,10 @@ func toCast(c session.Session) castJSON {
 	out := castJSON{
 		ID: c.ID, User: c.UserName, Renderer: toRenderer(c.Renderer), Item: toItem(c.Item), Previous: c.Previous, Next: c.Next,
 		Status: c.Status, Position: c.Now().Seconds(), Duration: c.Duration.Seconds(), Muted: c.Muted, Problem: c.Problem, Revision: c.Revision,
+		Quality: c.Quality, Method: c.Method, Reasons: []string{},
+	}
+	if c.Reasons != "" {
+		out.Reasons = strings.Split(c.Reasons, "\n")
 	}
 	if c.Queue.List != "" {
 		out.Queue = &queueJSON{c.Queue.List, c.Queue.Index}

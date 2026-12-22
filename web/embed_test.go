@@ -45,8 +45,8 @@ func TestHandler(t *testing.T) {
 		if strings.Contains(w.Header().Get("Cache-Control"), "immutable") != tt.cached {
 			t.Errorf("%s: caching is %q", tt.path, w.Header().Get("Cache-Control"))
 		}
-		if !strings.Contains(w.Header().Get("Content-Security-Policy"), "script-src 'self'") {
-			t.Errorf("%s: no policy", tt.path)
+		if got := w.Header().Get("Content-Security-Policy"); !strings.Contains(got, "script-src 'self';") || strings.Count(got, "blob:") != 1 || strings.Contains(got, "unsafe") {
+			t.Errorf("%s: the policy is %q", tt.path, got)
 		}
 	}
 }

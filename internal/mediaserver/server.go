@@ -20,8 +20,8 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/gena"
 	"github.com/OMG-Software/OMGMedia/internal/httpserver"
 	"github.com/OMG-Software/OMGMedia/internal/lan"
-	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/transcode"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
 )
 
@@ -62,11 +62,15 @@ type Config struct {
 	Name    string // shown on devices
 	Log     *slog.Logger
 
-	// Cast finds the file that a signed token is for, and fails with
+	// Convert makes files that a device can play from those that it can't. Nil
+	// means that's not done.
+	Convert *transcode.Manager
+
+	// Cast finds what a signed token is for, and fails with
 	// store.ErrNotFound if it isn't valid. A user can cast from a library that
 	// isn't shared, so this is the only way that devices get at one. Nil means
 	// there's no casting.
-	Cast func(ctx context.Context, token string) (store.Library, store.File, *media.Info, error)
+	Cast func(ctx context.Context, token string) (Cast, error)
 	// Notify takes the events that devices send us. It may be nil.
 	Notify http.Handler
 }
@@ -146,6 +150,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.device.Register(mux)
 	mux.HandleFunc("GET /media/{name}", s.media)
+	mux.HandleFunc("GET /converted/{name}", s.converted)
 	mux.HandleFunc("GET /art/{size}/{name}", s.art)
 	if s.Cast != nil {
 		mux.HandleFunc("GET "+CastPath+"{token}/{name}", s.cast)

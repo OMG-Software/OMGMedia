@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +32,7 @@ type Behaviour struct {
 
 	StartDelay time.Duration // before it's PLAYING
 	CantPlay   bool          // it gives up on whatever it's given
+	OnlyPlays  string        // it gives up on addresses that don't end with this
 	Locked     bool          // it can't be given anything else until it's stopped
 	NotReady   time.Duration // after being given something, it refuses to play for this long
 
@@ -394,7 +396,7 @@ func (d *Device) start() {
 			return
 		}
 		d.later(d.behaviour.StartDelay, func() {
-			if d.behaviour.CantPlay || (status != http.StatusOK && status != http.StatusPartialContent) {
+			if d.behaviour.CantPlay || !strings.HasSuffix(uri, d.behaviour.OnlyPlays) || (status != http.StatusOK && status != http.StatusPartialContent) {
 				d.enter(stopped, 0)
 				return
 			}

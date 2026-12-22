@@ -12,10 +12,36 @@ import (
 
 // anything is assumed of a device that doesn't say what it can play. The worst
 // that can happen is that it shows an error.
-var anything = playback.Capabilities{
-	Containers: []playback.ContainerSupport{{Name: playback.Any, Video: []string{playback.Any}, Audio: []string{playback.Any}}},
-	HDR:        allHDR, Photos: []string{playback.Any},
+var anything = playback.Capabilities{Containers: anyContainer(), HDR: allHDR, Photos: []string{playback.Any}}
+
+func anyContainer() (all []playback.ContainerSupport) {
+	// Which files are only sound, and which can hold both.
+	sound, both := map[string]bool{}, map[string]bool{}
+	for mimeType, names := range containers {
+		for _, name := range names {
+			if strings.HasPrefix(mimeType, "video/") {
+				both[name] = true
+			} else {
+				sound[name] = true
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(sound)) {
+		if !both[name] {
+			all = append(all, playback.ContainerSupport{Name: name, Audio: []string{playback.Any}})
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(both)) {
+		all = append(all, playback.ContainerSupport{Name: name, Video: []string{playback.Any}, Audio: usualSound})
+	}
+	return all
 }
+
+// usualSound is what to expect in a film if a device names no codecs. When a
+// TV can't show a picture it says so, and then we can send something else. But
+// if it doesn't know the sound, as with DTS, it often plays the film in
+// silence, and nothing tells us.
+var usualSound = []string{"aac", "ac3", "mp2", "mp3", "pcm_s16le"}
 
 // There's no way for a device to say that it can't show HDR.
 var allHDR = []string{media.HDR10, media.HLG, media.DolbyVision}
@@ -108,7 +134,9 @@ func capabilities(formats []upnp.Format) playback.Capabilities {
 				list := found[name].audio
 				if isVideo {
 					list = found[name].video
-					found[name].audio[playback.Any] = true
+					for _, codec := range usualSound {
+						found[name].audio[codec] = true
+					}
 				}
 				for _, codec := range inside {
 					list[codec] = true

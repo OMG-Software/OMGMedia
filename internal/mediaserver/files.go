@@ -6,11 +6,14 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
 	"github.com/OMG-Software/OMGMedia/internal/media"
+	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
+	"github.com/OMG-Software/OMGMedia/internal/transcode"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
 )
 
@@ -42,7 +45,8 @@ func (u urls) art(id string) []upnp.Art {
 	return []upnp.Art{{URL: u.picture(id, thumbnail), Profile: thumbnail}, {URL: u.picture(id, small), Profile: small}}
 }
 
-func itemObject(i store.SharedItem, parent string, u urls) upnp.Object {
+// itemObject describes an item. outputs are what it could be converted to.
+func itemObject(i store.SharedItem, parent string, u urls, outputs []string) upnp.Object {
 	id := objectID{'i', i.ID, ""}.String()
 	o := upnp.Object{
 		ID: id, ParentID: parent, Title: i.Title, Class: upnp.Class(i.Kind),
@@ -52,6 +56,13 @@ func itemObject(i store.SharedItem, parent string, u urls) upnp.Object {
 	original.Duration = i.Duration
 	o.Resources = []upnp.Resource{original}
 	if i.Kind != media.Photo {
+		if plan, first, ok := alternative(i.Kind, i.Path, i.Info, outputs); ok {
+			other := upnp.ConvertedResource(u.base+"/converted/"+id+media.Extension(plan.Container), plan, i.Duration)
+			// Many devices only try the first.
+			if o.Resources = append(o.Resources, other); first {
+				o.Resources[0], o.Resources[1] = o.Resources[1], o.Resources[0]
+			}
+		}
 		_, cover := i.Info.CoverStream()
 		if i.Kind == media.Video || cover || i.Sidecar {
 			o.Art = u.art(id)
@@ -87,6 +98,17 @@ func fileID(name string) (objectID, bool) {
 //
 // Header.Set would change the case of the names, and some devices care.
 func negotiate(w http.ResponseWriter, r *http.Request, p upnp.ProtocolInfo) bool {
+	// We can only move around in an original by bytes, as we say in its
+	// protocolInfo. Sending the start instead would confuse the device.
+	if r.Header.Get("Range") == "" && (r.Header.Get("TimeSeekRange.dlna.org") != "" || r.Header.Get("PlaySpeed.dlna.org") != "") {
+		http.Error(w, "use Range to seek", http.StatusNotAcceptable)
+		return false
+	}
+	return agree(w, r, p)
+}
+
+// agree is the part of negotiate that's the same for what's converted.
+func agree(w http.ResponseWriter, r *http.Request, p upnp.ProtocolInfo) bool {
 	if v := r.Header.Get("getcontentFeatures.dlna.org"); v != "" && v != "1" {
 		http.Error(w, "getcontentFeatures.dlna.org must be 1", http.StatusBadRequest)
 		return false
@@ -98,12 +120,6 @@ func negotiate(w http.ResponseWriter, r *http.Request, p upnp.ProtocolInfo) bool
 		mode = upnp.Background
 	case !strings.EqualFold(asked, mode):
 		http.Error(w, "that transfer mode isn't for this kind of file", http.StatusNotAcceptable)
-		return false
-	}
-	// We can only move around in an original by bytes, as we say in its
-	// protocolInfo. Sending the start instead would confuse the device.
-	if r.Header.Get("Range") == "" && (r.Header.Get("TimeSeekRange.dlna.org") != "" || r.Header.Get("PlaySpeed.dlna.org") != "") {
-		http.Error(w, "use Range to seek", http.StatusNotAcceptable)
 		return false
 	}
 	h := w.Header()
@@ -139,28 +155,66 @@ const (
 	CastPicture = "art.jpg"
 )
 
+// Cast is something that a user plays on a device.
+type Cast struct {
+	ID      string // the same until the user plays something else there
+	Device  string // its name
+	Item    store.Item
+	Library store.Library
+	File    store.File
+	Info    *media.Info
+	// Plan says how to convert it, and Start from where. Without a plan, it's
+	// sent as it is.
+	Plan  *playback.Decision
+	Start time.Duration
+}
+
+// Owner identifies whoever plays it to the converter.
+func (c Cast) Owner() string { return "cast:" + c.ID }
+
+// Request returns what to ask of the converter. Asking the same again joins in
+// with what is there.
+func (c Cast) Request() transcode.Request {
+	return transcode.Request{
+		Owner:  transcode.Owner{ID: c.Owner(), Name: c.Device, Jobs: 1, Keep: true},
+		Source: transcode.Source{ItemID: c.Item.ID, Title: c.Item.Title, Root: c.Library.Root, Path: c.File.Path, Info: c.Info},
+		Plan:   *c.Plan, Start: c.Start,
+	}
+}
+
+// Name returns what to call the file. The extension is only there because some
+// devices go by it.
+func (c Cast) Name() string {
+	if c.Plan != nil {
+		return "converted" + media.Extension(c.Plan.Container)
+	}
+	return CastFile(c.File.Path)
+}
+
 // CastFile returns the name to use for a file. The extension is only there
 // because some devices go by it.
 func CastFile(name string) string { return "media" + strings.ToLower(path.Ext(name)) }
 
 // cast sends a file that a user is playing on a device.
 func (s *Server) cast(w http.ResponseWriter, r *http.Request) {
-	lib, f, info, err := s.Cast(r.Context(), r.PathValue("token"))
+	c, err := s.Cast(r.Context(), r.PathValue("token"))
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	switch r.PathValue("name") {
-	case CastFile(f.Path):
-		if !negotiate(w, r, upnp.Original(f.Path, info)) {
+	switch name := r.PathValue("name"); {
+	case name == c.Name() && c.Plan != nil:
+		s.play(w, r, c.Request(), c.Item.Duration)
+	case name == c.Name():
+		if !negotiate(w, r, upnp.Original(c.File.Path, c.Info)) {
 			return
 		}
-		err = stream.File(w, r, lib.Root, f.Path)
-	case CastPicture:
+		err = stream.File(w, r, c.Library.Root, c.File.Path)
+	case name == CastPicture:
 		if !negotiate(w, r, scaled(small)) {
 			return
 		}
-		err = stream.Artwork(w, r, s.Artwork, lib.Root, f, info, sizes[small])
+		err = stream.Artwork(w, r, s.Artwork, c.Library.Root, c.File, c.Info, sizes[small])
 	default:
 		err = store.ErrNotFound
 	}
@@ -207,8 +261,11 @@ func (s *Server) art(w http.ResponseWriter, r *http.Request) {
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	delete(w.Header(), "transferMode.dlna.org")
 	delete(w.Header(), "contentFeatures.dlna.org")
+	delete(w.Header(), "TimeSeekRange.dlna.org")
 	switch {
 	case r.Context().Err() != nil: // the device has gone
+	case busy(w, err):
+		s.Log.Info("can't convert something for a device", "path", loggable(r), "error", err)
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, stream.ErrGone), errors.Is(err, artwork.ErrNone):
 		s.Log.Debug("nothing to send to a device", "path", loggable(r), "error", err)
 		http.NotFound(w, r)

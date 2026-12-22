@@ -1,6 +1,8 @@
 // Finds out what this browser can play, by asking it. The server decides what
 // to do about it. See playback.Capabilities on the server.
 
+import { mediaSource } from './hls';
+
 export interface Capabilities {
   containers: { name: string; video?: string[]; audio?: string[] }[];
   video: Record<string, { width?: number; height?: number; bit_depth?: number }>;
@@ -13,15 +15,19 @@ export interface Capabilities {
 export interface Browser {
   decodingInfo?: (config: MediaDecodingConfiguration) => Promise<{ supported: boolean }>;
   canPlayType: (type: string) => string;
+  /** Whether it plays pieces of a type that a script gives it. */
+  canPlayPieces?: (type: string) => boolean;
 }
 
 function thisBrowser(): Browser {
   const probe = document.createElement('video');
+  const pieces = mediaSource();
   // Older types, and pages without it, make this possibly undefined.
   const info = navigator.mediaCapabilities as MediaCapabilities | undefined;
   return {
     ...(info && { decodingInfo: (config: MediaDecodingConfiguration) => info.decodingInfo(config) }),
     canPlayType: (type) => probe.canPlayType(type),
+    ...(pieces && { canPlayPieces: (type: string) => pieces.isTypeSupported(type) }),
   };
 }
 
@@ -63,6 +69,10 @@ const audioCodecs: Record<string, string> = {
 };
 // These hold one codec each, which isn't named in their type.
 const singleCodec: Record<string, string> = { mp3: 'mp3', flac: 'flac', aac: 'aac' };
+
+// What we can put in HLS, less what hls.js can't tell apart.
+const hlsVideo = ['h264', 'hevc', 'vp9', 'av1'];
+const hlsAudio = ['aac', 'ac3', 'eac3', 'opus', 'flac'];
 
 // Every current browser shows these.
 const photos = ['jpeg', 'png', 'gif', 'webp', 'bmp'];
@@ -106,12 +116,24 @@ export async function detect(browser: Browser): Promise<Capabilities> {
     }),
   );
 
+  // Converted films come in pieces, which only a script or Apple's browsers
+  // can put together.
+  const playlists = (kind: string, codec = '') =>
+    browser.canPlayPieces
+      ? browser.canPlayPieces(`${kind}/mp4; codecs="${codec}"`)
+      : browser.canPlayType(`application/vnd.apple.mpegurl; codecs="${codec}"`) !== '';
+  containers.push({
+    name: 'hls',
+    video: hlsVideo.filter((codec) => playlists('video', videoCodecs[codec]?.[0])),
+    audio: hlsAudio.filter((codec) => playlists('audio', audioCodecs[codec])),
+  });
+
   // Limits are asked about in a container known to work.
   const video: Capabilities['video'] = {};
   const hdr = new Set<string>();
   await Promise.all(
     Object.entries(videoCodecs).map(async ([codec, [plain, deep]]) => {
-      const container = containers.find((c) => c.video.includes(codec));
+      const container = containers.find((c) => c.name in videoContainers && c.video.includes(codec));
       if (!container) return;
       const type = (codecs: string) => `${videoContainers[container.name]}; codecs="${codecs}"`;
       const limits: Capabilities['video'][string] = {};

@@ -169,6 +169,17 @@ func output(ctx context.Context, name string, args ...string) ([]byte, error) {
 // ffmpeg the test is skipped, except in CI, where that's a failure.
 func Dir(t testing.TB) string {
 	t.Helper()
+	Needed(t)
+	dir := t.TempDir()
+	if err := Generate(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// Needed skips a test if there's no ffmpeg, except in CI.
+func Needed(t testing.TB) {
+	t.Helper()
 	for _, tool := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			if os.Getenv("CI") != "" {
@@ -177,9 +188,20 @@ func Dir(t testing.TB) string {
 			t.Skipf("needs %s", tool)
 		}
 	}
-	dir := t.TempDir()
-	if err := Generate(t.Context(), dir); err != nil {
+}
+
+// Clock writes a film whose picture and sound tell the time, to check that
+// converting and seeking keep them right. Its brightness is 20 at the start and
+// 8 more after each second, and it beeps for a quarter of every fourth second.
+// It has a whole picture every four seconds, and more says how to encode it.
+func Clock(t testing.TB, path string, length int, more ...string) {
+	t.Helper()
+	args := []string{
+		"-f", "lavfi", "-i", fmt.Sprintf("color=black:size=320x180:rate=24:duration=%d,geq=lum='20+8*floor(T+0.001)':cb=128:cr=128", length),
+		"-f", "lavfi", "-i", fmt.Sprintf("aevalsrc='if(lt(mod(t,4),0.25),0.5*sin(880*PI*t),0)':sample_rate=48000:duration=%d", length),
+		"-g", "96", "-keyint_min", "96", "-sc_threshold", "0",
+	}
+	if err := ffmpeg(t.Context(), append(append(args, more...), path)...); err != nil {
 		t.Fatal(err)
 	}
-	return dir
 }

@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
@@ -36,6 +38,18 @@ func Input(file string) []string {
 	return append(args, "-i", "file:"+file)
 }
 
+// OpenInput is Input for a file that's already open, and is handed to the
+// program by RunOn or Start. Opening it ourselves means that a path can't lead
+// out of its library, not even if it changes at the last moment. format is
+// ffprobe's name for what the file was when it was scanned.
+func OpenInput(format string) []string {
+	args := []string{"-protocol_whitelist", "file", "-format_whitelist", formats}
+	if name, _, _ := strings.Cut(format, ","); slices.Contains(strings.Split(formats, ","), name) {
+		args = append(args, "-f", name) // it can't turn out to be anything else
+	}
+	return append(args, "-i", "file:/dev/fd/3") // the first of ExtraFiles
+}
+
 // ExitError reports that the program ran and failed, which usually means
 // something is wrong with the input file.
 type ExitError struct {
@@ -59,23 +73,38 @@ var errTooMuchOutput = errors.New("too much output")
 // error is an *ExitError only if the program itself reported failure, not if
 // it couldn't start or ctx ended.
 func Run(ctx context.Context, limit int, program string, args ...string) ([]byte, error) {
+	return RunOn(ctx, nil, limit, program, args...)
+}
+
+// RunOn is Run with a file for the program, which its arguments refer to with
+// OpenInput.
+func RunOn(ctx context.Context, file *os.File, limit int, program string, args ...string) ([]byte, error) {
 	stdout := capped{limit: limit, strict: true}
 	stderr := capped{limit: 2048}
 	cmd := lifecycle.Command(ctx, program, args...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if file != nil {
+		cmd.ExtraFiles = []*os.File{file}
+	}
 	err := cmd.Run()
-	switch {
-	case ctx.Err() != nil:
-		return nil, fmt.Errorf("%s: %w", program, context.Cause(ctx))
-	case stdout.exceeded:
+	if stdout.exceeded && ctx.Err() == nil {
 		return nil, &ExitError{Program: program, err: errTooMuchOutput}
-	case err != nil:
-		if _, ok := errors.AsType[*exec.ExitError](err); ok {
-			return nil, &ExitError{Program: program, Output: strings.TrimSpace(strings.ToValidUTF8(string(stderr.data), "?")), err: err}
-		}
+	}
+	if err = explain(ctx, program, stderr.data, err); err != nil {
 		return nil, err
 	}
 	return stdout.data, nil
+}
+
+// explain turns the result of running a program into the error to return.
+func explain(ctx context.Context, program string, stderr []byte, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("%s: %w", program, context.Cause(ctx))
+	}
+	if _, ok := errors.AsType[*exec.ExitError](err); ok {
+		return &ExitError{Program: program, Output: strings.TrimSpace(strings.ToValidUTF8(string(stderr), "?")), err: err}
+	}
+	return err
 }
 
 // capped keeps the first limit bytes. When strict, going over is an error,

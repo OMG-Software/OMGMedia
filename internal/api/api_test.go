@@ -184,12 +184,14 @@ func TestWhoMayDoWhat(t *testing.T) {
 	nobody := f.client()
 	forAdmins := []string{
 		"GET /users", "GET /folders", "POST /users", "PATCH /users/1", "DELETE /users/1", "POST /libraries",
+		"GET /transcodes", "DELETE /transcodes/x",
 		"PATCH /libraries/1", "DELETE /libraries/1", "POST /libraries/1/scan",
 	}
 	forAll := []string{
 		"GET /me", "PUT /me/password", "GET /libraries", "GET /libraries/1/items", "GET /libraries/1/containers",
 		"GET /containers/1", "GET /containers/1/children", "GET /containers/1/artwork", "GET /search", "GET /items/1", "GET /items/1/artwork",
 		"GET /items/1/stream", "HEAD /items/1/stream", "POST /items/1/playback", "PUT /items/1/progress", "GET /events",
+		"GET /streams/x/index.m3u8", "GET /streams/x/0.m4s", "DELETE /players/x", "PATCH /renderers/x",
 		"GET /renderers", "GET /cast/sessions", "POST /cast/sessions", "GET /cast/sessions/1", "POST /cast/sessions/1/commands", "POST /logout",
 	}
 	for _, route := range append(slices.Clone(forAdmins), forAll...) {

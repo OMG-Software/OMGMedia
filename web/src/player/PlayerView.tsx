@@ -7,6 +7,7 @@ import { CastButton } from '../cast/CastButton';
 import { clock, subtitle } from '../format';
 import { Picture } from '../parts/Picture';
 import { Slider } from '../parts/Slider';
+import { ConversionButton, isConverted } from './Conversion';
 import { player, type State } from './player';
 import { pageState, usePlayer } from './usePlayer';
 
@@ -143,6 +144,7 @@ function Film({ state }: { state: State }) {
         <div>
           <h2>{item.title}</h2>
           <p>{subtitle(item)}</p>
+          {state.decision && isConverted(state.decision) && <p>Converted: {state.decision.reasons.join(', ')}</p>}
         </div>
       </div>
       {state.loading && !state.problems.length && <div className="spinner" role="status" aria-label="Loading" />}
@@ -153,6 +155,7 @@ function Film({ state }: { state: State }) {
           <Transport state={state} skips />
           <span className="spacer" />
           <Volume state={state} />
+          <ConversionButton item={item} decision={state.decision} quality={state.quality} />
           <CastButton
             start={async (id) => {
               await player.handOver((position) => castTo(id, item, position, state.queue));
@@ -182,6 +185,7 @@ function Music({ state, item }: { state: State; item: Item }) {
       <div className="buttons">
         <Transport state={state} />
         <Volume state={state} />
+        <ConversionButton item={item} decision={state.decision} quality={state.quality} />
         <CastButton
           start={async (id) => {
             await player.handOver((position) => castTo(id, item, position, state.queue));

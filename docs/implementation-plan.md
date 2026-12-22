@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 to M5 are built, though neither M4 nor M5 has been tried on a real TV; M6 is next**. Last updated 2026-12-22.
+Status: **M0 to M6 are built, though M4, M5 and M6 haven't been tried on a real TV; M7 and M8 are next**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -35,7 +35,7 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 |---|---|---|---|---|
 | D1 | Go module path | `github.com/OMG-Software/OMGMedia` | Matches the sibling projects. Confirmed by the owner | Settled |
 | D2 | Web UI stack | React, TypeScript, Vite, embedded with `go:embed` | The player, queue and live cast state suit a client-side app; embedding keeps one binary. Accepted by the owner | Settled |
-| D3 | Target devices | **Open.** No physical devices named yet | Decides which workarounds matter. M4 and M5 were built and tested without any, so nothing depends on this yet | M6 exit |
+| D3 | Target devices | **Open.** No physical devices named yet | Decides which workarounds matter. M4 to M6 were built and tested without any, with cautious guesses for a device that says little about itself (D26) | M9 |
 | D4 | Changing files on disk | **Open.** Libraries are read-only unless write access is enabled for that library | Rename and delete bugs destroy user data | M8 |
 | D5 | Libraries visible over DLNA | Explicit choice when a library is created | DLNA has no login, so shared means visible to the whole LAN. Built this way in M4 | Settled |
 | D6 | Online metadata (film posters, album data) | **Open.** Not included; use embedded tags and local artwork | Sends library contents to third parties and needs API keys | After M8 |
@@ -55,6 +55,11 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D20 | DLNA object IDs | `l3` for a library, `l3-album` for a view of it, `c42` for a container, `i99` for an item | Something keeps one ID wherever it's listed, instead of one for each place it can be found | Settled |
 | D21 | Who may control a cast | Anyone who is logged in sees and controls every session, like a remote control on the table. Progress is saved for whoever started it | Everyone in the room is watching the same TV, and every user can already see every library | Settled |
 | D22 | Casting when `dlna.enabled` is off | Off too, and the buttons for it are hidden | Devices fetch from the DLNA listener, which is then closed. To cast without sharing, leave DLNA on and share no library | Settled |
+| D23 | HLS for browsers | A playlist that grows, starting at the place asked for. Seeking beyond what has been made starts a new one | A complete playlist in advance needs evenly spaced segments, which a copied picture can't give, or an index of every keyframe, which takes long to read from a big file | Settled |
+| D24 | HLS in browsers that lack it | `hls.js` 1.7.5, the light build (Apache-2.0) | All but Apple's need a script. It's loaded only when something is converted. The content policy allows `blob:`, for media only | Settled |
+| D25 | What we convert to | H.264, 8-bit, at most 1080p60 and 10 Mbit/s, with AAC in stereo, or Dolby Digital 5.1 where the device plays it | Everything plays it, and most machines can make it in time | Settled |
+| D26 | Devices that say little about themselves | One that browses gets the converted version first if few TVs would play the original, as `playback.TV` has it. In "Play to", unknown sound formats are converted, but the picture is sent as it is, and converted only if the device refuses it or doesn't play it | A film with no sound looks as if it works, but one that doesn't start is noticed and tried again | M9 |
+| D27 | Moving about in a converted film on a TV | The TV gets a new address that starts there | It works on any device. `TimeSeekRange.dlna.org` is offered too, for those that browse | Settled |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -134,20 +139,26 @@ Dependency rule: `playback` imports nothing that does I/O, `api` never imports `
 **Playback decision.** One pure function serves browsers, DLNA devices and Chromecast:
 
 ```go
-// Decide picks the cheapest way for a device to play an item.
-// Order: direct play, remux, transcode audio only, transcode video.
-func Decide(m Media, caps Capabilities, prefs Preferences) (Decision, error)
+// Decide picks how a device with these capabilities should be sent m. It
+// prefers the original, then a new container, then converting only the sound,
+// and only then converting the picture.
+func Decide(m Media, caps Capabilities, prefs Preferences) Decision
+
+type Preferences struct {
+    Outputs []string // containers it can be converted to, best first
+    Quality Quality  // the most that someone wants
+    Failed  bool     // the original didn't play, whatever the device says
+}
 
 type Decision struct {
-    Method    Method // Direct, Remux, Transcode
-    Container string
-    Video     TrackPlan // copy, or codec, size, bitrate, tone mapping
-    Audio     TrackPlan
-    Subtitle  SubtitlePlan // none, sidecar, embedded, burn-in
-    Seek      SeekMode     // Bytes, Time, None
-    Reasons   []string     // shown in the UI and logs
+    Method       Method   // Direct, Remux, Transcode, None
+    Reasons      []string // why it isn't sent as it is, in plain words
+    Container    string
+    Video, Audio *Track   // copy, or codec, size, bit rate, tone mapping
 }
 ```
+
+Subtitles join it in M7.
 
 **Renderer.** Hides the casting protocol from sessions and the API:
 
@@ -182,7 +193,7 @@ type Renderer interface {
 | `metadata_overrides` | User edits, kept apart so a rescan can't overwrite them |
 | `users`, `web_sessions` | Accounts and logins |
 | `watch_state` | Position and completion, per user and item |
-| `devices` | Seen clients and renderers, assigned profile, access setting |
+| `devices` | What users have chosen for a renderer: so far, the most to send to it. M9 adds seen clients, profiles and access |
 | `server_state` | Device UUID, `SystemUpdateID`, URL signing key |
 | `items_fts` | FTS5 search index |
 
@@ -198,10 +209,10 @@ All under `/api/v1`, on the web listener.
 | Libraries | `/libraries`, `POST /libraries/{id}/scan`, `GET /folders` |
 | Browse | `GET /libraries/{id}/items`, `GET /libraries/{id}/containers?kind=`, `GET /containers/{id}`, `GET /containers/{id}/children`, `GET /containers/{id}/artwork`, `GET /items/{id}`, `GET /items/{id}/artwork`, `GET /search` |
 | Manage | `PATCH /items/{id}`, `POST /items/{id}/move`, `DELETE /items/{id}`, `/uploads`, `/trash`, `/playlists` |
-| Play | `POST /items/{id}/playback` (browser sends capabilities, gets a decision and URL), `GET /items/{id}/stream`, `PUT /items/{id}/progress` |
-| Cast | `GET /renderers`, `GET /cast/sessions`, `POST /cast/sessions`, `GET /cast/sessions/{id}`, `POST /cast/sessions/{id}/commands` |
-| Live | `GET /events` (SSE: scans, renderers, cast state, transcodes) |
-| Admin | `/devices`, `/transcodes`, `/settings`, `GET /healthz` |
+| Play | `POST /items/{id}/playback` (browser sends capabilities, quality and position, gets a decision and URL), `GET /items/{id}/stream`, `GET /streams/{id}/{name}` (HLS), `DELETE /players/{player}` (done with it), `PUT /items/{id}/progress` |
+| Cast | `GET /renderers`, `PATCH /renderers/{id}` (quality), `GET /cast/sessions`, `POST /cast/sessions`, `GET /cast/sessions/{id}`, `POST /cast/sessions/{id}/commands` |
+| Live | `GET /events` (SSE: scans, renderers, cast state) |
+| Admin | `/devices`, `GET /transcodes`, `DELETE /transcodes/{id}`, `/settings`, `GET /healthz` |
 
 ## 4. Milestones
 
@@ -280,7 +291,6 @@ Known limits: identical copies that are all moved at once become new items, and 
 
 Notes:
 
-- `Decide` returns only direct play or a list of reasons so far. The rest of the design in section 3.4 comes with M6.2.
 - First-run setup needs a code from the server's log, unless the request comes from the same machine. Otherwise anyone on the network could claim a new server.
 - `omgmedia library add` talks to the database, not to a running server, which only notices such a library when it restarts. The API has no such limit.
 - Paging uses offsets. With 50,000 items a page took at most 0.2 s and about 90 KB, wherever it was in the list.
@@ -303,7 +313,7 @@ Notes:
 - TypeScript stays at 6 until typescript-eslint supports 7.
 - Adding a library uses `GET /folders`, which lets an admin look through the server's folders.
 - A queue is a place in a list, not a copy of one. M5 moves queues for casting to the server.
-- Chrome plays H.264 in MKV itself, so many MKV films work before M6.
+- Chrome plays H.264 in MKV itself, so many MKV films needn't be converted for it.
 
 **Exit check:** first-run setup to watching a film using only the browser. *Passed on 2026-12-22 in Chromium, as an automated test.* Firefox and WebKit are run by CI only. Real Safari and a real phone haven't been tried.
 
@@ -326,7 +336,6 @@ Notes:
 - Announce as UPnP 1.0, `MediaServer:1` and version 1 services. Old devices handle these best.
 - Only send `DLNA.ORG_PN` when ffprobe data proves the profile. No profile is safer than a wrong one.
 - Thumbnails need JPEG versions in DLNA sizes.
-- Every file is listed and sent as it is, whatever the device can play. `playback.Decide` has no part in this until M6.
 - An answer holds at most 5,000 objects, even if everything was asked for. `TotalMatches` tells the device to ask for more.
 
 **Exit check:** browse, play and seek from VLC, Kodi and at least one real TV. Capture the traffic into `testdata/`. *Only partly done, on 2026-12-22, with generated samples in a private network.*
@@ -382,12 +391,11 @@ Notes:
 Known limits:
 
 - Photos can't be cast yet.
-- A device that can't play a format gets a reason instead of the film until M6.
 - Sessions end when the server stops. The position is saved.
 - After a session ends, its address keeps working until the token expires.
 - Films are sent without subtitles until M7.
 
-### M6: Remuxing and transcoding
+### M6: Remuxing and transcoding (built)
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
@@ -405,9 +413,40 @@ Notes:
 - With video copied, HLS segments can only start at existing keyframes. Index the keyframes first or use a growing playlist; evenly spaced segments are only safe when re-encoding.
 - A live transcode has no known length: no `Content-Length`, no byte ranges, `DLNA.ORG_OP=10`, `DLNA.ORG_CI=1`.
 - Offer the original and a transcoded `res` in DIDL-Lite, best match first. Many TVs only try the first.
-- Run ffmpeg slower than unlimited once enough is buffered, or it fills the disk.
+- ffmpeg writes to a pipe, and the server divides that into files in `<data_dir>/transcode`. Once it's 90 s ahead, or 64 MB for a device, the server stops reading and ffmpeg waits. If the server is killed, ffmpeg's next write fails and it ends too. Files left by a crash are deleted at the start.
+- ffmpeg gets the open file, not its path, so a link can't lead it out of the library. It's also told which format the file was when it was scanned.
+- `transcode.max_jobs` (3), `transcode.cache_mb` (4 GB) and `transcode.encoder` (`auto`) set the limits. Requests for the same thing share a job. A browser page or a cast has one job at a time and a device that browses has two, and those devices always leave one place free for people who log in.
+- A job ends when its player closes, or after 3 minutes without requests (20 s for a device that browses). Something that has been paused for a minute gives up its place if someone else needs it, and starts again when it's wanted.
+- Each encoder has to convert a few frames, in the background, when the server starts. If one fails later on, software carries on from the same place, and the hardware is tested again.
+- A converted cast keeps its settings in the session. The token in its address still holds only an item and an expiry.
+- The player's clock is `offset` plus the time in the media element. The UI and saved progress only see times in the film.
+- If a browser or TV can't play the original after all, it's tried once more, converted.
 
-**Exit check:** every generated sample plays in a browser and on the test TV, with the decision reasons matching what happened.
+**Exit check:** every generated sample plays in a browser and on the test TV, with the decision reasons matching what happened. *Passed on 2026-12-22 in Chromium, as an automated test, but there's no test TV.*
+
+- All 14 video samples that can be read play in Chromium. The test compares the reasons shown with what the server decided, and with what no browser plays. Other tests check the picture against the time shown after seeking, moving to a pretend TV and back, resuming, changing quality, and an admin stopping it.
+- ffprobe checks what comes out: codecs, length, sound and picture within 80 ms of each other after seeking, brightness after tone mapping, and which way up it is.
+- Time from a click to a moving picture, on the development machine, in films made for this. Each has five starts:
+
+| Film | Made into | NVENC | Software |
+|---|---|---|---|
+| 20 min, 1080p H.264 with DTS, 9.4 Mbit/s | Same picture, AAC | 0.6–1.3 s | 0.6–1.3 s |
+| The same | 720p | 0.7–1.0 s | 0.5–0.9 s |
+| 1 min, 4K HDR10 HEVC with E-AC-3 | 1080p, tone mapped | 2.0–2.8 s | 2.5–3.4 s |
+
+- While it had nothing else to do, the 4K film was converted 3.9 times as fast as it plays with NVENC, and 2.6 times in software.
+- curl, ffprobe and GStreamer fetched and decoded converted films from the DLNA listener, on the same machine.
+- NVENC works here. VAAPI fails its test on both graphics cards: Fedora's Mesa can't encode H.264, and NVIDIA has no VAAPI driver. **VAAPI encoding has therefore never run, and nor has QSV**, as there's no Intel GPU.
+- **Not tested:** any TV or speaker, VLC, Kodi, real Safari and its own HLS player, a real phone, Dolby Vision, and slower machines than this one.
+
+Known limits:
+
+- A device that browses gets the converted version first when `playback.TV` wouldn't play the original. Kodi and VLC would play the original, but may take the first. Profiles in M9 can tell them apart.
+- Pictures are decoded in software, even if hardware encodes them.
+- MP3 sound in a film is converted again for browsers, as hls.js doesn't recognise it in this kind of file.
+- Tone mapping leaves films a little darker than their normal versions. Dolby Vision without an HDR10 layer (profile 5) comes out in the wrong colours.
+- If hardware fails part-way through MKV or MP4 for a TV, the film stops there, as two results can't be joined. MPEG-TS, which is offered first, and HLS carry on.
+- Only the first or default sound track can be played until M7.
 
 ### M7: Subtitles
 
@@ -504,8 +543,8 @@ Fill in with observed results only. Never infer a pass from a spec sheet.
 
 | Risk | Effect | Response |
 |---|---|---|
-| Devices depart from the standard | Works in VLC, fails on a TV | Test on a real TV before M6 is done, as M4 and M5 had none; keep captures; profiles as data |
-| No target devices named | Profiles built on guesswork | Settle D3 before leaving M6 |
+| Devices depart from the standard | Works in VLC, fails on a TV | Test on a real TV as soon as there is one, as M4 to M6 had none; keep captures; profiles as data |
+| No target devices named | Profiles built on guesswork | Settle D3 before M9. Until then, D26 applies |
 | Multicast blocked by VLANs, guest Wi-Fi, containers or firewalls | Server is invisible | Startup diagnostics, host networking docs, adding a renderer by address |
 | Transcoding overloads the machine | Stuttering for everyone | Job limits, hardware encoding, prefer remuxing |
 | File operations lose data | Unrecoverable | Read-only by default, trash, `os.Root`, fault-injection tests |

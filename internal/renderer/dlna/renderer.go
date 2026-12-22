@@ -197,6 +197,9 @@ func metadata(item renderer.Playable) string {
 	if item.Duration > 0 {
 		resource.Duration = item.Duration
 	}
+	if item.Plan != nil {
+		resource = upnp.ConvertedResource(item.URL, *item.Plan, max(0, item.Duration-item.Start))
+	}
 	o := upnp.Object{
 		ID: "1", ParentID: "0", Title: item.Title, Class: upnp.Class(item.Kind),
 		Artist: item.Artist, AlbumArtist: item.AlbumArtist, Album: item.Album, Track: item.Track,
