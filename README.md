@@ -11,7 +11,7 @@ What a device can't play is converted as it plays, with your graphics card if it
 > [!IMPORTANT]
 > **OMGMedia is new, and hasn't been tried on a real TV, console, speaker, Chromecast or FCast receiver yet.** It has only been tested with browsers, other software and pretend devices. [Tell us](https://github.com/OMG-Software/OMGMedia/issues) how it goes with yours.
 
-**Contents:** [What it does](#what-it-does) · [Set it up](#set-it-up) · [Use it on your devices](#use-it-on-your-devices) · [Privacy and safety](#privacy-and-safety) · [Settings](#settings) · [When something doesn't work](#when-something-doesnt-work) · [Development](#development)
+**Contents:** [What it does](#what-it-does) · [Set it up](#set-it-up) · [Use it on your devices](#use-it-on-your-devices) · [Privacy and safety](#privacy-and-safety) · [Update, back up and remove](#update-back-up-and-remove) · [Settings](#settings) · [When something doesn't work](#when-something-doesnt-work) · [Development](#development)
 
 ## What it does
 
@@ -33,7 +33,7 @@ It doesn't do live TV, copy-protected media or access from outside your home, an
 
 ### Install it
 
-Everything is on the [**latest release**](https://github.com/OMG-Software/OMGMedia/releases/tag/latest) page, which is replaced each time the project changes and passes its tests. Download the file for your system, open a terminal where it is, and use the commands for it here. To update, do the same again with the newer file.
+Everything is on the [**latest release**](https://github.com/OMG-Software/OMGMedia/releases/tag/latest) page, which is replaced each time the project changes and passes its tests. Download the file for your system, open a terminal where it is, and use the commands for it here. If you aren't sure which processor you have, it's `x86_64`, also called `amd64`, in nearly every PC, and `aarch64` or `arm64` in a Raspberry Pi.
 
 The packages aren't signed yet, so your system may warn you about that. The page has a `SHA256SUMS` file to check them with.
 
@@ -126,6 +126,13 @@ cd omgmedia-*-linux-x86_64
 </details>
 
 <details>
+<summary><b>Docker or another container</b></summary>
+
+[Running OMGMedia in a container](docs/container.md) has the commands. It has to use the host's network, or devices won't find it. So it's for Linux: with Docker Desktop on Windows or macOS, only the web page can be expected to work.
+
+</details>
+
+<details>
 <summary><b>From source</b></summary>
 
 You need **Go 1.27.5** or newer, **Node.js 24**, `git`, `make` and ffmpeg.
@@ -153,8 +160,7 @@ sudo systemctl enable --now omgmedia
 
 - **Its settings** are in `/etc/omgmedia/config.toml`, and its data is in `/var/lib/omgmedia`.
 - **Its log:** `sudo journalctl -u omgmedia`.
-- **Updates:** install the newer package, and it restarts by itself.
-- **Removing the package** closes the firewall again, but keeps the data and the user.
+- **After a change to its settings:** `sudo systemctl restart omgmedia`.
 
 #### Let it read your media
 
@@ -209,7 +215,9 @@ Starting it tells the devices on your network that it's there. They only see lib
 
 Things appear while the folder is being read. You can add more libraries under **Settings**, and accounts for other people under **Settings → People**.
 
-To set it up from another computer, you also need the `setup_code` that the server writes to its log. That stops somebody else on your network from getting there first.
+To set it up from another computer, open `http://` followed by [the server's address](#use-it-on-your-devices) and `:8080`. You then also need the `setup_code` that the server writes to its log. That stops somebody else on your network from getting there first. If you put a proxy in front of the server, make the first account before you do.
+
+If it can't open the folder, [let it read your media](#let-it-read-your-media).
 
 ### Let other devices reach it
 
@@ -243,7 +251,7 @@ To close what a package opened, use `sudo firewall-cmd --permanent --remove-serv
 
 ## Use it on your devices
 
-Find the server's address first. On the server, `hostname -I` shows it, for example `192.168.1.20`. Devices have to be on the same network, and not on a guest Wi-Fi.
+Find the server's address first. On Linux, `ip -brief address` shows it, for example `192.168.1.20`, and on Windows, `ipconfig` does, as the IPv4 address. Devices have to be on the same network, and not on a guest Wi-Fi.
 
 | Device | How |
 |---|---|
@@ -343,7 +351,29 @@ A copy is in 1080p at most, with sound in stereo, unless the film's own sound su
 - **Everyone on your network can open what you share with devices**, because TVs can't log in. Keep a library private if that's not what you want. It then only shows to people who log in.
 - **The web page uses plain HTTP** unless you give it a certificate, so passwords could be read by others on the network. Set `web.tls_cert` and `web.tls_key` to use HTTPS.
 - **Libraries are read-only** until an admin says otherwise.
-- **Backups:** the accounts, edits, playlists and history are in the data directory. Stop the server before you copy it. Your media isn't in there. You can leave out the `prepared` folder, as those copies can be made again. Anyone who gets a copy can use your app passwords for music, so keep it safe.
+
+## Update, back up and remove
+
+**Update:** make a backup, and then install the newer file as you did the first one. On Windows, close the server's window first. On Linux, the service restarts by itself if it's running. An older version can't open the data of a newer one, so the backup is your way back.
+
+**Back up:** accounts, edits, playlists and history go into one file, while the server runs. For the service in the Linux packages:
+
+```bash
+sudo omgmedia -config /etc/omgmedia/config.toml backup ~/omgmedia-$(date +%F).tar.gz
+```
+
+[Backing up, restoring and updating](docs/backup.md) has the commands for other systems, what's in the file, and how to put it back. Keep it safe, as whoever has it can use your app passwords for music. Your media isn't in it.
+
+**Remove:** your media is never touched, and what OMGMedia kept about it stays until you delete that yourself.
+
+- **Fedora, RHEL:** `sudo dnf remove omgmedia`. **openSUSE:** `sudo zypper remove omgmedia`. **Ubuntu, Debian:** `sudo apt remove omgmedia`. **Arch:** `sudo pacman -R omgmedia`. That stops the service, and closes the firewall if the package opened it.
+- **Windows:** under **Settings → Apps**, or in the Start menu.
+
+What's left is the data (`/var/lib/omgmedia`, `~/.local/share/omgmedia`, or `%LocalAppData%\omgmedia` on Windows), the settings, and on Linux the user `omgmedia`. To delete those of the Linux packages for good:
+
+```bash
+sudo rm -r /var/lib/omgmedia /etc/omgmedia; sudo userdel omgmedia
+```
 
 ## Settings
 
@@ -383,7 +413,8 @@ omgmedia -help
 | The TV doesn't list the server | Is a library shared? Is the TV on the same network, not guest Wi-Fi? Is UDP 1900 open? Then turn the TV off and on |
 | The TV finds the server but can't open it | Open TCP 8200 |
 | A TV, Chromecast or FCast receiver isn't under **Play on…** | Turn it on and wait two minutes. Is UDP 8200 open for a TV, or UDP 5353 for the others? |
-| It worked in a container or virtual machine, but no devices are found | Use the host's network, or a bridged one. Devices are found with multicast, which others don't pass on |
+| It runs in a container or virtual machine, and no devices are found | Use the host's network, or a bridged one. Devices are found with multicast, which others don't pass on. [More about containers](docs/container.md#why-it-needs-the-hosts-network) |
+| The setup code isn't in the log any more | Restart the server, and it writes a new one |
 | `dlna.listen: address already in use` | Another media server is running. Stop it, or choose another port with `-dlna-listen :8201` |
 | "permission denied" for a folder, and "the server runs as the user omgmedia" | [Let it read your media](#let-it-read-your-media) |
 | "ffprobe is needed to read media" | Install ffmpeg, as described above. On Windows, then open a new window |
