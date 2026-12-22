@@ -88,6 +88,9 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D53 | AirPlay | No, for video and for sound | Not documented by Apple, changed in tvOS 26 with no released open-source sender that keeps up, and no device to test with. [airplay.md](airplay.md) has the details, and when to look again | When its conditions are met |
 | D54 | Logging in from music apps (OpenSubsonic) | Generated passwords, one for each app, that only work there and can be revoked | Many apps send a hash that can only be checked by someone who has the password itself. Users' own are only kept as Argon2id hashes, and that must stay so | Settled |
 | D55 | Order of the last milestones | M12 and M13 before M11 | The owner asked for both after M10. The security review and the soak test then cover them too | Settled |
+| D56 | Downloads | One rolling prerelease with the tag `latest`, replaced by every revision of `main` that passes. Version `0.1.0` from `internal/version`, and the number of the CI run, so that each package replaces the one before | Asked for by the owner on 2026-12-22. Like the owner's `omg-review-bot`. File names have no version, so links to them stay the same. The packages aren't signed | When there's a first numbered release |
+| D57 | What the packages start | Nothing. They contain a systemd unit for a user, who turns it on | It then has that user's rights, so it can read their media, and nothing is announced on a network without someone asking for it | Settled |
+| D58 | Windows | Supported, with an installer for one user and a zip. No service: it runs in a window | Asked for by the owner. Every Go test runs there too. ffmpeg gets the open file as its input, as Windows can't pass on more than that | If people ask for a service |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -749,7 +752,7 @@ Built last, after M12 and M13, although its number is lower.
 |---|---|---|---|
 | M11.1 | Security review and fuzzing of SSDP, SOAP, DIDL-Lite, mDNS, Cast messages and range parsing | M4–M10, M12, M13 | Findings fixed or recorded; fuzz targets run in CI |
 | M11.2 | Load and soak tests | M6 | 72 h of browsing and casting with flat memory, goroutines and file handles |
-| M11.3 | Packages: static binary, systemd unit, container image | M0.7 | Each installs on a clean machine; container docs require host networking |
+| M11.3 | Packages: static binary, systemd unit, container image | M0.7 | Each installs on a clean machine; container docs require host networking. *The packages and the user unit are done, and CI installs each and converts a film with it. The container image is still to do* |
 | M11.4 | Backup, restore and upgrade path | M0.4 | A database from each earlier release upgrades in CI |
 | M11.5 | User docs: install, firewall, troubleshooting | M11.3 | Someone new can install and reach a TV using only the docs |
 

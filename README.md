@@ -28,27 +28,133 @@ It doesn't do live TV, copy-protected media or access from outside your home, an
 
 ### What you need
 
-- A computer that stays on while you're watching. OMGMedia is developed and tested on **Linux**. Other systems haven't been tried.
-- **ffmpeg** with `ffprobe`. It's tested with versions 8 and 9.
-- To build it: **Go 1.27.5** or newer, **Node.js 24**, `git` and `make`. There are no ready-made downloads yet.
-
-On Fedora, ffmpeg from [RPM Fusion](https://rpmfusion.org/) plays more formats than Fedora's own. On Debian and Ubuntu, use `sudo apt install ffmpeg`.
+- A computer that stays on while you're watching, with **Linux** or **Windows 10 or 11**. It's developed and mostly used on Linux.
+- **ffmpeg** with `ffprobe`, which reads and converts your media. The steps below install it.
 
 ### Install it
+
+Everything is on the [**latest release**](https://github.com/OMG-Software/OMGMedia/releases/tag/latest) page, which is replaced each time the project changes and passes its tests. Download the file for your system, open a terminal where it is, and use the commands for it here. To update, do the same again with the newer file.
+
+The packages aren't signed yet, so your system may warn you about that. The page has a `SHA256SUMS` file to check them with.
+
+<details>
+<summary><b>Windows</b></summary>
+
+1. Install ffmpeg: open **Terminal** and type `winget install Gyan.FFmpeg`.
+2. Run `omgmedia-windows-x86_64-setup.exe`. As it isn't signed, Windows may say that it protected your PC. Choose **More info**, then **Run anyway**.
+3. Open **OMGMedia server** in the Start menu. Keep its window open: closing it stops the server.
+4. When Windows asks whether it may use the network, allow **private networks**.
+
+Or extract `omgmedia-windows-x86_64.zip` anywhere, and run `omgmedia.exe`.
+
+</details>
+
+<details>
+<summary><b>Fedora 44 and 45</b></summary>
+
+Fedora's own ffmpeg can't make H.264, which converting films needs. The one from [RPM Fusion](https://rpmfusion.org/) can:
+
+```bash
+sudo dnf install "https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
+sudo dnf install --allowerasing ffmpeg
+sudo dnf install --nogpgcheck ./omgmedia-fedora$(rpm -E %fedora)-$(uname -m).rpm
+```
+
+</details>
+
+<details>
+<summary><b>RHEL 10, AlmaLinux, Rocky Linux and CentOS Stream 10</b></summary>
+
+ffmpeg comes from [EPEL](https://docs.fedoraproject.org/en-US/epel/) and [RPM Fusion](https://rpmfusion.org/). On RHEL itself, turn on the CodeReady Builder repository first, as EPEL's page explains.
+
+```bash
+sudo dnf install https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
+sudo dnf install https://download1.rpmfusion.org/free/el/rpmfusion-free-release-10.noarch.rpm
+sudo dnf install ffmpeg
+sudo dnf install --nogpgcheck ./omgmedia-rhel10-$(uname -m).rpm
+```
+
+</details>
+
+<details>
+<summary><b>openSUSE Leap 16 and Tumbleweed</b></summary>
+
+openSUSE's own ffmpeg can't make H.264, which converting films needs. The one from [Packman](https://en.opensuse.org/Additional_package_repositories#Packman) can. For Leap, put `Leap_16.0` in place of `Tumbleweed`:
+
+```bash
+sudo zypper addrepo -cfp 90 https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Tumbleweed/Essentials/ packman
+sudo zypper install --allow-vendor-change --from packman ffmpeg
+sudo zypper install --allow-unsigned-rpm ./omgmedia-opensuse-$(uname -m).rpm
+```
+
+</details>
+
+<details>
+<summary><b>Ubuntu 24.04 and 26.04, and Debian 13</b></summary>
+
+This installs ffmpeg too. Put in the name of the file that you downloaded:
+
+```bash
+sudo apt install ./omgmedia-ubuntu26.04-amd64.deb
+```
+
+</details>
+
+<details>
+<summary><b>Arch Linux</b></summary>
+
+This installs ffmpeg too:
+
+```bash
+sudo pacman -U omgmedia-arch-x86_64.pkg.tar.zst
+```
+
+</details>
+
+<details>
+<summary><b>Any other Linux, without installing</b></summary>
+
+Install ffmpeg with your system's own tools. Then extract and run it:
+
+```bash
+tar -xzf omgmedia-linux-x86_64.tgz
+cd omgmedia-*-linux-x86_64
+./omgmedia
+```
+
+</details>
+
+<details>
+<summary><b>From source</b></summary>
+
+You need **Go 1.27.5** or newer, **Node.js 24**, `git`, `make` and ffmpeg.
 
 ```bash
 git clone https://github.com/OMG-Software/OMGMedia.git
 cd OMGMedia
 make build
+./bin/omgmedia
 ```
 
 That makes one program, `bin/omgmedia`, which has everything in it. You can copy it anywhere.
 
+</details>
+
 ### Start it
 
+On Windows, use the Start menu. If you installed a Linux package, this starts it now, and whenever you log in:
+
 ```bash
-./bin/omgmedia
+systemctl --user enable --now omgmedia
 ```
+
+It runs as you, so it can read what you can. To have it start with the computer, before anyone logs in:
+
+```bash
+sudo loginctl enable-linger $USER
+```
+
+To see its log, use `journalctl --user -u omgmedia`. To update it later, install the newer package and then run `systemctl --user restart omgmedia`. If you'd rather start it by hand, just run `omgmedia`.
 
 Starting it tells the devices on your network that it's there. They only see libraries that you choose to share.
 
@@ -158,10 +264,10 @@ To upload, rename, move or delete files, an admin has to edit the library under 
 
 ## Settings
 
-The defaults suit most homes. Settings can go in `~/.config/omgmedia/config.toml`:
+The defaults suit most homes. Settings can go in `~/.config/omgmedia/config.toml`, or on Windows, in `%AppData%\omgmedia\config.toml`:
 
 ```toml
-data_dir = "/srv/omgmedia"   # default: ~/.local/share/omgmedia
+data_dir = "/srv/omgmedia"   # default: ~/.local/share/omgmedia, or %LocalAppData%\omgmedia
 
 [web]
 listen = ":8080"
@@ -177,7 +283,7 @@ max_jobs = 2                 # how much is converted at once
 Each one is also a flag and an environment variable: `web.listen` is `-web-listen` and `OMGMEDIA_WEB_LISTEN`. To see them all:
 
 ```bash
-./bin/omgmedia -help
+omgmedia -help
 ```
 
 ## When something doesn't work
@@ -191,6 +297,8 @@ Each one is also a flag and an environment variable: `web.listen` is `-web-liste
 | A TV or Chromecast isn't under **Play on…** | Turn it on and wait two minutes. A strict firewall can also block its answers, as they come to a port that changes, so allow your whole home network |
 | It worked in a container or virtual machine, but no devices are found | Use the host's network, or a bridged one. Devices are found with multicast, which others don't pass on |
 | `dlna.listen: address already in use` | Another media server is running. Stop it, or choose another port with `-dlna-listen :8201` |
+| "ffprobe is needed to read media" | Install ffmpeg, as described above. On Windows, then open a new window |
+| Films that need converting don't play, and the log says "needs libx264" | Your ffmpeg can't make H.264. Install one that can, as described for your system above |
 | A film won't play, or stutters | Choose a lower quality. **Settings → Converting** shows what's being converted, and why |
 | No subtitles on the TV | Turn on **Draw them onto the picture**, in the subtitle choices |
 

@@ -19,6 +19,7 @@ A DLNA media server in Go with a web interface. Devices on the LAN find and brow
 | `make fmt` | Fix formatting |
 | `make dev` | Run the server with its data in `.dev/` |
 | `make web-dev` | Serve the web UI with live reloading on port 5173, alongside `make dev` |
+| `packaging/build-packages.sh 1 /tmp/dist` | Build every package. Its first lines say what it needs. CI does this for each push |
 | `make samples` | Generate test media in `testdata/media/` (about a second) |
 | `make web` | Build the web UI into `web/dist`, which the server embeds |
 | `make build` | Build the static binary, `bin/omgmedia`, web UI included |
@@ -229,6 +230,9 @@ Checked against Google's documents (supported media, media messages), pychromeca
 
 ## Code conventions
 
+- The version is in `internal/version`, and nowhere else. CI adds the number of its run.
+- CI (`.github/workflows/ci.yml`) tests on Linux and Windows, builds every package, and installs each on its own system, where `packaging/test/smoke.sh` converts a film. If all of it passes on `main`, `packaging/publish-latest.sh` replaces the `latest` release. So whatever lands on `main` reaches people: never push there without `make check`.
+- Windows can only pass a program its input and its two outputs. Give ffmpeg files only through `ffmpeg.OpenInput`, `ffmpeg.OtherFile` and `hand`, never `ExtraFiles` or `/dev/fd`. Tests that need a shell script or a signal skip Windows.
 - After changing how files are probed or described, raise `scanVersion` in `internal/library`, or existing libraries keep the old results.
 - Add a setting by adding one entry to `settings` in `internal/config`. Its file key, environment variable and flag all follow from that.
 - Long-lived parts of the server are `lifecycle.Task`s started in `serve`. Start child processes with `lifecycle.Command`, never `exec.Command`, so they stop within the 10 s limit.
