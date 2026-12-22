@@ -56,7 +56,7 @@ type place struct {
 	from     netip.Addr
 }
 
-type device struct {
+type candidate struct {
 	id       string
 	place    place
 	heard    time.Time
@@ -76,12 +76,12 @@ type checked struct {
 func (f *Finder) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	known := map[string]*device{}
+	known := map[string]*candidate{}
 	results := make(chan checked)
 	checks := 0
 
 	// check looks for a device in each place, and settles for the first.
-	check := func(d *device, places ...place) {
+	check := func(d *candidate, places ...place) {
 		if d.checking || checks >= maxChecks || time.Since(d.tried) < againAfter {
 			return
 		}
@@ -124,7 +124,7 @@ func (f *Finder) Run(ctx context.Context) error {
 				if len(known) >= maxDevices {
 					continue
 				}
-				d = &device{id: a.ID, place: p}
+				d = &candidate{id: a.ID, place: p}
 				known[a.ID] = d
 			}
 			d.heard = time.Now()
@@ -156,7 +156,7 @@ func (f *Finder) Run(ctx context.Context) error {
 }
 
 // found deals with the result of checking a device.
-func (f *Finder) found(d *device, r checked) {
+func (f *Finder) found(d *candidate, r checked) {
 	if r.err != nil {
 		f.Log.Debug("can't read a device's description", "address", r.place.from, "error", r.err)
 		f.drop(d, "it can't be reached")
@@ -165,7 +165,7 @@ func (f *Finder) found(d *device, r checked) {
 	d.heard = time.Now()
 	info := renderer.Info{
 		ID: string(renderer.DLNA) + ":" + r.id, Kind: renderer.DLNA, Addr: r.place.from,
-		Name: r.description.Name, Model: strings.TrimSpace(r.description.Manufacturer + " " + r.description.Model),
+		Name: r.description.Name, Maker: r.description.Manufacturer, Model: strings.TrimSpace(r.description.Manufacturer + " " + r.description.Model),
 	}
 	if info.Name == "" {
 		info.Name = "Unnamed device"
@@ -186,7 +186,7 @@ func (f *Finder) found(d *device, r checked) {
 	f.registry.Add(d.renderer)
 }
 
-func (f *Finder) drop(d *device, why string) {
+func (f *Finder) drop(d *candidate, why string) {
 	if d.renderer == nil {
 		return
 	}

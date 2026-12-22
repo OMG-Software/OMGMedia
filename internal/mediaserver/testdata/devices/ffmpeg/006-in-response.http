@@ -1,0 +1,14 @@
+HTTP/1.1 206 Partial Content
+Accept-Ranges: bytes
+Content-Length: 343377
+Content-Range: bytes 68421-411797/411798
+Content-Type: video/x-matroska
+Cross-Origin-Resource-Policy: same-origin
+Etag: Text-3
+Last-Modified: Text-2
+Server: Linux/1.0 UPnP/1.0 OMGMedia/1.0
+X-Content-Type-Options: nosniff
+X-Omgmedia-Left-Out: 343377 bytes
+contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000
+transferMode.dlna.org: Streaming
+

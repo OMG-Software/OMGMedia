@@ -1,0 +1,15 @@
+name = "Samsung TV, A series"
+tested = false
+evidence = """
+The source of MiniDLNA, by Justin Maggard and others: upnphttp.c and upnpsoap.c, as of commit
+eff7761 in the copy at github.com/azatoth/minidlna.
+It says that these play AVI files only if they're called video/mpeg. Gerbera's
+src/upnp/client_manager.cc lists the same User-Agent for the A series.
+"""
+
+[[match]]
+user_agent = "SamsungWiselinkPro"
+
+[mime_types]
+"video/x-matroska" = "video/x-mkv"
+"video/x-msvideo" = "video/mpeg"

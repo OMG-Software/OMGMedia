@@ -85,6 +85,9 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 		// Subtitle is the ID of the track to show, or "off". Left out, it's
 		// whatever suits what the user chose last.
 		Subtitle string `json:"subtitle"`
+		// Sound is the ID of the sound track to play. Left out, it's one in the
+		// language that the user chose last, if there is one.
+		Sound string `json:"sound"`
 		// Draw means to draw text onto the picture, as when its look matters.
 		Draw bool `json:"draw"`
 	}
@@ -109,6 +112,19 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 	}
 	what := playback.Media{Kind: media.KindOf(f.Path), Container: media.Container(f.Path, info), Info: info}
 	prefs := playback.Preferences{Outputs: s.Convert.Outputs(true), Quality: quality, Failed: in.Failed, Draw: in.Draw, CantDraw: s.Convert.CantDraw()}
+	if what.Kind == media.Video {
+		sound, ok := media.SoundNamed(info, in.Sound)
+		if !ok { // or the file has changed since the page asked
+			language, err := s.Store.SoundChoice(r.Context(), session.User.ID)
+			if err != nil {
+				return err
+			}
+			sound, ok = media.ChooseSound(info, language)
+		}
+		if ok {
+			prefs.Sound = &sound
+		}
+	}
 	tracks := media.Subtitles(info, f.Subtitles)
 	if in.Subtitle != media.NoSubtitles && len(tracks) > 0 {
 		track, ok := media.SubtitleNamed(tracks, in.Subtitle)
@@ -117,7 +133,7 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 			if err != nil {
 				return err
 			}
-			track, ok = media.Choose(tracks, playback.SpokenLanguage(info), choice)
+			track, ok = media.Choose(tracks, prefs.Spoken(), choice)
 		}
 		if ok {
 			prefs.Subtitle = &track
@@ -144,7 +160,11 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 		// there are.
 		Subtitle  *shownJSON   `json:"subtitle"`
 		Subtitles []optionJSON `json:"subtitles"`
-	}{Subtitle: toShown(d.Subtitle), Subtitles: options(what, caps, prefs, tracks), Method: d.Method, Reasons: convert(d.Reasons, same), Position: progress[f.ItemID].Position.Seconds()}
+		// Sound is the track that's heard, or null. Sounds are all that there
+		// are.
+		Sound  *heardJSON  `json:"sound"`
+		Sounds []soundJSON `json:"sounds"`
+	}{Sound: toHeard(d), Sounds: convert(info.Sounds(), toSound), Subtitle: toShown(d.Subtitle), Subtitles: options(what, caps, prefs, tracks), Method: d.Method, Reasons: convert(d.Reasons, same), Position: progress[f.ItemID].Position.Seconds()}
 	switch d.Method {
 	case playback.Direct:
 		out.URL = fmt.Sprintf("/api/v1/items/%d/stream", f.ItemID)

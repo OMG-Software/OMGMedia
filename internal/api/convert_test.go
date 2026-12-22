@@ -46,6 +46,8 @@ type decision struct {
 	Video, Audio     *trackJSON
 	Subtitle         *shownJSON
 	Subtitles        []optionJSON
+	Sound            *heardJSON
+	Sounds           []soundJSON
 }
 
 func TestConvertingForBrowsers(t *testing.T) {
@@ -174,14 +176,14 @@ func TestQualityOfADevice(t *testing.T) {
 	d := f.casting().Info()
 	path := "/api/v1/renderers/" + url.PathEscape(d.ID)
 	c.want(204, "PATCH", path, `{"quality":"720p"}`, nil)
-	if got, err := f.server.Store.Device(t.Context(), d.ID); err != nil || got.Quality != "720p" {
+	if got, err := f.server.Devices.Get(d.ID); err != nil || got.Quality != "720p" {
 		t.Errorf("remembered %+v, %v", got, err)
 	}
 	c.want(204, "PATCH", path, `{"quality":""}`, nil)
 	// One choice doesn't undo another.
 	c.want(204, "PATCH", path, `{"draw_subtitles":true}`, nil)
 	c.want(204, "PATCH", path, `{"quality":"480p"}`, nil)
-	if got, err := f.server.Store.Device(t.Context(), d.ID); err != nil || got.Quality != "480p" || !got.DrawSubtitles {
+	if got, err := f.server.Devices.Get(d.ID); err != nil || got.Quality != "480p" || !got.DrawSubtitles {
 		t.Errorf("remembered %+v, %v", got, err)
 	}
 	c.want(400, "PATCH", path, `{"quality":"huge"}`, nil)

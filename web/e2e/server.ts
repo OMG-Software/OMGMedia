@@ -5,14 +5,14 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { makeMusic, makePhotos, makeRecording, makeVideos } from './media';
+import { makeMusic, makePhotos, makeRecording, makeVideos, makeVoices } from './media';
 
 export { expect };
 export const admin = { name: 'jo', password: 'password1' };
 
-type Kind = 'videos' | 'music' | 'photos' | 'samples' | 'talks';
-const libraryKinds: Partial<Record<Kind, Kind>> = { samples: 'videos', talks: 'music' }; // the rest are named after theirs
-const expected: Record<Kind, number> = { videos: 6, music: 3, photos: 230, samples: 15, talks: 1 };
+type Kind = 'videos' | 'music' | 'photos' | 'samples' | 'talks' | 'voices';
+const libraryKinds: Partial<Record<Kind, Kind>> = { samples: 'videos', talks: 'music', voices: 'videos' }; // the rest are named after theirs
+const expected: Record<Kind, number> = { videos: 6, music: 3, photos: 230, samples: 16, talks: 1, voices: 1 };
 
 /** Waits for a program to print something, and returns the part in brackets. */
 function said(child: ChildProcess, what: RegExp): Promise<string> {
@@ -161,18 +161,36 @@ export function playing(page: Page) {
   return page.locator('video').evaluate((v: HTMLVideoElement) => ({ time: v.currentTime, paused: v.paused, width: v.videoWidth }));
 }
 
+/**
+ * Waits for an answer from the page, or says that there's none: WebKit
+ * sometimes stops running everything in a page as it starts a converted film.
+ * The test then fails either way, but the message tells which it was.
+ */
+async function answered(answer: Promise<string>): Promise<string> {
+  let timer: NodeJS.Timeout | undefined;
+  const silence = new Promise<string>((done) => {
+    timer = setTimeout(() => done('the page has stopped answering'), 10_000);
+  });
+  answer.catch(() => undefined); // if it fails later, nobody is waiting
+  try {
+    return await Promise.race([answer, silence]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Waits until something plays. If it never does, the message says what the media element was doing. */
 export async function expectPlaying(page: Page, options: { timeout: number }) {
   await expect
     .poll(
       () =>
-        page.locator('video').evaluate((v: HTMLVideoElement) => {
+        answered(page.locator('video').evaluate((v: HTMLVideoElement) => {
           if (v.currentTime > 0.3) return 'playing';
           const { currentTime, paused, seeking, readyState, networkState, buffered, error } = v;
           const ranges = Array.from({ length: buffered.length }, (_, i) => [buffered.start(i), buffered.end(i)]);
           const shown = document.querySelector('.film [role="alert"], .film [role="status"]');
           return JSON.stringify({ currentTime, paused, seeking, readyState, networkState, ranges, error: error?.message, shown: shown?.textContent || shown?.ariaLabel });
-        }),
+        })),
       options,
     )
     .toBe('playing');
@@ -220,11 +238,12 @@ export const test = base.extend<{ server: Server; tv: TV; folder: string }, { me
     // eslint-disable-next-line no-empty-pattern -- Playwright insists on the braces
     async ({}, use) => {
       const root = mkdtempSync(join(tmpdir(), 'omgmedia-e2e-media-'));
-      const media = { videos: join(root, 'Films'), music: join(root, 'Songs'), photos: join(root, 'Pictures'), samples: join(root, 'Samples'), talks: join(root, 'Talks') };
+      const media = { videos: join(root, 'Films'), music: join(root, 'Songs'), photos: join(root, 'Pictures'), samples: join(root, 'Samples'), talks: join(root, 'Talks'), voices: join(root, 'Voices') };
       makeVideos(media.videos);
       makeMusic(media.music);
       makePhotos(media.photos, expected.photos);
       makeRecording(media.talks);
+      makeVoices(media.voices);
       mkdirSync(media.samples);
       execFileSync('go', ['run', './internal/testmedia/gensamples', '-out', media.samples], { cwd: resolve('..'), stdio: ['ignore', 'ignore', 'inherit'] });
       await use(media);

@@ -1,0 +1,19 @@
+name = "Samsung TV"
+tested = false
+evidence = """
+The source of MiniDLNA, by Justin Maggard and others: upnphttp.c and upnpsoap.c, as of commit
+eff7761 in the copy at github.com/azatoth/minidlna.
+It recognises these devices by SEC_HHP_, calls Matroska files video/x-mkv for
+them, and mentions subtitles in Samsung's own element. Gerbera's
+src/upnp/client_manager.cc lists the same User-Agent, for the C, D, E, F, J, Q
+and QN series.
+"""
+
+[[match]]
+user_agent = "SEC_HHP_"
+
+[subtitles]
+announce = ["resource", "samsung"]
+
+[mime_types]
+"video/x-matroska" = "video/x-mkv"

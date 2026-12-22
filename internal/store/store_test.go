@@ -285,20 +285,39 @@ func TestDatabaseIsPrivate(t *testing.T) {
 
 func TestDevices(t *testing.T) {
 	s := openStore(t, filepath.Join(t.TempDir(), "omgmedia.db"))
-	for _, want := range []Device{{}, {Quality: "720p"}, {Quality: ""}} {
-		if want != (Device{}) {
-			if err := s.SetDevice(t.Context(), "tv", want); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if got, err := s.Device(t.Context(), "tv"); err != nil || got != want {
+	tv := Device{
+		ID: "dlna:tv", Name: "TV", Maker: "Acme", Model: "One", Address: "192.0.2.1", Agent: "TV/1.0", Seen: time.Unix(1_700_000_000, 0),
+		Label: "Den", Profile: "samsung", Blocked: true, Quality: "720p", DrawSubtitles: true,
+	}
+	radio := Device{ID: "addr:192.0.2.2", Address: "192.0.2.2", Seen: time.Unix(1_700_000_001, 0)}
+	check := func(want ...Device) {
+		t.Helper()
+		got, err := s.Devices(t.Context())
+		slices.SortFunc(got, func(a, b Device) int { return strings.Compare(b.ID, a.ID) })
+		if err != nil || !slices.EqualFunc(got, want, func(a, b Device) bool {
+			same := a.Seen.Equal(b.Seen)
+			a.Seen, b.Seen = time.Time{}, time.Time{}
+			return same && a == b
+		}) {
 			t.Errorf("got %+v, %v, want %+v", got, err, want)
 		}
-		if got, err := s.Device(t.Context(), "another"); err != nil || got != (Device{}) {
-			t.Errorf("another has %+v, %v", got, err)
-		}
-		if err := s.SetDevice(t.Context(), "tv", Device{}); err != nil {
+	}
+	check()
+	for _, d := range []Device{tv, radio} {
+		if err := s.SaveDevice(t.Context(), d); err != nil {
 			t.Fatal(err)
 		}
 	}
+	check(tv, radio)
+	tv.Label, tv.Blocked = "", false
+	if err := s.SaveDevice(t.Context(), tv); err != nil {
+		t.Fatal(err)
+	}
+	check(tv, radio)
+	for range 2 { // the second time there's nothing to forget
+		if err := s.ForgetDevice(t.Context(), tv.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(radio)
 }

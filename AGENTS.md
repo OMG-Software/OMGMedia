@@ -2,7 +2,7 @@
 
 A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs.
 
-**Status: M0 (foundations), M1 (library), M2 (API and streaming), M3 (web UI), M4 (DLNA server), M5 (Play to), M6 (transcoding), M7 (subtitles) and M8 (media management) are built.** You can set up the server, browse libraries, play nearly any film or song in the browser, find and play shared libraries from DLNA software, and send films and music to renderers. Whatever a browser or device can't play is converted. Subtitles are sent as text, or drawn onto the picture. Admins can edit, upload, rename, move, delete and restore, and everyone can make playlists. No real TV has been tried. The next step is M9 (device profiles) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
+**Status: M0 (foundations), M1 (library), M2 (API and streaming), M3 (web UI), M4 (DLNA server), M5 (Play to), M6 (transcoding), M7 (subtitles), M8 (media management) and M9 (device profiles) are built.** You can set up the server, browse libraries, play nearly any film or song in the browser, find and play shared libraries from DLNA software, and send films and music to renderers. Whatever a browser or device can't play is converted. Subtitles are sent as text, or drawn onto the picture. Admins can edit, upload, rename, move, delete and restore, and everyone can make playlists. People can choose the sound track. Admins can see, rename, block and record devices, and choose their profiles. No real TV has been tried, so the profiles for real devices (M9.2) are untested guesses from other servers' source, and wait for the owner to name some (D3). The next step is M10 (Chromecast) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
 
 ## Before you start work
 
@@ -49,12 +49,13 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 ## Architecture rules
 
 - **Two listeners.** Web (`:8080`) needs a login. DLNA (`:8200`) is plain HTTP, LAN only, with no login. Never put admin routes, API routes or permissive CORS on the DLNA listener.
-- **Every API route needs a login** unless `api.Handler` lists it as public. Changes need the admin role, apart from a user's own password, progress, choice of subtitles and playlists. Add new routes to `TestWhoMayDoWhat`.
+- **Every API route needs a login** unless `api.Handler` lists it as public. Changes need the admin role, apart from a user's own password, progress, choice of sound and subtitles, and playlists. Add new routes to `TestWhoMayDoWhat`.
 - **Devices only see `store.Shared`.** `internal/mediaserver` must never be given a `*store.Store`. Every query in `Shared` goes through the `shared_items`, `shared_containers` and `shared_playlists` views, so guessing an ID finds nothing.
 - **Say when shared things change.** A write that alters what devices can see must call `sharedChanged` in the same transaction. It raises `SystemUpdateID`.
-- **One decision point.** Only `playback.Decide` chooses between direct play, remux and transcode, and how subtitles are shown. It does no I/O. Don't add format checks elsewhere. Its reasons are shown to people, so they must match what happens.
+- **One decision point.** Only `playback.Decide` chooses between direct play, remux and transcode, which sound track is played, and how subtitles are shown. It does no I/O. Don't add format checks elsewhere. Its reasons are shown to people, so they must match what happens.
 - **One place that converts.** Only `internal/transcode` runs ffmpeg for playback. It limits how many run at once, shares them, holds them back and cleans up. Always give it an `Owner`, and never start a conversion for a `HEAD` request.
-- **Workarounds are data.** Device-specific behaviour goes in a device profile, never `if samsung` in a handler.
+- **Workarounds are data.** Device-specific behaviour goes in a device profile (`internal/device/profiles`), never `if samsung` in a handler. A profile says what its evidence is, and is `tested` only if someone tried it on the device. [docs/device-profiles.md](docs/device-profiles.md) explains the format to users, so change both together.
+- **Every request from a device goes through `welcome`** in `internal/mediaserver`, which finds its profile and turns away blocked ones. Get the profile from `visitor(r)`, never from the `User-Agent`. Add new routes to `TestBlockedDevices`. Sessions refuse blocked renderers.
 - **Protocol stays at the edge.** Sessions and the API use the `renderer.Renderer` interface and never see SOAP or DIDL-Lite.
 - **The server owns cast sessions and queues.** They must continue when every browser is closed. Every user sees and controls every session (D21).
 - **`internal/mediaserver` never gets the full store.** It reads shared libraries through `store.Shared`. Cast files come from `Config.Cast`, which needs a valid token.
@@ -83,6 +84,8 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - Read items for users through the `visible_items` view, which leaves out missing and unreadable files.
 - The DLNA listener answers only local addresses, and only a `Host` that is an IP address or our own name. The second stops websites from reaching it through a visitor's browser.
 - Libraries with `dlna_visible` off must not appear in `Browse`, `Search`, artwork or direct URLs on the DLNA listener.
+- What devices say about themselves is untrusted, and stored: `device.Book` limits how much and how often.
+- A recording keeps only what's on the lists in `internal/diagnostics`, and replaces the rest. Add a header, element or attribute there only if nothing private can be in it, with a case in the tests.
 - Don't commit copyrighted media. Remove serial numbers, UUIDs and private addresses from device captures.
 
 ## Protocol data
@@ -150,7 +153,7 @@ All of this is from the source of MiniDLNA or Gerbera §. No device has confirme
 - For devices that ask, said to be LG's among others: `pv:subtitleFileType="SRT"` and `pv:subtitleFileUri` on the film's own `res`, where `pv` is `http://www.pv.com/pvns/`.
 - Devices ask for these with `sec:CaptionInfoEx`, `res@pv:subtitleFileType` and `res@pv:subtitleFileUri` in `Filter`.
 - LG's older software (`LGE_DLNA_SDK`, but not `/1.6.0`) wants a dot in `dc:title`.
-- Declare the namespaces only when they're used. A browsing device gets what `captionRules` in `internal/mediaserver` says for its `User-Agent`, and whatever its `Filter` names. A cast gets every form.
+- Declare the namespaces only when they're used. A browsing device gets what its profile says, and whatever its `Filter` names. A cast gets every form.
 
 ### Controlling a renderer
 
@@ -199,7 +202,8 @@ All of this is from the source of MiniDLNA or Gerbera §. No device has confirme
 
 ## Testing
 
-- Every bug found on a device gets a regression test built from its captured request.
+- Every bug found on a device gets a regression test built from its captured request. The simplest is a recording from the Devices page, unpacked into `internal/mediaserver/testdata/devices/<profile id>/`, where `TestRecordedDevices` replays it.
+- Browser tests that run at once share `127.0.0.1`, and see each other's pretend TVs. A pretend device that browses needs an address of its own, such as `127.0.0.9`.
 - Browser tests are in `web/e2e`, each with its own server and generated media. Tests share that media, so one that changes files needs a copy: use `addWritable`. They also check accessibility, so call `checkAccessibility` on new screens. The controls over a film hide themselves, so use `pressControl` and `seek`.
 - The controls over a film hide after 3 s, and a click on a hidden one waits. Use `pressControl` in browser tests.
 - Use `testing/synctest` for timers and expiry. No `time.Sleep` in tests.

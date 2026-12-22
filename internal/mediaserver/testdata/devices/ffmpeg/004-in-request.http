@@ -1,0 +1,8 @@
+GET /media/i2.mkv HTTP/1.1
+Accept: */*
+Connection: close
+Host: 127.0.0.1:18200
+Icy-Metadata: 1
+Range: bytes=0-
+User-Agent: Lavf/63.1.103
+

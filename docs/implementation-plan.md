@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 to M8 are built, though M4 to M8 haven't been tried on a real TV; M9 is next**. Last updated 2026-12-22.
+Status: **M0 to M9 are built, though nothing since M4 has been tried on a real TV, and the profiles for real devices (M9.2) wait for some; M10 is next**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -35,7 +35,7 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 |---|---|---|---|---|
 | D1 | Go module path | `github.com/OMG-Software/OMGMedia` | Matches the sibling projects. Confirmed by the owner | Settled |
 | D2 | Web UI stack | React, TypeScript, Vite, embedded with `go:embed` | The player, queue and live cast state suit a client-side app; embedding keeps one binary. Accepted by the owner | Settled |
-| D3 | Target devices | **Open.** No physical devices named yet | Decides which workarounds matter. M4 to M6 were built and tested without any, with cautious guesses for a device that says little about itself (D26) | M9 |
+| D3 | Target devices | **Open.** No physical devices named yet | Decides which workarounds matter. M4 to M9 were built and tested without any, with cautious guesses for a device that says little about itself (D26). M9 says how to add one | Whenever there's a device |
 | D4 | Changing files on disk | Libraries are read-only until an admin allows changes in Settings, for each library. M8 was built on this default | Rename and delete bugs destroy user data | Settled |
 | D5 | Libraries visible over DLNA | Explicit choice when a library is created | DLNA has no login, so shared means visible to the whole LAN. Built this way in M4 | Settled |
 | D6 | Online metadata (film posters, album data) | **Open.** Not included; use embedded tags, local artwork, and what users edit | Sends library contents to third parties and needs API keys | Any time |
@@ -58,9 +58,9 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D23 | HLS for browsers | A playlist that grows, starting at the place asked for. Seeking beyond what has been made starts a new one | A complete playlist in advance needs evenly spaced segments, which a copied picture can't give, or an index of every keyframe, which takes long to read from a big file | Settled |
 | D24 | HLS in browsers that lack it | `hls.js` 1.7.5, the light build (Apache-2.0) | All but Apple's need a script. It's loaded only when something is converted. The content policy allows `blob:`, for media only | Settled |
 | D25 | What we convert to | H.264, 8-bit, at most 1080p60 and 10 Mbit/s, with AAC in stereo, or Dolby Digital 5.1 where the device plays it | Everything plays it, and most machines can make it in time | Settled |
-| D26 | Devices that say little about themselves | One that browses gets the converted version first if few TVs would play the original, as `playback.TV` has it. In "Play to", unknown sound formats are converted, but the picture is sent as it is, and converted only if the device refuses it or doesn't play it | A film with no sound looks as if it works, but one that doesn't start is noticed and tried again | M9 |
+| D26 | Devices that say little about themselves | One that browses gets the converted version first if few TVs would play the original, as the `default` profile has it. Another profile can say otherwise. In "Play to", unknown sound formats are converted, but the picture is sent as it is, and converted only if the device refuses it or doesn't play it | A film with no sound looks as if it works, but one that doesn't start is noticed and tried again | Settled, as a profile can change it |
 | D27 | Moving about in a converted film on a TV | The TV gets a new address that starts there | It works on any device. `TimeSeekRange.dlna.org` is offered too, for those that browse | Settled |
-| D28 | Subtitles on a renderer that doesn't say if it shows them | Sent as text, in every known form. The remote control says it isn't sure, and offers to draw them onto the picture instead, which is remembered for the device | Drawing means converting the whole film, which is a lot to do on a guess. No TV has been tried | M9 |
+| D28 | Subtitles on a renderer that doesn't say if it shows them | Sent as text, in every known form. The remote control says it isn't sure, and offers to draw them onto the picture instead, which is remembered for the device | Drawing means converting the whole film, which is a lot to do on a guess. No TV has been tried, but a profile can settle it for one | Settled |
 | D29 | Subtitles that are pictures, and styled ones | Pictures are drawn onto the film, as nothing else shows them. ASS is sent as text with simple styles, and drawn if someone asks | A film should play as it is where possible | Settled |
 | D30 | Fonts inside films | Never used. ffmpeg gets only fonts that are installed | They're data from strangers, for a font parser with a history of holes | Settled |
 | D31 | Which subtitles to show at first | Each user's last choice of language, or none. Forced text in the language of the sound is shown even without a choice | People choose the same nearly every time | Settled |
@@ -73,6 +73,12 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D38 | Who owns a playlist | Whoever made it. Only they can change it, admins included. One switch shares it with the other users and with devices | Everyone can play what's shared, but nobody finds their own list changed | Settled |
 | D39 | Files in use | Can't be renamed, moved or deleted while they're played here, cast, converted or sent. The message says to whom. A browser has to say so again within 75 s, or it no longer counts | A closed browser can't say goodbye | Settled |
 | D40 | Uploads | Parts of up to 64 MiB, each with a CRC-32, straight to a hidden folder in the library. The whole file is probed before it's moved into place | HTTP over plain connections has no better way to resume, and browsers have no other checksum without HTTPS. No protocol such as tus is needed for our own client | Settled |
+| D41 | Format of device profiles | TOML files, read strictly, with `internal/device/profiles` built in and `<data_dir>/profiles` on top. What one leaves out comes from `default` | The settings file is TOML too, so there's one format to learn and no new dependency | Settled |
+| D42 | Built-in profiles without the device | Only facts that MiniDLNA's or Gerbera's source states, or our own captures. Each says which, and all but ffmpeg's are marked as untested. No profile recognises a renderer by its maker, as neither source says how | A wrong guess is worse than the cautious default, and nobody could tell where it came from | When there are devices |
+| D43 | Who's who among devices | A renderer by its UUID, and anything else by its address. No MAC addresses | Devices that browse send nothing else that's reliable. Phones change their MACs, and reading them needs code for each system | Settled |
+| D44 | What blocking promises | It covers every route of the DLNA listener, and casting. It's by address, and the UI says what that can't promise. A block follows a renderer that has moved, once it's found again | DLNA has no login. A library that has to stay private shouldn't be shared (D5) | Settled |
+| D45 | What a recording leaves out | It keeps only headers, elements and attributes from a list, and replaces the rest. It's in memory only, one at a time | A list of what's private would always miss something | Settled |
+| D46 | Choosing the sound track | The server picks it and sends only that one, with the picture copied. The first or default track of an original is sent as it is | Hardly any browser can switch, and DLNA has no way to ask a TV to | Settled |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -136,7 +142,8 @@ internal/renderer/renderertest/  the tests that every Renderer must pass
 internal/fakerenderer/   a pretend TV for tests, and faketv/, which runs it as a program
 internal/testnet/     a network in memory, for tests with a fake clock
 internal/session/     cast sessions, queue, handoff
-internal/device/      device matching and workarounds
+internal/device/      device profiles, profiles/, and the book of devices that we've met
+internal/diagnostics/ recordings of one device, and taking out what's private
 internal/testmedia/   generates the media samples (make samples)
 internal/auth/        users, sessions, signed media URLs
 internal/api/         JSON API, SSE and the web listener's protections
@@ -172,7 +179,7 @@ type Decision struct {
 }
 ```
 
-`Preferences` also has the track of subtitles that someone wants, whether they want it drawn onto the picture, and whether this server can do that. `Decision.Subtitle` says how the track gets to be seen (`text`, `draw` or `hidden`), why, and whether that's a guess.
+`Preferences` also has the track of subtitles that someone wants, whether they want it drawn onto the picture, and whether this server can do that. `Decision.Subtitle` says how the track gets to be seen (`text`, `draw` or `hidden`), why, and whether that's a guess. The sound track that someone wants works the same way: `Preferences.Sound` asks for one, and `Decision.Sound` says which is played, and why if it's another.
 
 **Renderer.** Hides the casting protocol from sessions and the API:
 
@@ -211,9 +218,9 @@ type Renderer interface {
 | `changes` | Changes to files that have begun, so that a crash can be put right |
 | `trash` | What's in the trash, and where it was. Its rows in `files` count as missing |
 | `uploads` | Files that are being sent to us, and how much of them has arrived |
-| `users`, `web_sessions` | Accounts, with the subtitles each user chose last, and logins |
+| `users`, `web_sessions` | Accounts, with the subtitles and the language of the sound that each user chose last, and logins |
 | `watch_state` | Position and completion, per user and item |
-| `devices` | What users have chosen for a renderer: so far, the most to send to it, and whether to draw subtitles onto the picture. M9 adds seen clients, profiles and access |
+| `devices` | Renderers, and devices that have browsed: what they say about themselves, their address, and when they were last seen. And what was chosen for each: name, profile, whether it's blocked, the most to send to it, and whether to draw subtitles onto the picture |
 | `server_state` | Device UUID, `SystemUpdateID`, URL signing key |
 | `items_fts` | FTS5 search index |
 
@@ -225,16 +232,17 @@ All under `/api/v1`, on the web listener.
 
 | Area | Endpoints |
 |---|---|
-| Auth | `/setup`, `POST /login`, `POST /logout`, `GET /me`, `PUT /me/password`, `PUT /me/subtitles` (language for the next film), `/users` |
+| Auth | `/setup`, `POST /login`, `POST /logout`, `GET /me`, `PUT /me/password`, `PUT /me/subtitles` and `PUT /me/sound` (languages for the next film), `/users` |
 | Libraries | `/libraries`, `POST /libraries/{id}/scan`, `GET /folders` |
 | Browse | `GET /libraries/{id}/items`, `GET /libraries/{id}/containers?kind=`, `GET /containers/{id}`, `GET /containers/{id}/children`, `GET /containers/{id}/artwork`, `GET /items/{id}`, `GET /items/{id}/artwork`, `GET /search` |
 | Manage | `PATCH /items/{id}`, `GET /items/{id}/edits`, `PUT` and `DELETE /items/{id}/artwork`, `POST /items/{id}/move`, `DELETE /items/{id}` (to the trash), `POST /items/bulk`, `GET /libraries/{id}/folders`, `GET /trash`, `POST /trash/restore`, `POST /trash/delete` (for good) |
 | Uploads | `GET` and `POST /uploads`, `GET`, `PUT` (one part) and `DELETE /uploads/{id}`, `POST /uploads/{id}/finish` |
 | Playlists | `/playlists`, `/playlists/{id}`, `GET /playlists/{id}/artwork`, `GET` and `POST /playlists/{id}/items`, `POST /playlists/{id}/remove`, `POST /playlists/{id}/move` |
-| Play | `POST /items/{id}/playback` (browser sends capabilities, quality, subtitles and position, gets a decision and URL), `GET /items/{id}/stream`, `GET /items/{id}/subtitles/{track}` (lines as JSON, and whether there'll be more), `GET /streams/{id}/{name}` (HLS), `DELETE /players/{player}` (done with it), `PUT /items/{id}/playing` (so that nobody deletes it), `PUT /items/{id}/progress`. Lists of a library, container or playlist take `?shuffle=<number>` |
+| Play | `POST /items/{id}/playback` (browser sends capabilities, quality, sound track, subtitles and position, gets a decision and URL), `GET /items/{id}/stream`, `GET /items/{id}/subtitles/{track}` (lines as JSON, and whether there'll be more), `GET /streams/{id}/{name}` (HLS), `DELETE /players/{player}` (done with it), `PUT /items/{id}/playing` (so that nobody deletes it), `PUT /items/{id}/progress`. Lists of a library, container or playlist take `?shuffle=<number>` |
 | Cast | `GET /renderers`, `PATCH /renderers/{id}` (quality, drawing subtitles), `GET /cast/sessions`, `POST /cast/sessions`, `GET /cast/sessions/{id}`, `POST /cast/sessions/{id}/commands` |
 | Live | `GET /events` (SSE: scans, renderers, cast state, changed items and playlists) |
-| Admin | `/devices`, `GET /transcodes`, `DELETE /transcodes/{id}`, `/settings`, `GET /healthz` |
+| Devices | `GET /devices`, `PATCH` and `DELETE /devices/{id}`, `POST /devices/{id}/recording`, `POST /recording/stop`, `GET /recording/bundle`, `DELETE /recording`, `GET /profiles`, `POST /profiles/reload`. For admins only |
+| Admin | `GET /transcodes`, `DELETE /transcodes/{id}`, `/settings`, `GET /healthz` |
 
 ## 4. Milestones
 
@@ -443,7 +451,7 @@ Notes:
 - A converted cast keeps its settings in the session. The token in its address still holds only an item and an expiry.
 - The player's clock is `offset` plus the time in the media element. The UI and saved progress only see times in the film.
 - If a browser or TV can't play the original after all, it's tried once more, converted.
-- **Unexplained:** in CI, a converted film sometimes doesn't start in Playwright's WebKit, and plays on the second try. The page still works, but the film stays at 0. It hasn't been seen in other browsers, and couldn't be tried by hand. `expectPlaying` in the browser tests now says what the media element was doing, so look at that in the log when it happens again.
+- **Known fault in CI's WebKit:** now and then a converted film doesn't start in Playwright's WebKit, and plays on the second try. Traces of such tests show the whole page standing still from the moment the first two or three pieces have been handed to the media element: no script runs, no timer fires and no test gets an answer, though the spinner, which WebKit draws elsewhere, keeps turning. The player has nothing running that could do that, so the fault seems to be in WebKit's media code. It hasn't been seen in other browsers and couldn't be tried in real Safari. `expectPlaying` in the browser tests says "the page has stopped answering" if that's what happened, and otherwise what the media element was doing.
 
 **Exit check:** every generated sample plays in a browser and on the test TV, with the decision reasons matching what happened. *Passed on 2026-12-22 in Chromium, and in CI in Playwright's Firefox and WebKit too, as an automated test, but there's no test TV.*
 
@@ -464,12 +472,11 @@ Notes:
 
 Known limits:
 
-- A device that browses gets the converted version first when `playback.TV` wouldn't play the original. Kodi and VLC would play the original, but may take the first. Profiles in M9 can tell them apart.
+- A device that browses gets the converted version first when the `default` profile wouldn't play the original. Kodi and VLC would play the original, but may take the first. There's no profile for them, as neither has been captured.
 - Pictures are decoded in software, even if hardware encodes them.
 - MP3 sound in a film is converted again for browsers, as hls.js doesn't recognise it in this kind of file.
 - Tone mapping leaves films a little darker than their normal versions. Dolby Vision without an HDR10 layer (profile 5) comes out in the wrong colours.
 - If hardware fails part-way through MKV or MP4 for a TV, the film stops there, as two results can't be joined. MPEG-TS, which is offered first, and HLS carry on.
-- Only the first or default sound track can be played. No milestone has a task for choosing another yet.
 
 ### M7: Subtitles (built)
 
@@ -490,7 +497,7 @@ Notes:
 - A converted cast that starts part-way through gets subtitles moved to match, at a new address.
 - For drawing, ffmpeg gets text as a file that we wrote, through a descriptor, so that no name is in the filter. It uses only fonts that are installed. Pictures are laid over the film by `overlay`. The server tries drawing text at the start, and logs a warning if ffmpeg lacks libass or there's no font. Then text is only sent beside a film.
 - Forced tracks in the language of the sound are shown to everyone who hasn't chosen others, if they're text. Forced pictures aren't, as the whole film would have to be converted for a few lines.
-- Browsing devices get `/subtitles/i{item}/{track}.srt` for shared libraries, and casts `/cast/<token>/subtitles.srt`. `captionRules` in `internal/mediaserver` says which devices get which extensions.
+- Browsing devices get `/subtitles/i{item}/{track}.srt` for shared libraries, and casts `/cast/<token>/subtitles.srt`. Device profiles say which devices get which extensions.
 
 **Exit check:** text and image subtitles both work in a browser and on a TV. *Passed for a browser on 2026-12-22, as automated tests in Chromium, on a desktop and a phone-sized screen, and in CI in Playwright's Firefox and WebKit too. There's no test TV, so that part is only tested with a pretend one.*
 
@@ -506,7 +513,6 @@ Known limits:
 - ASS shown as text keeps only bold, italic, underline and top or bottom. Fonts inside a film are never used, so drawn ASS may look different too.
 - VobSub (`.idx` and `.sub`) and PGS (`.sup`) files beside a film aren't supported.
 - A device that browses hears only of text files beside a film. It gets the original, with the tracks inside it, but a converted film has none.
-- LG's need for a dot in the title is met when browsing, where the device names itself, but not in "Play to". That's for M9.
 - Drawing takes as much work as converting the picture, even if everything else could stay as it is.
 
 ### M8: Media management (built)
@@ -564,16 +570,56 @@ Known limits:
 - A film that's paused in a browser doesn't count as in use.
 - All admins see each other's uploads.
 
-### M9: Device profiles
+### M9: Device profiles (built, except for profiles of real devices)
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
 | M9.1 | Profile format and matching by headers and description | M4.7, M5.3 | Profiles are data files; users can override without rebuilding |
-| M9.2 | Built-in profiles for the D3 devices | M9.1, M7.4 | Each has a captured trace and a regression test |
+| M9.2 | Built-in profiles for the D3 devices. **Waiting for devices** | M9.1, M7.4 | Each has a captured trace and a regression test |
 | M9.3 | Devices page: assign profile, rename, block | M9.1 | Changes apply to the next request |
 | M9.4 | Diagnostic recording for one device | M9.3 | Produces a bundle with tokens and private paths removed |
+| M9.5 | Choose the sound track, here and on a TV | M6.2, M7.3 | Every track can be played, the picture is copied where possible, the position stays, and each user's language is remembered |
 
-**Exit check:** complete the compatibility table in section 6 for every D3 device.
+Notes:
+
+- [device-profiles.md](device-profiles.md) explains the format to users, and how to add a device. Profiles now hold everything that was fixed in the code: what an unknown TV plays, which version comes first, the sound that a renderer is trusted with, ways to mention subtitles, the dot that LG needs, and other names for MIME types.
+- A user's own profile comes before ours, and then the longest match counts. A file that's broken is left out, with its faults on the Devices page and in the log.
+- For a renderer, what it says about itself in `GetProtocolInfo` stands, except for what its profile is explicit about.
+- A device often fetches a film with other software than it browses with. What we know about its address counts for fetching, and for requests without a `User-Agent`. Someone who asks for a list under another `User-Agent` is judged by that alone, as several programs can share a computer.
+- The addresses of converted films hold the container. One that was given out before a profile changed still works.
+- Up to 200 devices are kept. New ones take the place of the one that was seen longest ago, apart from renderers that are there now and devices for which something was chosen. What has changed is saved once a minute at most. Reading the description alone doesn't count as a visit, as everything on a network does that.
+- Blocking ends what's being sent, subscriptions and casts at once, and answers 403 to everything else, the description included. Announcements still go to the whole network.
+- A recording has at most 500 requests, 4 MB and 15 minutes. It holds what the device asks of us and what we ask of it, but never films, songs or pictures. Announcements by multicast aren't in it.
+- The same private thing gets the same replacement all through a recording, so that it can be replayed. What stays: maker, model, `User-Agent`, how folders are arranged, and sizes and lengths. What a device puts in a place where nothing private belongs, such as an owner's name in a model number, may stay as well, so people are told to look first.
+- A sound track is sent alone. If someone wants another than the first or default one, the film is remuxed, or only its sound converted. Where no choice was made, the language that the user chose last is used. Titles of MP4 tracks are read from `handler_name`, so libraries are probed once more after this update.
+
+Built-in profiles, of which only the first has been tried with the software itself:
+
+| Profile | Evidence |
+|---|---|
+| `ffmpeg` | Our own capture |
+| `samsung`, `samsung-older`, `samsung-disc-player` | MiniDLNA and Gerbera |
+| `samsung-pc` | Gerbera |
+| `lg`, `lg-1.6`, `sony-disc-player`, `playstation-3`, `xbox-360` | MiniDLNA |
+| `default` | General knowledge; ffmpeg, GStreamer, GUPnP's tools and Rygel worked with it |
+
+**Exit check:** complete the compatibility table in section 6 for every D3 device. *Not passed: there are no D3 devices.* For each device that turns up:
+
+1. Browse and play on it, and cast to it, while recording it from the Devices page. Look through the recording.
+2. Write a profile from what it shows, put it in the data directory, and try again until it works.
+3. Move the profile to `internal/device/profiles`, with `tested = true` and the evidence, and the recording to `internal/mediaserver/testdata/devices/<id>/`, where `TestRecordedDevices` replays it.
+4. Fill in its row in section 6 with what was seen.
+
+- Tested without devices: matching, overriding and broken files; that the golden files for unknown devices are the same as before; blocking on every route, of a film that's being sent, of subscriptions and of casts; a real recording of ffmpeg that's replayed; redaction, with a fuzz test; and sound tracks in Chromium and on a pretend TV.
+- **Not tested:** any TV or console. So nobody knows whether a built-in profile is right for the device that it names.
+
+Known limits:
+
+- Renderers get a profile by themselves only if they also browse, or if a user's profile matches their description.
+- A computer with several players is one device, if they only browse. A device with IPv4 and IPv6 addresses can be two.
+- Blocking doesn't keep a device from learning the server's name, and a new address is a new device if it only browses.
+- Devices that browse can't choose a sound track. They get the original with all of them, or a converted one with the first or default.
+- Choosing sound in the browser starts the film again at the same place, which takes about as long as seeking.
 
 ### M10: Chromecast and AirPlay
 
@@ -586,6 +632,7 @@ Known limits:
 Notes:
 
 - `vishen/go-chromecast` last released in April 2025, so check it is maintained before depending on it.
+- A Chromecast can go in the same book of devices as the rest: `Info` needs a stable ID, which `internal/device` uses for its name, profile, quality and block. Its capabilities can come from a profile that matches its description.
 - Chromecast discovery is mDNS, not SSDP, and its web receiver needs CORS headers on HLS and subtitle URLs. Allow that only on signed cast URLs.
 
 ### M11: Hardening and release
@@ -629,11 +676,11 @@ Fill in with observed results only. Never infer a pass from a spec sheet.
 | Risk | Effect | Response |
 |---|---|---|
 | Devices depart from the standard | Works in VLC, fails on a TV | Test on a real TV as soon as there is one, as M4 to M6 had none; keep captures; profiles as data |
-| No target devices named | Profiles built on guesswork | Settle D3 before M9. Until then, D26 applies |
+| No target devices named | Profiles built on guesswork | They're marked as untested, and say what they're based on. The default is cautious (D26), and users can write their own |
 | Multicast blocked by VLANs, guest Wi-Fi, containers or firewalls | Server is invisible | Startup diagnostics, host networking docs, adding a renderer by address |
 | Transcoding overloads the machine | Stuttering for everyone | Job limits, hardware encoding, prefer remuxing |
 | File operations lose data | Unrecoverable | Read-only by default, trash, `os.Root`, fault-injection tests |
-| DLNA has no authentication | Anyone on the LAN can browse shared libraries | Per-library visibility, separate listener, LAN filter, device blocking |
+| DLNA has no authentication | Anyone on the LAN can browse shared libraries | Per-library visibility, separate listener, LAN filter. Blocking a device helps too, but goes by address (D44) |
 | Malicious media exploits ffmpeg | Code execution or file disclosure | Separate process, allowed formats and protocols only, timeouts, systemd sandboxing |
 
 ## 8. References
@@ -645,7 +692,7 @@ Checked on 2026-12-22:
 - [anacrolix/dms](https://github.com/anacrolix/dms), v1.9.1
 - [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), v1.64.0
 - [async-upnp-client DLNA constants](https://github.com/StevenLooman/async_upnp_client/blob/development/async_upnp_client/profiles/dlna.py), for flag and seek bits
-- [MiniDLNA](https://sourceforge.net/projects/minidlna/) and [Gerbera](https://github.com/gerbera/gerbera), for how servers that work with TVs behave
+- [MiniDLNA](https://sourceforge.net/projects/minidlna/) (as copied at [azatoth/minidlna](https://github.com/azatoth/minidlna), commit eff7761) and [Gerbera](https://github.com/gerbera/gerbera) (commit c175b48), for how servers that work with TVs behave. Only facts were taken from them, no code
 - [CallStranger, CVE-2020-12695](https://github.com/yunuscadirci/CallStranger), for event callback abuse
 
 The full DLNA guidelines are a paid standard and weren't consulted. DLNA-specific values in this project come from open-source implementations and general knowledge, so confirm them against real devices.

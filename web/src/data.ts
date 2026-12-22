@@ -7,12 +7,14 @@ import {
   loggedOut,
   type Container,
   type ContainerDetails,
+  type Devices,
   type Item,
   type ItemDetails,
   type Edits,
   type Library,
   type List,
   type Playlist,
+  type Profiles,
   type Progress,
   type Scan,
   type Upload,
@@ -101,6 +103,17 @@ export const uploadsQuery = queryOptions({
   queryKey: ['uploads'],
   queryFn: async ({ signal }) => (await call<{ uploads: Upload[] }>('GET', '/uploads', undefined, { signal })).uploads,
   staleTime: 0,
+});
+
+export const devicesQuery = queryOptions({
+  queryKey: ['devices'],
+  queryFn: ({ signal }) => call<Devices>('GET', '/devices', undefined, { signal }),
+  staleTime: 0,
+});
+
+export const profilesQuery = queryOptions({
+  queryKey: ['profiles'],
+  queryFn: ({ signal }) => call<Profiles>('GET', '/profiles', undefined, { signal }),
 });
 
 // Lists can hold tens of thousands of entries, so they are fetched a page at

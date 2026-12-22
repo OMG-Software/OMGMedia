@@ -12,9 +12,11 @@ import (
 
 // anything is assumed of a device that doesn't say what it can play. The worst
 // that can happen is that it shows an error.
-var anything = playback.Capabilities{Containers: anyContainer(), HDR: allHDR, Photos: []string{playback.Any}, Subtitles: playback.TextMaybe}
+func anything(sounds []string) playback.Capabilities {
+	return playback.Capabilities{Containers: anyContainer(sounds), HDR: allHDR, Photos: []string{playback.Any}, Subtitles: playback.TextMaybe}
+}
 
-func anyContainer() (all []playback.ContainerSupport) {
+func anyContainer(sounds []string) (all []playback.ContainerSupport) {
 	// Which files are only sound, and which can hold both.
 	sound, both := map[string]bool{}, map[string]bool{}
 	for mimeType, names := range containers {
@@ -32,16 +34,10 @@ func anyContainer() (all []playback.ContainerSupport) {
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(both)) {
-		all = append(all, playback.ContainerSupport{Name: name, Video: []string{playback.Any}, Audio: usualSound})
+		all = append(all, playback.ContainerSupport{Name: name, Video: []string{playback.Any}, Audio: sounds})
 	}
 	return all
 }
-
-// usualSound is what to expect in a film if a device names no codecs. When a
-// TV can't show a picture it says so, and then we can send something else. But
-// if it doesn't know the sound, as with DTS, it often plays the film in
-// silence, and nothing tells us.
-var usualSound = []string{"aac", "ac3", "mp2", "mp3", "pcm_s16le"}
 
 // There's no way for a device to say that it can't show HDR.
 var allHDR = []string{media.HDR10, media.HLG, media.DolbyVision}
@@ -97,10 +93,11 @@ var textTypes = []string{"text/srt", "application/x-subrip", "application/x-srt"
 
 // capabilities works out what a device can play from its list of formats. That
 // names types of file, but says little about what may be inside. Something
-// that isn't known to be a problem is worth trying.
-func capabilities(formats []upnp.Format) playback.Capabilities {
+// that isn't known to be a problem is worth trying. sounds are the codecs to
+// expect in films, as it doesn't say which it knows.
+func capabilities(formats []upnp.Format, sounds []string) playback.Capabilities {
 	if len(formats) == 0 {
-		return anything
+		return anything(sounds)
 	}
 	type support struct{ video, audio map[string]bool }
 	found := map[string]support{}
@@ -108,7 +105,7 @@ func capabilities(formats []upnp.Format) playback.Capabilities {
 	text := playback.TextMaybe // most of those that show it don't say so
 	for _, f := range formats {
 		if f.MIMEType == "*" {
-			return anything
+			return anything(sounds)
 		}
 		if slices.Contains(textTypes, f.MIMEType) {
 			text = playback.TextShown
@@ -141,7 +138,7 @@ func capabilities(formats []upnp.Format) playback.Capabilities {
 				list := found[name].audio
 				if isVideo {
 					list = found[name].video
-					for _, codec := range usualSound {
+					for _, codec := range sounds {
 						found[name].audio[codec] = true
 					}
 				}

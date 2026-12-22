@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
+	"github.com/OMG-Software/OMGMedia/internal/device"
 	"github.com/OMG-Software/OMGMedia/internal/gena"
 	"github.com/OMG-Software/OMGMedia/internal/httpserver"
 	"github.com/OMG-Software/OMGMedia/internal/lan"
@@ -84,6 +85,15 @@ type Config struct {
 	Uses *stream.Uses
 	// Notify takes the events that devices send us. It may be nil.
 	Notify http.Handler
+	// Events sends events to devices. It has to come from upnp.NewHTTPClient,
+	// which nil makes one with.
+	Events *http.Client
+
+	// Visit says how to treat a device that sent a request with these headers.
+	// Nil means that all devices are the same.
+	Visit func(netip.Addr, http.Header, device.Purpose) device.Visitor
+	// Record may wrap every request, to write down what's said. It may be nil.
+	Record func(http.Handler) http.Handler
 }
 
 // Server is a media server that devices can control.
@@ -93,18 +103,19 @@ type Server struct {
 	queries chan struct{}
 
 	directory, connections *gena.Publisher
+	visits                 visits
 	published              uint32 // the last update ID that was sent; only Run uses it
 }
 
 // New makes a server. Subscriptions only work while Run does.
 func New(c Config) *Server {
 	s := &Server{Config: c, queries: make(chan struct{}, maxQueries)}
-	s.directory = &gena.Publisher{Log: c.Log, State: func(ctx context.Context) ([]gena.Variable, error) {
+	s.directory = &gena.Publisher{Log: c.Log, HTTP: c.Events, State: func(ctx context.Context) ([]gena.Variable, error) {
 		id, err := s.Library.UpdateID(ctx)
 		return updateID(id), err
 	}}
-	s.connections = &gena.Publisher{Log: c.Log, State: func(context.Context) ([]gena.Variable, error) {
-		return []gena.Variable{{Name: "SourceProtocolInfo", Value: formats()}, {Name: "SinkProtocolInfo"}, {Name: "CurrentConnectionIDs", Value: "0"}}, nil
+	s.connections = &gena.Publisher{Log: c.Log, HTTP: c.Events, State: func(context.Context) ([]gena.Variable, error) {
+		return []gena.Variable{{Name: "SourceProtocolInfo", Value: formats(device.Unknown())}, {Name: "SinkProtocolInfo"}, {Name: "CurrentConnectionIDs", Value: "0"}}, nil
 	}}
 	const home = "https://github.com/OMG-Software/OMGMedia"
 	s.device = &upnp.Device{
@@ -172,7 +183,11 @@ func (s *Server) Handler() http.Handler {
 	if s.Notify != nil {
 		mux.Handle("NOTIFY "+gena.NotifyPath, s.Notify)
 	}
-	return s.protect(mux)
+	h := s.welcome(mux)
+	if s.Record != nil {
+		h = s.Record(h) // what a blocked device tries is worth knowing too
+	}
+	return s.protect(h)
 }
 
 // loggable returns a request's path without the secrets that are in some.

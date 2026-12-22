@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { Item } from './api';
 import type { Subtitle } from './api';
-import { clock, describeConversion, fileSize, length, subtitle, subtitleNames } from './format';
+import { clock, describeConversion, fileSize, length, soundNames, subtitle, subtitleNames } from './format';
 
 test('clock', () => {
   expect([0, 5, 65, 3725, -1, NaN, Infinity].map(clock)).toEqual(['0:00', '0:05', '1:05', '1:02:05', '0:00', '0:00', '0:00']);
@@ -34,6 +34,21 @@ test('describeConversion says what changed', () => {
     'The picture and sound are the original, in another kind of file.',
   );
   expect(describeConversion({ audio: { codec: 'flac', converted: false } })).toBe('The sound is the original, in another kind of file.');
+});
+
+test('soundNames tells tracks apart', () => {
+  const track = { id: '', codec: 'aac', language: '' };
+  expect(
+    soundNames([
+      { ...track, language: 'en', channels: 6 },
+      { ...track, language: 'en', channels: 2, title: 'Commentary' },
+      { ...track, language: 'de', channels: 6, title: 'Deutsch' },
+      { ...track, language: 'fr', channels: 6, title: 'VFF Surround 5.1' },
+      { ...track, title: 'Isolated score' },
+      track,
+      track,
+    ]),
+  ).toEqual(['English (5.1)', 'English (Commentary, stereo)', 'German (Deutsch, 5.1)', 'French (VFF Surround 5.1)', 'Isolated score', 'Unknown language', 'Unknown language 2']);
 });
 
 test('subtitleNames tells tracks apart', () => {

@@ -1,0 +1,17 @@
+name = "PlayStation 3"
+tested = false
+evidence = """
+The source of MiniDLNA, by Justin Maggard and others: upnphttp.c and upnpsoap.c, as of commit
+eff7761 in the copy at github.com/azatoth/minidlna.
+It calls AVI files video/avi for these, or video/divx if it knows that they're
+DivX, which we can't tell.
+"""
+
+[[match]]
+user_agent = "PLAYSTATION 3"
+
+[[match]]
+headers = { "X-AV-Client-Info" = "PLAYSTATION 3" }
+
+[mime_types]
+"video/x-msvideo" = "video/avi"

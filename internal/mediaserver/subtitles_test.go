@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OMG-Software/OMGMedia/internal/device"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/store"
@@ -191,7 +192,7 @@ func TestSubtitlesWhenCasting(t *testing.T) {
 	check("subtitles.vtt", "text/vtt; charset=utf-8", "00:00:01.000 --> 00:00:02.000\nFirst &amp; <i>foremost</i>\n", "Second", "Third")
 
 	// What starts further on has a clock of its own.
-	plan := playback.Decide(playback.Media{Kind: media.Video, Container: media.Matroska, Info: current.Info}, playback.TV, playback.Preferences{Outputs: []string{media.MPEGTS}, Failed: true})
+	plan := playback.Decide(playback.Media{Kind: media.Video, Container: media.Matroska, Info: current.Info}, device.Unknown().Capabilities(), playback.Preferences{Outputs: []string{media.MPEGTS}, Failed: true})
 	current.Plan, current.Start = &plan, 4*time.Second
 	check("subtitles.srt", "text/srt", "1\r\n00:00:00,000 --> 00:00:01,000\r\nSecond", "00:00:02,000 --> 00:00:03,000\r\nThird")
 	if resp, _ := f.do("HEAD", "/cast/TOKEN/converted.ts", "", ask, "1"); resp.Header.Get("CaptionInfo.sec") == "" {

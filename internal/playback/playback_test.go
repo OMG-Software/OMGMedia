@@ -24,6 +24,26 @@ var modern = Capabilities{
 	HDR:   []string{media.HDR10},
 }
 
+// TV is what a device gets that says little about itself. The real list is in
+// internal/device.
+var TV = Capabilities{
+	Containers: []ContainerSupport{
+		{Name: media.MP4, Video: []string{"h264", "mpeg4"}, Audio: []string{"aac", "mp3", "ac3"}},
+		{Name: media.MPEGTS, Video: []string{"h264", "mpeg2video"}, Audio: []string{"aac", "ac3", "mp3", "mp2"}},
+		{Name: media.Matroska, Video: []string{"h264"}, Audio: []string{"aac", "ac3", "mp3"}},
+		{Name: "mpeg", Video: []string{"mpeg2video", "mpeg1video"}, Audio: []string{"mp2", "ac3", "mp3"}},
+		{Name: "avi", Video: []string{"mpeg4", "h264"}, Audio: []string{"mp3", "ac3"}},
+		{Name: media.MP3, Audio: []string{"mp3"}},
+		{Name: media.ADTS, Audio: []string{"aac"}},
+		{Name: "wav", Audio: []string{"pcm_s16le"}},
+		{Name: "flac", Audio: []string{"flac"}},
+	},
+	Video:  map[string]VideoLimits{"h264": {Width: 1920, Height: 1080, BitDepth: 8, Level: 42}},
+	Photos: []string{"jpeg"},
+
+	Subtitles: TextMaybe,
+}
+
 var profiles = []struct {
 	name  string
 	caps  Capabilities
@@ -67,6 +87,7 @@ func TestDecideOnSamples(t *testing.T) {
 			"transcode mpegts h264* aac*: WEBM files; AV1 video; Opus sound"},
 		"mpeg2-ac3.ts":  {"transcode hls h264* aac*: MPEGTS files; MPEG-2 video; Dolby Digital sound", "transcode hls h264* ac3: MPEGTS files; MPEG-2 video", "direct"},
 		"mpeg4-mp3.avi": {"transcode hls h264* aac*: AVI files; MPEG4 video; MP3 sound only plays from", "transcode hls h264* aac*: AVI files; MPEG4 video; MP3 sound isn't", "direct"},
+		"sounds.mp4":    {"direct", "direct", "direct"},
 		"tone.flac":     {"direct", "transcode hls aac*: FLAC files; FLAC sound", "direct"},
 		"tone.mp3":      {"direct", "transcode hls aac*: MP3 files; MP3 sound", "direct"},
 		"tone.m4a":      {"direct", "direct", "direct"},

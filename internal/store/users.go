@@ -181,6 +181,21 @@ func (s *Store) SetSubtitleChoice(ctx context.Context, userID int64, c media.Sub
 	return err
 }
 
+// SoundChoice returns the language of the sound that a user chose last, or "".
+func (s *Store) SoundChoice(ctx context.Context, userID int64) (language string, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT sound FROM users WHERE id = ?`, userID).Scan(&language)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return language, err
+}
+
+// SetSoundChoice remembers the language of the sound that a user chose.
+func (s *Store) SetSoundChoice(ctx context.Context, userID int64, language string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET sound = ? WHERE id = ?`, language, userID)
+	return err
+}
+
 // Progress is how far a user has got with an item.
 type Progress struct {
 	Position  time.Duration // where to resume, or 0

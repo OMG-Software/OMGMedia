@@ -1,0 +1,73 @@
+# For every device that no other profile fits. It's cautious: it says that a
+# device can only play what nearly every TV or player that uses DLNA can, so it
+# leaves out whatever only some do, such as HEVC, HDR and DTS.
+#
+# What a profile leaves out is taken from here.
+
+name = "Any other device"
+tested = false
+evidence = """
+General knowledge, as no TV has been tried. ffmpeg, GStreamer, GUPnP's tools and
+Rygel's renderer have worked with it.
+"""
+
+first = "suitable"
+
+# When a TV can't show a picture it says so, and then we can send something
+# else. But if it doesn't know the sound, as with DTS, it often plays the film
+# in silence, and nothing tells us.
+assumed_sound = ["aac", "ac3", "mp2", "mp3", "pcm_s16le"]
+
+hdr = []
+photos = ["jpeg"]
+
+[subtitles]
+shown = "unknown"
+announce = ["resource"] # and whatever a device asks for by name
+
+[[plays]]
+container = "mp4"
+video = ["h264", "mpeg4"]
+audio = ["aac", "mp3", "ac3"]
+
+[[plays]]
+container = "mpegts"
+video = ["h264", "mpeg2video"]
+audio = ["aac", "ac3", "mp3", "mp2"]
+
+[[plays]]
+container = "mkv"
+video = ["h264"]
+audio = ["aac", "ac3", "mp3"]
+
+[[plays]]
+container = "mpeg"
+video = ["mpeg2video", "mpeg1video"]
+audio = ["mp2", "ac3", "mp3"]
+
+[[plays]]
+container = "avi"
+video = ["mpeg4", "h264"]
+audio = ["mp3", "ac3"]
+
+[[plays]]
+container = "mp3"
+audio = ["mp3"]
+
+[[plays]]
+container = "aac"
+audio = ["aac"]
+
+[[plays]]
+container = "wav"
+audio = ["pcm_s16le"]
+
+[[plays]]
+container = "flac"
+audio = ["flac"]
+
+[video.h264]
+width = 1920
+height = 1080
+bit_depth = 8
+level = 42

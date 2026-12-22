@@ -1,0 +1,21 @@
+name = "ffmpeg"
+tested = true
+evidence = """
+ffmpeg itself, which has played from this server; the request is in
+internal/mediaserver/testdata/captures/ffmpeg-play.txt. It decodes everything
+that a library can hold, so there's never a need to convert for it. The same
+goes for players that use it to fetch files, such as mpv.
+"""
+
+hdr = ["hdr10", "hlg", "dolby-vision"]
+photos = ["*"]
+
+[[match]]
+user_agent = "Lavf/"
+
+[[plays]]
+container = "*"
+video = ["*"]
+audio = ["*"]
+
+[video] # no limits

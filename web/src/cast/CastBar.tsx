@@ -13,7 +13,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { rememberSubtitles, type Quality } from '../api';
+import { rememberSound, rememberSubtitles, type Quality } from '../api';
 import { itemQuery, meQuery } from '../data';
 import { clock, subtitle } from '../format';
 import { Dialog } from '../parts/Dialog';
@@ -21,7 +21,7 @@ import { Picture } from '../parts/Picture';
 import { Slider, useSlow } from '../parts/Slider';
 import { useOpen } from '../player/usePlayer';
 import { Explanation, QualityChoice } from '../player/Conversion';
-import { DrawChoice, SubtitleNote, SubtitleSelect } from '../player/SubtitleChoice';
+import { DrawChoice, SoundSelect, SubtitleNote, SubtitleSelect } from '../player/SubtitleChoice';
 import { castsQuery, command, positionAt, setDrawSubtitles, setQuality, type Command, type KnownCast } from './cast';
 
 const skip = 10; // seconds
@@ -119,6 +119,7 @@ function Remote({ cast, control, problem, close }: { cast: KnownCast; control: C
             hint={`Less suits a slow connection. It's remembered for ${cast.renderer.name}.`}
           />
         )}
+        {cast.item.kind === 'video' && <CastSound cast={cast} />}
         {cast.item.kind === 'video' && <CastSubtitles cast={cast} />}
         <Explanation of={cast} />
         <div className="actions">
@@ -134,6 +135,23 @@ function Remote({ cast, control, problem, close }: { cast: KnownCast; control: C
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/** Chooses the sound track on a device. */
+function CastSound({ cast }: { cast: KnownCast }) {
+  const tracks = useQuery(itemQuery(cast.item.id)).data?.sounds ?? [];
+  const choose = useMutation({
+    mutationFn: async (id: string) => {
+      await command(cast.id, { command: 'sound', sound: id });
+      await rememberSound(tracks.find((t) => t.id === id));
+    },
+  });
+  return (
+    <>
+      <SoundSelect tracks={tracks} of={choose.isPending ? { id: choose.variables } : cast.sound} onChange={(id) => choose.mutate(id)} />
+      {choose.error && <p role="alert">{choose.error.message}</p>}
+    </>
   );
 }
 

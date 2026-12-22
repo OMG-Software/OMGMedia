@@ -1,0 +1,9 @@
+name = "LG TV, newer"
+tested = false
+evidence = """
+The source of MiniDLNA, by Justin Maggard and others: its table of clients has
+these apart from LG's older TVs, without the need for a dot in the title.
+"""
+
+[[match]]
+user_agent = "LGE_DLNA_SDK/1.6.0"

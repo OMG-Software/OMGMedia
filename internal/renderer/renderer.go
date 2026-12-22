@@ -49,7 +49,8 @@ type Renderer interface {
 type Info struct {
 	ID    string // always the same for the same device
 	Name  string // chosen by its owner
-	Model string // may be empty
+	Maker string // may be empty
+	Model string // with its maker, and may be empty
 	Kind  Kind
 	Addr  netip.Addr // where it is, to work out which of our addresses it can reach
 }

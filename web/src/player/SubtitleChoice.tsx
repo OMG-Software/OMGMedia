@@ -1,7 +1,7 @@
-import { Captions, CaptionsOff } from 'lucide-react';
+import { AudioLines, Captions, CaptionsOff } from 'lucide-react';
 import { useId, useState } from 'react';
-import type { ShownSubtitle, Subtitle } from '../api';
-import { subtitleNames } from '../format';
+import type { HeardSound, ShownSubtitle, Sound, Subtitle } from '../api';
+import { soundNames, subtitleNames } from '../format';
 import { Dialog } from '../parts/Dialog';
 import { player, type State } from './player';
 
@@ -30,6 +30,28 @@ export function SubtitleSelect({ tracks, value, onChange }: Props) {
   );
 }
 
+/** Lets people choose what to listen to, if there's a choice. */
+export function SoundSelect({ tracks, of, onChange }: { tracks: Sound[]; of: HeardSound | null | undefined; onChange: (id: string) => void }) {
+  const id = useId();
+  const names = soundNames(tracks);
+  if (tracks.length < 2) return null;
+  return (
+    <div className="field">
+      <label htmlFor={id}>Sound</label>
+      <select id={id} aria-describedby={`${id}-hint`} value={of?.id} onChange={(e) => onChange(e.target.value)}>
+        {tracks.map((track, i) => (
+          <option key={track.id} value={track.id}>
+            {names[i]}
+          </option>
+        ))}
+      </select>
+      <small id={`${id}-hint`}>
+        {of?.reason ? `${of.reason.charAt(0).toUpperCase() + of.reason.slice(1)}.` : 'The film stops for a moment while it changes.'}
+      </small>
+    </div>
+  );
+}
+
 /** Lets people have text made part of the picture. */
 export function DrawChoice({ checked, onChange, hint }: { checked: boolean; onChange: (draw: boolean) => void; hint: string }) {
   const id = useId();
@@ -51,23 +73,27 @@ export function SubtitleNote({ of }: { of: ShownSubtitle | null | undefined }) {
   return <p>{of.method === 'hidden' ? `They can't be shown: ${of.reason}.` : `${reason}.`}</p>;
 }
 
-/** Opens a box to choose subtitles for the film that's playing here. */
-export function SubtitleButton({ state }: { state: State }) {
+/** Opens a box to choose sound and subtitles for the film that's playing here. */
+export function TracksButton({ state }: { state: State }) {
   const [open, setOpen] = useState(false);
   const tracks = state.decision?.subtitles ?? [];
-  if (!tracks.length) return null;
+  const sounds = state.decision?.sounds ?? [];
+  const choice = sounds.length > 1;
+  if (!tracks.length && !choice) return null;
+  const name = !choice ? 'Subtitles' : tracks.length ? 'Sound and subtitles' : 'Sound';
   const shown = state.decision?.subtitle;
   const track = tracks.find((t) => t.id === shown?.id);
   const drawable = track?.method === 'text' && track.drawable;
   return (
     <>
-      <button type="button" className="icon" onClick={() => setOpen(true)} aria-label="Subtitles">
-        {shown && shown.method !== 'hidden' ? <Captions aria-hidden /> : <CaptionsOff aria-hidden />}
+      <button type="button" className="icon" onClick={() => setOpen(true)} aria-label={name}>
+        {!tracks.length ? <AudioLines aria-hidden /> : shown && shown.method !== 'hidden' ? <Captions aria-hidden /> : <CaptionsOff aria-hidden />}
       </button>
       {open && (
-        <Dialog title="Subtitles" onClose={() => setOpen(false)}>
+        <Dialog title={name} onClose={() => setOpen(false)}>
           <div className="stack">
-            <SubtitleSelect tracks={tracks} value={shown?.id ?? 'off'} onChange={(id) => player.setSubtitle(id)} />
+            <SoundSelect tracks={sounds} of={state.decision?.sound} onChange={(id) => player.setSound(id)} />
+            {tracks.length > 0 && <SubtitleSelect tracks={tracks} value={shown?.id ?? 'off'} onChange={(id) => player.setSubtitle(id)} />}
             {drawable && (
               <DrawChoice
                 checked={shown?.method === 'draw'}

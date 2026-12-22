@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/OMG-Software/OMGMedia/internal/device"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
@@ -316,7 +317,7 @@ func (s *Server) libraryViews(ctx context.Context, lib store.Library) ([]upnp.Ob
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, containerObject(c, homeOf(c), urls{}))
+		all = append(all, containerObject(c, homeOf(c), urls{profile: device.Unknown()}))
 	}
 	return all, nil
 }

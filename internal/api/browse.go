@@ -426,8 +426,9 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request, session auth.Sessi
 	return send(w, http.StatusOK, struct {
 		itemJSON
 		File      fileJSON       `json:"file"`
+		Sounds    []soundJSON    `json:"sounds"` // the sound tracks of a film
 		Subtitles []subtitleJSON `json:"subtitles"`
-	}{items[0], file, convert(media.Subtitles(info, f.Subtitles), toSubtitle)})
+	}{items[0], file, convert(info.Sounds(), toSound), convert(media.Subtitles(info, f.Subtitles), toSubtitle)})
 }
 
 func (s *Server) itemArtwork(w http.ResponseWriter, r *http.Request, _ auth.Session) error {

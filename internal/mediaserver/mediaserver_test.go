@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
+	"github.com/OMG-Software/OMGMedia/internal/device"
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
@@ -70,6 +71,7 @@ type fixture struct {
 	server *Server
 	http   *httptest.Server
 	agent  string // the User-Agent, if not Go's
+	book   *device.Book
 
 	videos, music, photos store.Library
 }
@@ -159,7 +161,12 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	log := slog.New(slog.DiscardHandler)
+	if f.book, err = device.OpenBook(t.Context(), db, device.LoadProfiles("", log), log); err != nil {
+		t.Fatal(err)
+	}
 	f.server = New(Config{
+		Visit:   f.book.Visit,
 		Library: db.Shared(), Artwork: cache, Convert: converter(t), Subtitles: subtitles(t), UUID: testUUID, Name: "Test & server", Log: slog.New(slog.DiscardHandler),
 	})
 	f.http = httptest.NewServer(f.server.Handler())
@@ -895,7 +902,7 @@ func TestCasting(t *testing.T) {
 					if err == nil && paths[token] != "" && strings.HasPrefix(string(lib.Kind)+"/"+file.Path, paths[token]) {
 						c := Cast{ID: "1", Device: "TV", Item: i, Library: lib, File: file, Info: info}
 						if token == converted {
-							plan := playback.Decide(playback.Media{Kind: media.Video, Container: media.MP4, Info: info}, playback.TV,
+							plan := playback.Decide(playback.Media{Kind: media.Video, Container: media.MP4, Info: info}, device.Unknown().Capabilities(),
 								playback.Preferences{Outputs: []string{media.MPEGTS}, Failed: true})
 							c.Plan, c.Start = &plan, time.Second
 						}

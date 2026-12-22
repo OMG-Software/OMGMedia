@@ -9,7 +9,7 @@ import { Picture } from '../parts/Picture';
 import { Slider } from '../parts/Slider';
 import { ConversionButton, isConverted } from './Conversion';
 import { player, type State } from './player';
-import { SubtitleButton } from './SubtitleChoice';
+import { TracksButton } from './SubtitleChoice';
 import { pageState, usePlayer } from './usePlayer';
 
 const hideAfter = 3000;
@@ -181,11 +181,11 @@ function Film({ state }: { state: State }) {
           {/* Those that appear late go on the left, or the rest would move from under a finger. */}
           <CastButton
             start={async (id) => {
-              await player.handOver((position) => castTo(id, item, position, state.queue, player.chosenSubtitle()));
+              await player.handOver((position) => castTo(id, item, position, state.queue, player.chosenTracks()));
               if (player.current().item === item) void navigate(-1); // which closes it here
             }}
           />
-          <SubtitleButton state={state} />
+          <TracksButton state={state} />
           <ConversionButton item={item} decision={state.decision} quality={state.quality} />
           <button type="button" className="icon" onClick={toggleFull} aria-label={full ? 'Leave full screen' : 'Full screen'}>
             {full ? <Minimize aria-hidden /> : <Maximize aria-hidden />}

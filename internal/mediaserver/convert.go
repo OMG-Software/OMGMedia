@@ -6,9 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/OMG-Software/OMGMedia/internal/device"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
@@ -21,25 +24,37 @@ import (
 const guestJobs = 2
 
 // alternative decides what to offer a device that browses, besides the
-// original. All we know of it is that it uses DLNA, so it's something that
-// nearly any device can play. first is set if that's not true of the original.
-func alternative(kind media.Kind, name string, info *media.Info, outputs []string) (plan playback.Decision, first, ok bool) {
+// original. first is set if that's what to try first.
+func alternative(p *device.Profile, kind media.Kind, name string, info *media.Info, outputs []string) (plan playback.Decision, first, ok bool) {
 	if kind == media.Photo || len(outputs) == 0 {
 		return playback.Decision{}, false, false
 	}
 	m := playback.Media{Kind: kind, Container: media.Container(name, info), Info: info}
 	prefs := playback.Preferences{Outputs: outputs}
-	plan = playback.Decide(m, playback.TV, prefs)
-	first = plan.Method != playback.Direct
-	if !first {
+	plan = playback.Decide(m, p.Capabilities(), prefs)
+	suits := plan.Method == playback.Direct
+	if suits {
 		if kind == media.Audio {
 			return playback.Decision{}, false, false // it's as plain as can be
 		}
 		// It's only for a device that can't play the original after all.
-		prefs.Failed = true
-		plan = playback.Decide(m, playback.TV, prefs)
+		plan = playback.Decide(m, p.Capabilities(), playback.Preferences{Outputs: outputs, Failed: true})
 	}
+	first = p.First == device.Converted || (p.First == device.Suitable && !suits)
 	return plan, first, plan.Method == playback.Remux || plan.Method == playback.Transcode
+}
+
+// remembered is for an address of something converted that isn't what a device
+// would be offered now. It can be from before its profile changed, as devices
+// remember what they found. The address says which container it expects.
+func remembered(kind media.Kind, name string, info *media.Info, outputs []string, extension string) (playback.Decision, bool) {
+	outputs = slices.DeleteFunc(slices.Clone(outputs), func(o string) bool { return media.Extension(o) != extension })
+	if kind == media.Photo || len(outputs) == 0 {
+		return playback.Decision{}, false
+	}
+	m := playback.Media{Kind: kind, Container: media.Container(name, info), Info: info}
+	plan := playback.Decide(m, device.Unknown().Capabilities(), playback.Preferences{Outputs: outputs, Failed: true})
+	return plan, plan.Method == playback.Remux || plan.Method == playback.Transcode
 }
 
 // converted sends an item in another format, to a device that found it by
@@ -60,28 +75,31 @@ func (s *Server) converted(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	plan, _, ok := alternative(i.Kind, f.Path, info, s.Convert.Outputs(false))
-	if !ok || !strings.HasSuffix(r.PathValue("name"), media.Extension(plan.Container)) {
-		http.NotFound(w, r)
-		return
+	who, outputs, extension := visitor(r), s.Convert.Outputs(false), path.Ext(r.PathValue("name"))
+	plan, _, ok := alternative(who.Profile, i.Kind, f.Path, info, outputs)
+	if !ok || extension != media.Extension(plan.Container) {
+		if plan, ok = remembered(i.Kind, f.Path, info, outputs, extension); !ok {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	from, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	device := from.Addr().Unmap().WithZone("").String()
+	address := from.Addr().Unmap().WithZone("").String()
 	s.play(w, r, transcode.Request{
-		Owner:  transcode.Owner{ID: "guest:" + device, Name: "A device at " + device, Jobs: guestJobs, Guest: true},
+		Owner:  transcode.Owner{ID: "guest:" + address, Name: who.Name, Jobs: guestJobs, Guest: true},
 		Source: transcode.Source{ItemID: i.ID, Title: i.Title, Root: lib.Root, Path: f.Path, Info: info},
 		Plan:   plan,
-	}, i.Duration)
+	}, i.Duration, who.Profile.MIMEType)
 }
 
 // play converts something and sends it as it's made. A device can ask to start
 // at another time, counted from where q starts. length is that of the whole
-// film.
-func (s *Server) play(w http.ResponseWriter, r *http.Request, q transcode.Request, length time.Duration) {
+// film. named returns what the device calls a type of file.
+func (s *Server) play(w http.ResponseWriter, r *http.Request, q transcode.Request, length time.Duration, named func(string) string) {
 	status := http.StatusOK
 	start := q.Start
 	if asked := r.Header.Get("TimeSeekRange.dlna.org"); asked != "" {
@@ -117,7 +135,7 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request, q transcode.Reques
 		}
 	}
 	began(q.Start)
-	h.Set("Content-Type", info.MIMEType)
+	h.Set("Content-Type", named(info.MIMEType))
 	h.Set("Accept-Ranges", "none")
 	h.Set("Cache-Control", "no-store")
 	if r.Method == http.MethodHead {

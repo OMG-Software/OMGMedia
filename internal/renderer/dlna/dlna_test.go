@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/OMG-Software/OMGMedia/internal/device"
 	"github.com/OMG-Software/OMGMedia/internal/fakerenderer"
 	"github.com/OMG-Software/OMGMedia/internal/gena"
 	"github.com/OMG-Software/OMGMedia/internal/media"
@@ -274,6 +276,72 @@ func TestLoading(t *testing.T) {
 	})
 }
 
+// TestProfiles checks what a profile changes for a renderer, from the next
+// thing that it's told.
+func TestProfiles(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"dot.toml":    "name = 'Dot'\n[subtitles]\ntitle_dot = true\nshown = 'yes'\n[mime_types]\n'video/mp4' = 'video/x-mp4'\n",
+		"sound.toml":  "name = 'Sound'\nassumed_sound = ['dts']\nhdr = []\n",
+		"narrow.toml": "name = 'Narrow'\n[[plays]]\ncontainer = 'mp4'\nvideo = ['mpeg4']\naudio = ['aac']\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := device.LoadProfiles(dir, slog.New(slog.DiscardHandler))
+	synctest.Test(t, func(t *testing.T) {
+		h := newHome(t)
+		profile := device.DefaultID
+		var asked renderer.Info
+		h.finder.Profile = func(i renderer.Info) *device.Profile { asked = i; return all.Get(profile) }
+		h.tv.SetFormats("")
+		r := h.find()
+		load := func() string {
+			t.Helper()
+			item := h.Item(time.Hour)
+			item.Subtitles = "http://192.168.1.5:8200/cast/token-2/subtitles.srt"
+			if err := r.Load(t.Context(), item); err != nil {
+				t.Fatal(err)
+			}
+			return h.tv.Status().Metadata
+		}
+		plays := func(video, audio string) bool {
+			t.Helper()
+			caps, err := r.Capabilities(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			info := &media.Info{Streams: []media.Stream{{Type: media.VideoStream, Codec: video, HDR: map[string]string{"hevc": media.HDR10}[video]}, {Index: 1, Type: media.AudioStream, Codec: audio}}}
+			return playback.Decide(playback.Media{Kind: media.Video, Container: media.MP4, Info: info}, caps, playback.Preferences{}).Method == playback.Direct
+		}
+		if got := load(); !strings.Contains(got, "<dc:title>Film</dc:title>") || !strings.Contains(got, "http-get:*:video/mp4:") {
+			t.Errorf("by default: %s", got)
+		}
+		if asked.ID != "dlna:"+tvUUID {
+			t.Errorf("asked about %+v", asked)
+		}
+		if !plays("hevc", "aac") || plays("h264", "dts") {
+			t.Error("by default it plays something else")
+		}
+		profile = "dot"
+		if got := load(); !strings.Contains(got, "<dc:title>Film.</dc:title>") || !strings.Contains(got, "http-get:*:video/x-mp4:") {
+			t.Errorf("with a dot and another type: %s", got)
+		}
+		if caps, err := r.Capabilities(t.Context()); err != nil || caps.Subtitles != playback.TextShown {
+			t.Errorf("it shows subtitles: %q, %v", caps.Subtitles, err)
+		}
+		profile = "sound"
+		if plays("hevc", "aac") || !plays("h264", "dts") || plays("h264", "aac") {
+			t.Error("the profile makes no difference to the sound")
+		}
+		profile = "narrow"
+		if plays("h264", "aac") || !plays("mpeg4", "aac") {
+			t.Error("the profile makes no difference to the picture")
+		}
+	})
+}
+
 func TestAwkwardDevices(t *testing.T) {
 	for name, tt := range map[string]struct {
 		behaviour fakerenderer.Behaviour
@@ -444,7 +512,7 @@ func TestCapabilities(t *testing.T) {
 		"rubbish and some": {"::::,http-get:*:video/mp4," + get + "video/:x," + get + ":*", "h264.mp4 a.m4a"},
 		"other protocols":  {"rtsp-rtp-udp:*:audio/flac:*," + get + "image/png:*", ""},
 	} {
-		caps := capabilities(upnp.ParseFormats(tt.list))
+		caps := capabilities(upnp.ParseFormats(tt.list), device.Unknown().AssumedSound)
 		var plays []string
 		for _, f := range files {
 			d := playback.Decide(playback.Media{Kind: media.KindOf(f.name), Container: media.Container(f.name, f.info), Info: f.info}, caps, playback.Preferences{})
@@ -462,7 +530,7 @@ func TestCapabilities(t *testing.T) {
 		}
 	}
 	for _, list := range []string{get + "video/mp4:*," + get + "text/srt:*", get + "application/x-subrip:*"} {
-		if caps := capabilities(upnp.ParseFormats(list)); caps.Subtitles != playback.TextShown {
+		if caps := capabilities(upnp.ParseFormats(list), nil); caps.Subtitles != playback.TextShown {
 			t.Errorf("%s: %q", list, caps.Subtitles)
 		}
 	}

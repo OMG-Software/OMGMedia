@@ -1,0 +1,21 @@
+name = "Sony disc player"
+tested = false
+evidence = """
+The source of MiniDLNA, by Justin Maggard and others: upnphttp.c and upnpsoap.c, as of commit
+eff7761 in the copy at github.com/azatoth/minidlna.
+It says that the BDP-S370 won't play Matroska or MPEG files unless they're
+called video/divx, and does so for all of these.
+"""
+
+[[match]]
+headers = { "X-AV-Client-Info" = "Blu-ray Disc Player" }
+
+[[match]]
+headers = { "X-AV-Client-Info" = "BLU-RAY HOME THEATRE SYSTEM" }
+
+[[match]]
+headers = { "X-AV-Client-Info" = 'cn="Sony Corporation"; mn="Media Player"' }
+
+[mime_types]
+"video/x-matroska" = "video/divx"
+"video/mpeg" = "video/divx"

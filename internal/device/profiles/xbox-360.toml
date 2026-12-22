@@ -1,0 +1,13 @@
+name = "Xbox 360"
+tested = false
+evidence = """
+The source of MiniDLNA, by Justin Maggard and others: upnphttp.c and upnpsoap.c, as of commit
+eff7761 in the copy at github.com/azatoth/minidlna.
+It calls AVI files video/avi for these.
+"""
+
+[[match]]
+user_agent = "Xbox/"
+
+[mime_types]
+"video/x-msvideo" = "video/avi"

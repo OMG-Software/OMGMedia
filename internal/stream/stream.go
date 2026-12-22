@@ -56,13 +56,18 @@ func open(root, name string) (*os.File, fs.FileInfo, error) {
 // There is deliberately no write timeout. A paused player stops reading, and
 // many TVs can't reconnect.
 func File(w http.ResponseWriter, r *http.Request, root, name string) error {
+	return FileAs(w, r, root, name, media.MIMEType(name))
+}
+
+// FileAs is File with another type than the usual one.
+func FileAs(w http.ResponseWriter, r *http.Request, root, name, mimeType string) error {
 	f, stat, err := Open(root, name)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	h := w.Header()
-	h.Set("Content-Type", media.MIMEType(name))
+	h.Set("Content-Type", mimeType)
 	// Resuming must not join two versions of a file.
 	h.Set("ETag", fmt.Sprintf(`"%x-%x"`, stat.Size(), stat.ModTime().UnixNano()))
 	http.ServeContent(w, r, "", stat.ModTime(), f)

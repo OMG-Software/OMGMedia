@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,7 +20,10 @@ type rendererJSON struct {
 	Kind  renderer.Kind `json:"kind"`
 }
 
-func toRenderer(i renderer.Info) rendererJSON { return rendererJSON{i.ID, i.Name, i.Model, i.Kind} }
+// toRenderer describes a device by the name that an admin gave it, if any.
+func (s *Server) toRenderer(i renderer.Info) rendererJSON {
+	return rendererJSON{i.ID, s.Devices.Renderer(i).Name, i.Model, i.Kind}
+}
 
 type renderersJSON struct {
 	// Available is false if playing on other devices is turned off.
@@ -31,7 +35,9 @@ func (s *Server) rendererList() renderersJSON {
 	if s.Renderers == nil {
 		return renderersJSON{Renderers: []rendererJSON{}}
 	}
-	return renderersJSON{true, convert(s.Renderers.List(), toRenderer)}
+	list := s.Renderers.List()
+	list = slices.DeleteFunc(list, func(i renderer.Info) bool { return s.Devices.Renderer(i).Blocked })
+	return renderersJSON{true, convert(list, s.toRenderer)}
 }
 
 func (s *Server) renderers(w http.ResponseWriter, _ *http.Request, _ auth.Session) error {
@@ -91,6 +97,7 @@ type castJSON struct {
 	Quality  string          `json:"quality"` // the most to send to the device, or "" for no limit
 	Method   playback.Method `json:"method"`
 	Reasons  []string        `json:"reasons"` // why the file isn't sent as it is
+	Sound    *heardJSON      `json:"sound"`   // the track that's heard, or null
 	// Subtitle is the track that's shown, or null.
 	Subtitle *shownJSON `json:"subtitle"`
 	// DrawSubtitles means that they're always drawn onto the picture for this
@@ -102,14 +109,17 @@ type castJSON struct {
 	Revision int `json:"revision"`
 }
 
-func toCast(c session.Session) castJSON {
+func (s *Server) toCast(c session.Session) castJSON {
 	out := castJSON{
-		ID: c.ID, User: c.UserName, Renderer: toRenderer(c.Renderer), Item: toItem(c.Item), Previous: c.Previous, Next: c.Next,
+		ID: c.ID, User: c.UserName, Renderer: s.toRenderer(c.Renderer), Item: toItem(c.Item), Previous: c.Previous, Next: c.Next,
 		Status: c.Status, Position: c.Now().Seconds(), Duration: c.Duration.Seconds(), Muted: c.Muted, Problem: c.Problem, Revision: c.Revision,
 		Quality: c.Quality, Method: c.Method, Reasons: []string{}, DrawSubtitles: c.DrawSubtitles,
 	}
 	if t := c.Subtitle; t.ID != "" {
 		out.Subtitle = &shownJSON{t.ID, t.How, t.Reason, t.Unsure}
+	}
+	if c.Sound != "" {
+		out.Sound = &heardJSON{c.Sound, c.SoundReason}
 	}
 	if c.Reasons != "" {
 		out.Reasons = strings.Split(c.Reasons, "\n")
@@ -127,7 +137,7 @@ func (s *Server) castList() []castJSON {
 	if s.Casts == nil {
 		return []castJSON{}
 	}
-	return convert(s.Casts.List(), toCast)
+	return convert(s.Casts.List(), s.toCast)
 }
 
 // casts lists what's playing on devices. Everyone who can log in may see and
@@ -144,7 +154,7 @@ func (s *Server) cast(w http.ResponseWriter, r *http.Request, _ auth.Session) er
 	if err != nil {
 		return err
 	}
-	return send(w, http.StatusOK, toCast(c))
+	return send(w, http.StatusOK, s.toCast(c))
 }
 
 // seconds checks a position from a request.
@@ -166,6 +176,9 @@ func (s *Server) startCast(w http.ResponseWriter, r *http.Request, who auth.Sess
 		// Subtitle is the ID of the track to show, or "off". Left out, it's
 		// whatever suits what the user chose last.
 		Subtitle string `json:"subtitle"`
+		// Sound is the ID of the sound track. Left out, it's one in the language
+		// that the user chose last, if there is one.
+		Sound string `json:"sound"`
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
@@ -173,7 +186,7 @@ func (s *Server) startCast(w http.ResponseWriter, r *http.Request, who auth.Sess
 	if s.Casts == nil {
 		return &requestError{http.StatusConflict, "off", "Playing on other devices is turned off, along with everything else for DLNA."}
 	}
-	q := session.Request{User: who.User, Renderer: in.RendererID, ItemID: in.ItemID, Subtitle: in.Subtitle}
+	q := session.Request{User: who.User, Renderer: in.RendererID, ItemID: in.ItemID, Subtitle: in.Subtitle, Sound: in.Sound}
 	if in.Position != nil {
 		at, err := seconds(*in.Position)
 		if err != nil {
@@ -188,7 +201,7 @@ func (s *Server) startCast(w http.ResponseWriter, r *http.Request, who auth.Sess
 	if err != nil {
 		return err
 	}
-	return send(w, http.StatusCreated, toCast(c))
+	return send(w, http.StatusCreated, s.toCast(c))
 }
 
 func (s *Server) commandCast(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
@@ -198,6 +211,7 @@ func (s *Server) commandCast(w http.ResponseWriter, r *http.Request, _ auth.Sess
 		Volume   *int     `json:"volume"`   // percent, for volume
 		Muted    *bool    `json:"muted"`    // for mute
 		Subtitle *string  `json:"subtitle"` // the ID of a track, or "off", for subtitle
+		Sound    string   `json:"sound"`    // the ID of a track, for sound
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
@@ -243,13 +257,18 @@ func (s *Server) commandCast(w http.ResponseWriter, r *http.Request, _ auth.Sess
 			return invalid("Say which subtitles, or off.")
 		}
 		c, err = s.Casts.SetSubtitle(ctx, id, *in.Subtitle)
+	case "sound":
+		if in.Sound == "" {
+			return invalid("Say which sound track.")
+		}
+		c, err = s.Casts.SetSound(ctx, id, in.Sound)
 	default:
-		return invalid("The command must be play, pause, stop, seek, next, previous, volume, mute or subtitle.")
+		return invalid("The command must be play, pause, stop, seek, next, previous, volume, mute, subtitle or sound.")
 	}
 	if err != nil {
 		return err
 	}
-	return send(w, http.StatusOK, toCast(c))
+	return send(w, http.StatusOK, s.toCast(c))
 }
 
 // PublishRenderers tells browsers which devices there are. It's meant for
@@ -274,5 +293,5 @@ func (s *Server) PublishCastEnded(c session.Session, why session.Reason) {
 	s.Events.Publish(events.Event{Type: "cast_ended", Data: struct {
 		castJSON
 		Reason session.Reason `json:"reason"`
-	}{toCast(c), why}})
+	}{s.toCast(c), why}})
 }

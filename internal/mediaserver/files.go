@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
+	"github.com/OMG-Software/OMGMedia/internal/device"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/store"
@@ -21,7 +22,8 @@ import (
 
 // urls makes addresses that a device can use.
 type urls struct {
-	base string
+	base    string
+	profile *device.Profile
 	// captions are the ways to mention subtitles to it, or nil for none.
 	captions *upnp.CaptionForms
 }
@@ -31,11 +33,11 @@ type urls struct {
 func (s *Server) urlsFor(r *http.Request) urls {
 	addr, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 	if addr == nil {
-		return urls{}
+		return urls{profile: visitor(r).Profile}
 	}
-	u := urls{base: "http://" + addr.String()}
+	u := urls{base: "http://" + addr.String(), profile: visitor(r).Profile}
 	if s.Subtitles != nil {
-		forms := captionForms(r.UserAgent())
+		forms := captionForms(u.profile)
 		u.captions = &forms
 	}
 	return u
@@ -64,11 +66,12 @@ func itemObject(i store.SharedItem, parent string, u urls, outputs []string) upn
 		Artist: i.Artist, AlbumArtist: i.AlbumArtist, Album: i.Album, Track: i.Track, Date: i.Date(),
 	}
 	original := upnp.OriginalResource(u.base+"/media/"+id+strings.ToLower(path.Ext(i.Path)), i.Path, i.Size, i.Info)
-	original.Duration = i.Duration
+	original.Duration, original.MIMEType = i.Duration, u.profile.MIMEType(original.MIMEType)
 	o.Resources = []upnp.Resource{original}
 	if i.Kind != media.Photo {
-		if plan, first, ok := alternative(i.Kind, i.Path, i.Info, outputs); ok {
+		if plan, first, ok := alternative(u.profile, i.Kind, i.Path, i.Info, outputs); ok {
 			other := upnp.ConvertedResource(u.base+"/converted/"+id+media.Extension(plan.Container), plan, i.Duration)
+			other.MIMEType = u.profile.MIMEType(other.MIMEType)
 			// Many devices only try the first.
 			if o.Resources = append(o.Resources, other); first {
 				o.Resources[0], o.Resources[1] = o.Resources[1], o.Resources[0]
@@ -165,15 +168,23 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Method == http.MethodGet {
-		defer s.Uses.Begin(filepath.Join(lib.Root, filepath.FromSlash(f.Path)), "played by a device at "+clientName(r))()
+		defer s.Uses.Begin(filepath.Join(lib.Root, filepath.FromSlash(f.Path)), "played by "+inSentence(visitor(r).Name))()
 	}
-	if err := stream.File(w, r, lib.Root, f.Path); err != nil {
+	if err := stream.FileAs(w, r, lib.Root, f.Path, visitor(r).Profile.MIMEType(media.MIMEType(f.Path))); err != nil {
 		s.fail(w, r, err)
 	}
 }
 
-// clientName returns the address of a device, which is all that we know about
-// it.
+// inSentence returns the name of a device as it is in the middle of a
+// sentence.
+func inSentence(name string) string {
+	if rest, ok := strings.CutPrefix(name, "A device at "); ok {
+		return "a device at " + rest
+	}
+	return name
+}
+
+// clientName returns the address of a device.
 func clientName(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -204,6 +215,16 @@ type Cast struct {
 	Start time.Duration
 	// Subtitle is the track of text that goes beside it, or nil.
 	Subtitle *media.Subtitle
+	// Profile is that of the device that it's for. It was told what kind of
+	// file to expect, whatever part of it fetches that. It may be nil.
+	Profile *device.Profile
+}
+
+func (c Cast) mimeType(usual string) string {
+	if c.Profile == nil {
+		return usual
+	}
+	return c.Profile.MIMEType(usual)
 }
 
 // Owner identifies whoever plays it to the converter.
@@ -245,12 +266,12 @@ func (s *Server) cast(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case name == c.Name() && c.Plan != nil:
-		s.play(w, r, c.Request(), c.Item.Duration)
+		s.play(w, r, c.Request(), c.Item.Duration, c.mimeType)
 	case name == c.Name():
 		if !negotiate(w, r, upnp.Original(c.File.Path, c.Info)) {
 			return
 		}
-		err = stream.File(w, r, c.Library.Root, c.File.Path)
+		err = stream.FileAs(w, r, c.Library.Root, c.File.Path, c.mimeType(media.MIMEType(c.File.Path)))
 	case name == CastPicture:
 		if !negotiate(w, r, scaled(small)) {
 			return

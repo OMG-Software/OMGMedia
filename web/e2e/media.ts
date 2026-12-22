@@ -47,6 +47,20 @@ export function makeVideos(root: string) {
   }
 }
 
+/** A film with two sound tracks, whose picture browsers and TVs play as it is. */
+export function makeVoices(root: string) {
+  ffmpeg(
+    root,
+    'Two Voices (2022).mp4',
+    ...picture(80),
+    ...tone(80),
+    ...tone(80, 880),
+    ...['-map', '0', '-map', '1', '-map', '2', ...h264, '-movflags', '+faststart'],
+    ...['-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=ger', '-disposition:a:0', 'default', '-disposition:a:1', '0'],
+  );
+  subtitles(root, 'Two Voices (2022).en.srt', 80, 'The time is');
+}
+
 export function makeMusic(root: string) {
   for (const track of [1, 2, 3]) {
     const tags = { title: `Song ${track}`, artist: 'The Testers', album: 'First Album', track: String(track) };

@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/auth"
+	"github.com/OMG-Software/OMGMedia/internal/device"
+	"github.com/OMG-Software/OMGMedia/internal/diagnostics"
 	"github.com/OMG-Software/OMGMedia/internal/events"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
@@ -100,9 +103,19 @@ func (d *tv) Watch(ctx context.Context) (<-chan renderer.State, error) {
 // casting turns on casting, with one TV.
 func (f *fixture) casting() *tv {
 	d := &tv{name: "Living room", changed: make(chan struct{}, 1)}
-	f.server.Renderers = &renderer.Registry{Changed: f.server.PublishRenderers}
+	book, err := device.OpenBook(f.Context(), f.server.Store, device.LoadProfiles(filepath.Join(filepath.Dir(f.path), "profiles"), f.server.Log), f.server.Log)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.server.Devices, f.server.Recorder = book, &diagnostics.Recorder{}
+	f.server.TurnAway = func(a netip.Addr) { f.turnedAway = append(f.turnedAway, a) }
+	f.server.Renderers = &renderer.Registry{}
+	f.server.Renderers.Changed = func() {
+		f.server.Devices.Found(f.server.Renderers.List())
+		f.server.PublishRenderers()
+	}
 	f.server.Casts = &session.Manager{
-		Store: f.server.Store, Renderers: f.server.Renderers, Signer: auth.NewSigner([]byte("key")), Log: f.server.Log,
+		Store: f.server.Store, Renderers: f.server.Renderers, Devices: f.server.Devices, Signer: auth.NewSigner([]byte("key")), Log: f.server.Log,
 		Address: func(_ netip.Addr, token string) (string, error) { return "http://secret/" + token + "/", nil },
 		Changed: f.server.PublishCasts, Ended: f.server.PublishCastEnded, Progress: f.server.PublishProgress,
 	}

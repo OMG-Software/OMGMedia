@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OMG-Software/OMGMedia/internal/device"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/subtitle"
@@ -29,28 +30,10 @@ const (
 	captionHeader = "CaptionInfo.sec"
 )
 
-// captionRules say how devices want to hear about subtitles, by what their
-// User-Agent contains. The first that fits counts. They come from the source
-// of MiniDLNA.
-var captionRules = []struct {
-	agent string
-	forms upnp.CaptionForms
-}{
-	{"SEC_HHP_[PC]", upnp.CaptionForms{Resource: true}}, // Samsung's software for computers
-	{"SEC_HHP_BD", upnp.CaptionForms{Resource: true}},   // its disc players
-	{"SEC_HHP_", upnp.CaptionForms{Resource: true, Samsung: true}},
-	{"LGE_DLNA_SDK/1.6.0", upnp.CaptionForms{Resource: true}},
-	{"LGE_DLNA_SDK", upnp.CaptionForms{Resource: true, Dot: true}},
-	{"", upnp.CaptionForms{Resource: true}}, // and whatever it names in its Filter
-}
-
-func captionForms(agent string) upnp.CaptionForms {
-	for _, rule := range captionRules {
-		if strings.Contains(agent, rule.agent) {
-			return rule.forms
-		}
-	}
-	return upnp.CaptionForms{}
+// captionForms returns the ways to mention subtitles that a profile names.
+func captionForms(p *device.Profile) upnp.CaptionForms {
+	has := func(c device.Caption) bool { return slices.Contains(p.Captions, c) }
+	return upnp.CaptionForms{Resource: has(device.CaptionResource), Samsung: has(device.CaptionSamsung), PV: has(device.CaptionPV), Dot: p.TitleDot}
 }
 
 // offered returns the tracks to mention to a device that browses, best first.

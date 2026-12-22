@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, Tv } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { call, type Library, type Role, type Scan, type User } from '../api';
@@ -23,8 +23,23 @@ export function Settings() {
       {me.role === 'admin' && <Libraries />}
       {me.role === 'admin' && <People me={me} />}
       {me.role === 'admin' && <Converting />}
+      {me.role === 'admin' && <DevicesLink />}
       <Account me={me} />
     </div>
+  );
+}
+
+function DevicesLink() {
+  return (
+    <section>
+      <h2>Devices</h2>
+      <p>TVs, speakers and players on the network: which have been here, how each is treated, and which are blocked.</p>
+      <div className="actions">
+        <Link className="button" to="/devices">
+          <Tv aria-hidden /> Devices
+        </Link>
+      </div>
+    </section>
   );
 }
 

@@ -77,7 +77,22 @@ export interface Stream {
 
 export interface ItemDetails extends Item {
   file: { container: string; size: number; path?: string; streams: Stream[] };
+  sounds: Sound[];
   subtitles: Subtitle[];
+}
+
+/** A sound track of a film. */
+export interface Sound {
+  id: string; // unique within the item
+  language: string; // a tag such as pt-BR, or '' if it isn't known
+  title?: string;
+  codec: string;
+  channels?: number;
+}
+
+export interface HeardSound {
+  id: string;
+  reason?: string; // why it isn't the one that was chosen
 }
 
 /** A track of subtitles, in a film or in a file beside it. */
@@ -200,6 +215,8 @@ export interface Decision {
   offset: number; // where in the item what's at the URL starts
   video?: Track; // if it's converted
   audio?: Track;
+  sound: HeardSound | null; // null without any
+  sounds: Sound[]; // all there are
   subtitle: ShownSubtitle | null;
   subtitles: SubtitleOption[]; // all there are
 }
@@ -209,6 +226,11 @@ export function rememberSubtitles(track: Subtitle | undefined): Promise<void> {
   // Those that are forced are shown to everyone who doesn't want more.
   const language = !track ? 'off' : track.forced ? '' : track.language || 'und';
   return call('PUT', '/me/subtitles', { language, hearing_impaired: track?.hearing_impaired ?? false });
+}
+
+/** Remembers the language of the sound that someone chose, for what they play next. */
+export function rememberSound(track: Sound | undefined): Promise<void> {
+  return call('PUT', '/me/sound', { language: track?.language ?? '' });
 }
 
 /** Something that the server is converting. */
@@ -280,6 +302,7 @@ export interface Cast {
   quality: Quality; // the most to send to the device
   method: Method;
   reasons: string[]; // why it isn't sent as it is
+  sound: HeardSound | null;
   subtitle: ShownSubtitle | null;
   draw_subtitles: boolean; // always, for this device
   revision: number; // goes up with every change
@@ -287,6 +310,59 @@ export interface Cast {
 
 export interface CastEnd extends Cast {
   reason: 'stopped' | 'finished' | 'taken_over' | 'lost' | 'replaced' | 'idle' | 'shutdown';
+}
+
+/** A device that has been here, as admins see it. */
+export interface Device {
+  id: string;
+  name: string; // what to call it
+  says_name: string; // what it calls itself, or ''
+  label: string; // what an admin calls it, or ''
+  maker?: string;
+  model?: string;
+  address: string;
+  agent?: string; // how its software introduces itself
+  renderer: boolean; // things can be played on it from here
+  here: boolean; // and it's there now
+  seen: string | null;
+  profile: string; // the one that an admin chose, or '' to find one
+  using: string; // the one that it gets
+  blocked: boolean;
+  quality: Quality;
+  draw_subtitles: boolean;
+}
+
+export type DeviceChange = Partial<Pick<Device, 'label' | 'profile' | 'blocked' | 'quality' | 'draw_subtitles'>>;
+
+/** What a device and the server said to each other. */
+export interface Recording {
+  device: string; // its ID
+  started: string;
+  ends: string; // at the latest, while it's running
+  running: boolean;
+  full: boolean; // which ended it
+  exchanges: number;
+}
+
+export interface Devices {
+  available: boolean; // false if DLNA is turned off
+  devices: Device[];
+  recording: Recording | null;
+}
+
+/** How to treat a kind of device. */
+export interface Profile {
+  id: string;
+  name: string;
+  own: boolean; // from the data directory
+  tested: boolean; // with the device itself
+  evidence?: string;
+}
+
+export interface Profiles {
+  profiles: Profile[];
+  problems: { file: string; error: string }[]; // files that can't be used
+  folder: string; // where to put more
 }
 
 export interface Folders {

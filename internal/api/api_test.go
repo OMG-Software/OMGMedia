@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -40,6 +41,8 @@ type fixture struct {
 	server  *Server
 	handler http.Handler
 	path    string // the database
+
+	turnedAway []netip.Addr // by casting
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -190,7 +193,8 @@ func TestWhoMayDoWhat(t *testing.T) {
 	nobody := f.client()
 	forAdmins := []string{
 		"GET /users", "GET /folders", "POST /users", "PATCH /users/1", "DELETE /users/1", "POST /libraries",
-		"GET /transcodes", "DELETE /transcodes/x",
+		"GET /transcodes", "DELETE /transcodes/x", "GET /devices", "PATCH /devices/x", "DELETE /devices/x", "POST /devices/x/recording",
+		"GET /profiles", "POST /profiles/reload", "POST /recording/stop", "GET /recording/bundle", "DELETE /recording",
 		"PATCH /libraries/1", "DELETE /libraries/1", "POST /libraries/1/scan",
 		"GET /libraries/1/folders", "GET /items/1/edits", "PATCH /items/1", "PUT /items/1/artwork", "DELETE /items/1/artwork",
 		"POST /items/1/move", "DELETE /items/1", "POST /items/bulk", "GET /trash", "POST /trash/restore", "POST /trash/delete",
@@ -200,7 +204,7 @@ func TestWhoMayDoWhat(t *testing.T) {
 		"GET /me", "PUT /me/password", "GET /libraries", "GET /libraries/1/items", "GET /libraries/1/containers",
 		"GET /containers/1", "GET /containers/1/children", "GET /containers/1/artwork", "GET /search", "GET /items/1", "GET /items/1/artwork",
 		"GET /items/1/stream", "HEAD /items/1/stream", "POST /items/1/playback", "PUT /items/1/progress", "GET /events",
-		"GET /items/1/subtitles/e1", "PUT /me/subtitles", "GET /streams/x/index.m3u8", "GET /streams/x/0.m4s", "DELETE /players/x", "PATCH /renderers/x",
+		"GET /items/1/subtitles/e1", "PUT /me/subtitles", "PUT /me/sound", "GET /streams/x/index.m3u8", "GET /streams/x/0.m4s", "DELETE /players/x", "PATCH /renderers/x",
 		"GET /renderers", "GET /cast/sessions", "POST /cast/sessions", "GET /cast/sessions/1", "POST /cast/sessions/1/commands",
 		"PUT /items/1/playing", "GET /playlists", "POST /playlists", "GET /playlists/1", "PATCH /playlists/1", "DELETE /playlists/1",
 		"GET /playlists/1/artwork", "GET /playlists/1/items", "POST /playlists/1/items", "POST /playlists/1/remove", "POST /playlists/1/move", "POST /logout",

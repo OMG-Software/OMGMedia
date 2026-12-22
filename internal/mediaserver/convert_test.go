@@ -126,10 +126,14 @@ func TestConverted(t *testing.T) {
 	}
 
 	// Its name has to be right, and it must be shared.
-	for _, path := range []string{strings.Replace(long.URL, ".ts", ".mp4", 1), "/converted/i999.ts", "/converted/c1.ts", "/converted/x"} {
+	for _, path := range []string{strings.Replace(long.URL, ".ts", ".avi", 1), strings.Replace(long.URL, ".ts", "", 1), "/converted/i999.ts", "/converted/c1.ts", "/converted/x"} {
 		if resp, _ := f.do("GET", path, ""); resp.StatusCode != 404 {
 			t.Errorf("%s: status %d", path, resp.StatusCode)
 		}
+	}
+	// A device can remember an address from when it got another container.
+	if resp, _ := f.do("HEAD", strings.Replace(long.URL, ".ts", ".mp4", 1), ""); resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "video/mp4" {
+		t.Errorf("another container: status %d, headers %v", resp.StatusCode, resp.Header)
 	}
 	f.share(f.videos, false)
 	for _, method := range []string{"GET", "HEAD"} {

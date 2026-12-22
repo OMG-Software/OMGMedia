@@ -1,0 +1,18 @@
+name = "Samsung disc player"
+tested = false
+evidence = """
+The source of MiniDLNA, by Justin Maggard and others: upnphttp.c and upnpsoap.c, as of commit
+eff7761 in the copy at github.com/azatoth/minidlna.
+It calls Matroska files video/x-mkv for all of Samsung's devices. That disc
+players don't get Samsung's element for subtitles is from both MiniDLNA and
+Gerbera, whose src/upnp/client_manager.cc lists this User-Agent.
+"""
+
+[[match]]
+user_agent = "SEC_HHP_BD"
+
+[subtitles]
+announce = ["resource"]
+
+[mime_types]
+"video/x-matroska" = "video/x-mkv"

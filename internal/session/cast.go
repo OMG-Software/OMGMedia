@@ -76,8 +76,11 @@ type cast struct {
 	// is what to look for in others.
 	subtitle string
 	choice   media.SubtitleChoice
-	saved    time.Time
-	quiet    time.Time // since when it hasn't been playing or paused
+	// sound and language are the same for the sound track.
+	sound, language string
+
+	saved time.Time
+	quiet time.Time // since when it hasn't been playing or paused
 }
 
 // loaded is about what the device has now.
@@ -149,7 +152,7 @@ func (c *cast) explain(err error) error {
 		return ErrReplaced
 	case cause != nil:
 		return ErrNotFound
-	case errors.Is(err, ErrNoNeighbour), errors.Is(err, store.ErrNotFound), errors.Is(err, ErrList), errors.Is(err, ErrNoSubtitle),
+	case errors.Is(err, ErrNoNeighbour), errors.Is(err, store.ErrNotFound), errors.Is(err, ErrList), errors.Is(err, ErrNoSubtitle), errors.Is(err, ErrNoSound),
 		errors.Is(err, transcode.ErrBusy), errors.Is(err, transcode.ErrStopped), errors.Is(err, transcode.ErrStopping), errors.Is(err, stream.ErrGone):
 		return err
 	}
@@ -262,7 +265,7 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 	if t.item.Duration > 0 && at >= t.item.Duration {
 		at = 0
 	}
-	sent := mediaserver.Cast{ID: c.id(), Device: c.snapshot().Renderer.Name, Item: t.item, Library: lib, File: f, Info: info, Subtitle: plan.Beside()}
+	sent := mediaserver.Cast{ID: c.id(), Device: c.snapshot().Renderer.Name, Item: t.item, Library: lib, File: f, Info: info, Subtitle: plan.Beside(), Profile: c.m.Devices.Renderer(c.r.Info()).Profile}
 	if plan.Method != playback.Direct {
 		sent.Plan, sent.Start = &plan, at
 		// Start now, so that the device doesn't have to wait. From here on it
@@ -302,7 +305,7 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 		c.loaded.seek = &seek{to: at}
 	}
 	if t.item.ID != c.snapshot().Item.ID {
-		c.subtitle = ""
+		c.subtitle, c.sound = "", ""
 	}
 	c.change(func(s *Session) {
 		c.token, c.sent = token, sent
@@ -337,6 +340,10 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 // describe puts what's sent in words.
 func (s *Session) describe(plan playback.Decision) {
 	s.Method, s.Reasons, s.Subtitle = plan.Method, strings.Join(plan.Reasons, "\n"), Subtitle{}
+	s.Sound, s.SoundReason = "", plan.SoundReason
+	if plan.Sound != nil {
+		s.Sound = plan.Sound.SoundID()
+	}
 	if t := plan.Subtitle; t != nil {
 		s.Subtitle = Subtitle{t.Track.ID, t.How, t.Reason, t.Unsure}
 	}
@@ -346,9 +353,9 @@ func (s *Session) describe(plan playback.Decision) {
 func (c *cast) wish(item int64, failed bool) wish {
 	s := c.snapshot()
 	quality, _ := playback.QualityNamed(s.Quality)
-	w := wish{quality: quality, failed: failed, choice: c.choice, draw: s.DrawSubtitles}
+	w := wish{quality: quality, failed: failed, choice: c.choice, language: c.language, draw: s.DrawSubtitles}
 	if s.Item.ID == item {
-		w.subtitle = c.subtitle
+		w.subtitle, w.sound = c.subtitle, c.sound
 	}
 	return w
 }
@@ -420,6 +427,20 @@ func (c *cast) setSubtitle(track string) error {
 	return c.adjust(func(*Session) {})
 }
 
+// setSound changes the sound track, now and for what follows.
+func (c *cast) setSound(track string) error {
+	_, info, err := c.m.Store.ItemFile(c.ctx, c.snapshot().Item.ID)
+	if err != nil {
+		return err
+	}
+	language, err := chooseSound(info, track, c.language)
+	if err != nil {
+		return err
+	}
+	c.sound, c.language = track, language
+	return c.adjust(func(*Session) {})
+}
+
 // adjust changes how things are sent. The item is only loaded again if that
 // makes a difference to it.
 func (c *cast) adjust(change func(*Session)) error {
@@ -449,7 +470,7 @@ func (c *cast) adjust(change func(*Session)) error {
 // reasons.
 func sameResult(a, b playback.Decision) bool {
 	bare := func(d playback.Decision) playback.Decision {
-		d.Reasons = nil
+		d.Reasons, d.SoundReason = nil, ""
 		if d.Subtitle != nil {
 			d.Subtitle = &playback.Subtitle{Track: d.Subtitle.Track, How: d.Subtitle.How}
 			if d.Subtitle.How == playback.Hidden {

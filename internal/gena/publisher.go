@@ -233,6 +233,17 @@ func (p *Publisher) drop(s *subscription) {
 	p.subs = slices.DeleteFunc(p.subs, func(other *subscription) bool { return other == s })
 }
 
+// Drop ends all the subscriptions of a device.
+func (p *Publisher) Drop(from netip.Addr) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, s := range slices.Clone(p.subs) {
+		if s.from == from {
+			p.drop(s)
+		}
+	}
+}
+
 func (p *Publisher) find(id string) *subscription {
 	if i := slices.IndexFunc(p.subs, func(s *subscription) bool { return s.id == id }); i >= 0 {
 		return p.subs[i]

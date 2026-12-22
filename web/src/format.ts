@@ -1,6 +1,6 @@
 // Turning data into words.
 
-import type { Container, Item, Quality, Stream, Subtitle, Track } from './api';
+import type { Container, Item, Quality, Sound, Stream, Subtitle, Track } from './api';
 
 /** 65 → "1:05", 3725 → "1:02:05" */
 export function clock(seconds: number): string {
@@ -116,10 +116,29 @@ export function subtitleNames(tracks: Subtitle[]): string[] {
     ].filter(Boolean);
     return (language || title || 'Unknown language') + (details.length ? ` (${details.join(', ')})` : '');
   });
+  return apart(names);
+}
+
+/** Numbers those that would otherwise look the same. */
+function apart(names: string[]): string[] {
   return names.map((name, i) => {
     const before = names.slice(0, i).filter((n) => n === name).length;
     return before ? `${name} ${before + 1}` : name;
   });
+}
+
+/** What to call each sound track, so that they can be told apart. */
+export function soundNames(tracks: Sound[]): string[] {
+  return apart(
+    tracks.map((track) => {
+      const language = track.language && languageName(track.language);
+      const title = track.title && track.title.toLowerCase() !== language.toLowerCase() ? track.title : '';
+      const channels = track.channels && (channelNames[track.channels] ?? `${track.channels} channels`);
+      // Many titles say how many channels there are.
+      const details = [language && title, channels && !title.toLowerCase().includes(channels) && channels].filter(Boolean);
+      return (language || title || 'Unknown language') + (details.length ? ` (${details.join(', ')})` : '');
+    }),
+  );
 }
 
 const codecNames: Record<string, string> = { h264: 'H.264', ac3: 'Dolby Digital' };

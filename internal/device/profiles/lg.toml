@@ -1,0 +1,13 @@
+name = "LG TV"
+tested = false
+evidence = """
+The source of MiniDLNA, by Justin Maggard and others: upnphttp.c and upnpsoap.c, as of commit
+eff7761 in the copy at github.com/azatoth/minidlna.
+It says that these only use subtitles if there's a dot in the film's title.
+"""
+
+[[match]]
+user_agent = "LGE_DLNA_SDK"
+
+[subtitles]
+title_dot = true

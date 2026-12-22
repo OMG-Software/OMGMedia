@@ -18,6 +18,8 @@ import (
 
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
 	"github.com/OMG-Software/OMGMedia/internal/auth"
+	"github.com/OMG-Software/OMGMedia/internal/device"
+	"github.com/OMG-Software/OMGMedia/internal/diagnostics"
 	"github.com/OMG-Software/OMGMedia/internal/events"
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/manage"
@@ -46,7 +48,15 @@ type Server struct {
 	// Renderers and Casts are for playing on other devices. Both are nil if
 	// that's turned off.
 	Renderers *renderer.Registry
-	Casts     *session.Manager
+	// Devices, Recorder and TurnAway are nil as well then. TurnAway ends what a
+	// device is being sent.
+	Devices  *device.Book
+	Recorder *diagnostics.Recorder
+	TurnAway func(netip.Addr)
+	// Names are the server's own on the network, which are left out of what a
+	// Recorder gives.
+	Names []string
+	Casts *session.Manager
 	// Convert is for what a browser can't play as it is. It's nil if that's
 	// not done.
 	Convert *transcode.Manager
@@ -106,6 +116,7 @@ func (s *Server) Handler() http.Handler {
 	route(store.Viewer, "GET "+v1+"/me", s.me)
 	route(store.Viewer, "PUT "+v1+"/me/password", s.changePassword)
 	route(store.Viewer, "PUT "+v1+"/me/subtitles", s.setSubtitles)
+	route(store.Viewer, "PUT "+v1+"/me/sound", s.setSound)
 	route(store.Admin, "GET "+v1+"/users", s.users)
 	route(store.Admin, "POST "+v1+"/users", s.addUser)
 	route(store.Admin, "PATCH "+v1+"/users/{id}", s.updateUser)
@@ -169,6 +180,15 @@ func (s *Server) Handler() http.Handler {
 
 	route(store.Viewer, "GET "+v1+"/renderers", s.renderers)
 	route(store.Viewer, "PATCH "+v1+"/renderers/{id}", s.updateRenderer)
+	route(store.Admin, "GET "+v1+"/devices", s.devices)
+	route(store.Admin, "PATCH "+v1+"/devices/{id}", s.updateDevice)
+	route(store.Admin, "DELETE "+v1+"/devices/{id}", s.forgetDevice)
+	route(store.Admin, "POST "+v1+"/devices/{id}/recording", s.startRecording)
+	route(store.Admin, "GET "+v1+"/profiles", s.profiles)
+	route(store.Admin, "POST "+v1+"/profiles/reload", s.reloadProfiles)
+	route(store.Admin, "POST "+v1+"/recording/stop", s.stopRecording)
+	route(store.Admin, "GET "+v1+"/recording/bundle", s.bundle)
+	route(store.Admin, "DELETE "+v1+"/recording", s.discardRecording)
 	route(store.Viewer, "GET "+v1+"/cast/sessions", s.casts)
 	route(store.Viewer, "POST "+v1+"/cast/sessions", s.startCast)
 	route(store.Viewer, "GET "+v1+"/cast/sessions/{id}", s.cast)
@@ -227,7 +247,7 @@ func (s *Server) explain(h http.Header, r *http.Request, err error) (status int,
 	invalidErr, isInvalid := errors.AsType[auth.InvalidError](err)
 	wait, isWait := errors.AsType[auth.WaitError](err)
 	unsupported, isUnsupported := errors.AsType[*session.UnsupportedError](err)
-	device, isDevice := errors.AsType[*session.DeviceError](err)
+	failed, isDevice := errors.AsType[*session.DeviceError](err)
 	conversion, isConversion := errors.AsType[*transcode.FailedError](err)
 	change, isChange := errors.AsType[*manage.Error](err)
 	_, isTooLarge := errors.AsType[*http.MaxBytesError](err)
@@ -265,8 +285,8 @@ func (s *Server) explain(h http.Header, r *http.Request, err error) (status int,
 	case isUnsupported:
 		status, code, message = http.StatusConflict, "unsupported", unsupported.Error()+"."
 	case isDevice:
-		status, code, message = http.StatusBadGateway, "device", device.Error()+"."
-		s.Log.Info("a device didn't do as it was told", "device", device.Name, "error", device.Err)
+		status, code, message = http.StatusBadGateway, "device", failed.Error()+"."
+		s.Log.Info("a device didn't do as it was told", "device", failed.Name, "error", failed.Err)
 	case isConversion:
 		status, code, message = http.StatusConflict, "not_converted", "This has to be converted to play here, and that failed. The server's log has details."
 		s.Log.Info("couldn't convert something for a browser", "path", r.URL.Path, "error", conversion.Err)
@@ -283,6 +303,12 @@ func (s *Server) explain(h http.Header, r *http.Request, err error) (status int,
 		status, code, message = http.StatusConflict, "unsupported", "Photos can't be played on another device yet."
 	case errors.Is(err, session.ErrNoRenderer):
 		status, code, message = http.StatusNotFound, "no_renderer", "That device isn't there any more."
+	case errors.Is(err, session.ErrBlocked):
+		status, code, message = http.StatusConflict, "blocked", "An admin has blocked that device."
+	case errors.Is(err, device.ErrUnknown):
+		status, code, message = http.StatusNotFound, "not_found", "That device isn't known any more."
+	case errors.Is(err, diagnostics.ErrNone):
+		status, code, message = http.StatusNotFound, "not_found", "Nothing has been recorded."
 	case errors.Is(err, session.ErrNotFound):
 		status, code, message = http.StatusNotFound, "ended", "That has already ended."
 	case errors.Is(err, session.ErrNoNeighbour):
@@ -291,6 +317,8 @@ func (s *Server) explain(h http.Header, r *http.Request, err error) (status int,
 		status, code, message = http.StatusConflict, "replaced", "Something else was started on that device."
 	case errors.Is(err, session.ErrNoSubtitle):
 		status, code, message = http.StatusConflict, "no_subtitles", "Those subtitles aren't there any more."
+	case errors.Is(err, session.ErrNoSound):
+		status, code, message = http.StatusConflict, "no_sound", "That sound track isn't there any more."
 	case errors.Is(err, subtitle.ErrNothing):
 		status, code, message = http.StatusConflict, "no_subtitles", "Those subtitles can't be read."
 	case errors.Is(err, session.ErrStopping), errors.Is(err, transcode.ErrStopping), errors.Is(err, subtitle.ErrStopping):

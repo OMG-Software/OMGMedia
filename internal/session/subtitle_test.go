@@ -12,7 +12,6 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
-	"github.com/OMG-Software/OMGMedia/internal/store"
 )
 
 // write puts subtitles in the library. They say what they're called at one
@@ -186,7 +185,7 @@ func TestSubtitles(t *testing.T) {
 		if err := f.SetDevice(f.Context(), tvID, Choices{Quality: &q}); err != nil {
 			f.Error(err)
 		}
-		if d, err := f.db.Device(f.Context(), tvID); err != nil || d != (store.Device{Quality: "720p", DrawSubtitles: true}) {
+		if d, err := f.db.Devices(f.Context()); err != nil || len(d) != 1 || d[0].ID != tvID || d[0].Quality != "720p" || !d[0].DrawSubtitles {
 			f.Errorf("remembered %+v, %v", d, err)
 		}
 		if s = f.start(film, Place{}); s.Subtitle.How != playback.Draw || s.Quality != "720p" {

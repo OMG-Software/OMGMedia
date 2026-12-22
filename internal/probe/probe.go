@@ -106,6 +106,24 @@ type output struct {
 	} `json:"streams"`
 }
 
+// title returns the name of a track. MP4 files have it in one of two other
+// places, and most only have the name of a program in the second.
+func title(tags map[string]string) string {
+	for _, s := range []string{tags["title"], tags["name"]} {
+		if s != "" {
+			return s
+		}
+	}
+	s := strings.Trim(tags["handler_name"], "\x00 ")
+	lower := strings.ToLower(s)
+	for _, program := range []string{"handler", "hdlr", "core media", "mainconcept", "gpac", "l-smash", "iso media", "google", "bento4", "alias", "track"} {
+		if strings.Contains(lower, program) {
+			return ""
+		}
+	}
+	return s
+}
+
 func parse(data []byte) (*media.Info, error) {
 	var out output
 	if err := json.Unmarshal(data, &out); err != nil {
@@ -122,7 +140,7 @@ func parse(data []byte) (*media.Info, error) {
 		st := media.Stream{
 			Index: s.Index, Type: media.StreamType(s.Type), Codec: s.Codec,
 			Profile: s.Profile, Level: max(s.Level, 0), BitRate: integer(s.BitRate),
-			Language: language(tags["language"]), Title: tags["title"],
+			Language: language(tags["language"]), Title: title(tags),
 			Default:         s.Disposition["default"] == 1,
 			Forced:          s.Disposition["forced"] == 1,
 			HearingImpaired: s.Disposition["hearing_impaired"] == 1,

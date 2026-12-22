@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	profiles "github.com/OMG-Software/OMGMedia/internal/device"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
@@ -275,17 +276,17 @@ func TestResults(t *testing.T) {
 		{"dts.mkv", playback.Browser, hls, 0, 0, "h264 aac"},
 		{"dts.mkv", playback.Browser, hls, 7 * time.Second, 4 * time.Second, "h264 aac"},
 		{"aac.mkv", playback.Browser, hls, 9 * time.Second, 8 * time.Second, "h264 aac"},
-		{"aac.ts", playback.Browser, hls, 0, 0, "h264 aac"},                                      // AAC is kept in another way there
-		{"aac.ts", playback.TV, device(media.MP4), 5 * time.Second, 8 * time.Second, "h264 aac"}, // without an index, the next is easier to find
+		{"aac.ts", playback.Browser, hls, 0, 0, "h264 aac"},                                                            // AAC is kept in another way there
+		{"aac.ts", profiles.Unknown().Capabilities(), device(media.MP4), 5 * time.Second, 8 * time.Second, "h264 aac"}, // without an index, the next is easier to find
 		{"hevc.mkv", playback.Browser, hls, 0, 0, "h264 aac"},
 		{"hevc.mkv", playback.Browser, hls, 6500 * time.Millisecond, 6500 * time.Millisecond, "h264 aac"},
 		{"hevc.mkv", hevc, hls, 5 * time.Second, 4 * time.Second, "hevc ac3"},
 		{"old.avi", playback.Browser, hls, 5 * time.Second, 5 * time.Second, "h264 aac"},
-		{"hevc.mkv", playback.TV, device(media.MPEGTS), 5 * time.Second, 5 * time.Second, "h264 ac3"},
-		{"dts.mkv", playback.TV, device(media.MPEGTS), 5 * time.Second, 4 * time.Second, "h264 aac"},
-		{"dts.mkv", playback.TV, device(media.Matroska), 0, 0, "h264 aac"},
-		{"dts.mkv", playback.TV, device(media.MP4), 9 * time.Second, 8 * time.Second, "h264 aac"},
-		{"old.avi", playback.TV, device(media.MPEGTS), 0, 0, "h264 mp3"},
+		{"hevc.mkv", profiles.Unknown().Capabilities(), device(media.MPEGTS), 5 * time.Second, 5 * time.Second, "h264 ac3"},
+		{"dts.mkv", profiles.Unknown().Capabilities(), device(media.MPEGTS), 5 * time.Second, 4 * time.Second, "h264 aac"},
+		{"dts.mkv", profiles.Unknown().Capabilities(), device(media.Matroska), 0, 0, "h264 aac"},
+		{"dts.mkv", profiles.Unknown().Capabilities(), device(media.MP4), 9 * time.Second, 8 * time.Second, "h264 aac"},
+		{"old.avi", profiles.Unknown().Capabilities(), device(media.MPEGTS), 0, 0, "h264 mp3"},
 	} {
 		r := f.request(tt.name, tt.caps, tt.prefs, tt.start)
 		label := fmt.Sprintf("%s as %s from %s", tt.name, r.Plan.Container, tt.start)
@@ -421,7 +422,7 @@ func TestLessRoomThanFilm(t *testing.T) {
 		run(t, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=60,noise=alls=40:allf=t", "-f", "lavfi", "-i", "sine=duration=60",
 			"-c:v", "libx264", "-preset", "ultrafast", "-b:v", "2M", "-maxrate", "2M", "-bufsize", "1M", "-g", "24", "-pix_fmt", "yuv420p", "-c:a", "dca", "-strict", "-2",
 			filepath.Join(f.library, "a.mkv"))
-		caps := playback.TV
+		caps := profiles.Unknown().Capabilities()
 		if output == media.HLS {
 			caps = playback.Browser
 		}
@@ -608,7 +609,7 @@ func TestBadFiles(t *testing.T) {
 	fails("an empty file", "empty.mkv")
 
 	// A file can be shorter than it says.
-	end := f.request("h264-dts.mkv", playback.TV, playback.Preferences{Outputs: []string{media.MPEGTS}}, 0)
+	end := f.request("h264-dts.mkv", profiles.Unknown().Capabilities(), playback.Preferences{Outputs: []string{media.MPEGTS}}, 0)
 	info := *end.Source.Info
 	info.Duration = time.Minute
 	end.Source.Info, end.Plan.Video.Copy, end.Start = &info, false, 30*time.Second
@@ -676,7 +677,7 @@ func TestHardwareFailsPartWay(t *testing.T) {
 	for _, output := range []string{media.HLS, media.MPEGTS, media.Matroska} {
 		caps := playback.Browser
 		if output != media.HLS {
-			caps = playback.TV
+			caps = profiles.Unknown().Capabilities()
 		}
 		r := f.request("a.mkv", caps, playback.Preferences{Outputs: []string{output}}, time.Second)
 		j := f.open(r)

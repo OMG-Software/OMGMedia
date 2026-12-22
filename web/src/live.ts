@@ -50,7 +50,10 @@ export function useLiveUpdates() {
       on<Progress & { item_id: number }>('progress', ({ item_id, position, completed }) => {
         setProgress(item_id, { position, completed });
       });
-      on<Renderers>('renderers', (renderers) => client.setQueryData(renderersQuery.queryKey, renderers));
+      on<Renderers>('renderers', (renderers) => {
+        client.setQueryData(renderersQuery.queryKey, renderers);
+        void client.invalidateQueries({ queryKey: ['devices'] }); // which only admins look at
+      });
       on<Cast[]>('casts', setCasts);
       on<CastEnd>('cast_ended', (end) => {
         const why = explainEnd(end);

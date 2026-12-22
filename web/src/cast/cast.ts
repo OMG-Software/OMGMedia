@@ -49,8 +49,8 @@ export function positionAt(cast: KnownCast, now: number): number {
 }
 
 /** Plays an item on a device. Without a position, it carries on from where the user got to. */
-export function castTo(rendererID: string, item: Item, position?: number, queue?: Queue, subtitle?: string): Promise<Cast> {
-  return call<Cast>('POST', '/cast/sessions', { renderer_id: rendererID, item_id: item.id, position, queue, subtitle });
+export function castTo(rendererID: string, item: Item, position?: number, queue?: Queue, tracks: { subtitle?: string | undefined; sound?: string | undefined } = {}): Promise<Cast> {
+  return call<Cast>('POST', '/cast/sessions', { renderer_id: rendererID, item_id: item.id, position, queue, ...tracks });
 }
 
 export type Command =
@@ -58,7 +58,8 @@ export type Command =
   | { command: 'seek'; position: number }
   | { command: 'volume'; volume: number }
   | { command: 'mute'; muted: boolean }
-  | { command: 'subtitle'; subtitle: string };
+  | { command: 'subtitle'; subtitle: string }
+  | { command: 'sound'; sound: string };
 
 /** Sends a command, and returns how things are afterwards. */
 export async function command(id: string, what: Command): Promise<Cast> {

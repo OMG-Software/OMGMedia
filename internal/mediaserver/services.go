@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
+	"github.com/OMG-Software/OMGMedia/internal/device"
 	"github.com/OMG-Software/OMGMedia/internal/gena"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
@@ -80,17 +80,22 @@ func (s *Server) contentDirectory() *upnp.Service {
 }
 
 // formats lists what we can send, for GetProtocolInfo: every type of file a
-// library can hold, and then each media profile we ever claim.
-var formats = sync.OnceValue(func() string {
+// library can hold, by the names that a device knows, and then each media
+// profile we ever claim.
+func formats(p *device.Profile) string {
 	var all []string
 	for _, t := range media.MIMETypes() {
-		all = append(all, "http-get:*:"+t+":*")
+		for _, name := range []string{t, p.MIMEType(t)} {
+			if f := "http-get:*:" + name + ":*"; !slices.Contains(all, f) {
+				all = append(all, f)
+			}
+		}
 	}
-	for _, p := range upnp.Profiles {
-		all = append(all, "http-get:*:"+p.MIMEType+":DLNA.ORG_PN="+p.Name)
+	for _, m := range upnp.Profiles {
+		all = append(all, "http-get:*:"+m.MIMEType+":DLNA.ORG_PN="+m.Name)
 	}
 	return strings.Join(append(all, "http-get:*:"+upnp.CaptionType+":*"), ",")
-})
+}
 
 // connectionManager says which formats there are. We don't keep track of
 // connections, which UPnP has a standard way to say: one with the ID 0.
@@ -115,7 +120,9 @@ func (s *Server) connectionManager() *upnp.Service {
 		Actions: []upnp.Action{
 			{
 				Name: "GetProtocolInfo", Out: []upnp.Argument{{Name: "Source", Variable: "SourceProtocolInfo"}, {Name: "Sink", Variable: "SinkProtocolInfo"}},
-				Do: func(*http.Request, map[string]string) ([]string, error) { return []string{formats(), ""}, nil },
+				Do: func(r *http.Request, _ map[string]string) ([]string, error) {
+					return []string{formats(visitor(r).Profile), ""}, nil
+				},
 			},
 			fixed("GetCurrentConnectionIDs", "ConnectionIDs", "CurrentConnectionIDs", "0"),
 			{

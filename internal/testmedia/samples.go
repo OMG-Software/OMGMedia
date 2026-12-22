@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 )
 
 // Sample is one generated file.
@@ -95,6 +96,14 @@ var Samples = []Sample{
 	{
 		Name: "mpeg4-mp3.avi", Streams: []string{"video/mpeg4", "audio/mp3"},
 		args: av("-c:v", "mpeg4", "-pix_fmt", "yuv420p", "-c:a", "libmp3lame", "-ac", "2"),
+	},
+
+	{
+		// The second one is higher, so that they can be told apart by ear.
+		Name: "sounds.mp4", Streams: []string{"video/h264", "audio/aac", "audio/aac"},
+		args: av(join([]string{"-f", "lavfi", "-i", strings.Replace(tone, "440", "880", 1), "-map", "0", "-map", "1", "-map", "2"}, join(h264, "-c:a", "aac", "-ac", "2",
+			"-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=ger", "-metadata:s:a:1", "handler_name=Deutsch",
+			"-disposition:a:0", "default", "-disposition:a:1", "0")...)...),
 	},
 
 	// Music and photos.

@@ -1,0 +1,22 @@
+What a device and OMGMedia said to each other.
+
+Look through this before you share it. A program has replaced what looked
+private: titles, names, addresses, serial numbers and secrets. It can't know
+everything that's private to you, such as a name in a place where names don't
+belong. These are still here: the maker and the model of the device, how your
+folders are arranged, and how large and how long your files are.
+
+Each request and each answer is in a file of its own, "in" if the device asked
+and "out" if we did. The same thing has the same replacement in all of them.
+Headers are in alphabetical order, and X-Omgmedia-Left-Out says what was left out.
+
+It ended because someone stopped it.
+
+001     0.1 s  the device asks GET /media/i1.mp4: 206
+002     0.2 s  the device asks GET /media/i1.mp4: 206
+003     0.2 s  the device asks GET /media/i2.mkv: 206
+004     0.3 s  the device asks GET /media/i2.mkv: 206
+005     0.3 s  the device asks GET /media/i2.mkv: 206
+006     0.3 s  the device asks GET /media/i2.mkv: 206
+007     0.3 s  the device asks GET /media/i2.mkv: 206
+008     0.3 s  the device asks GET /media/i2.mkv: 206

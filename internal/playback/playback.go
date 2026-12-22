@@ -86,27 +86,6 @@ var Browser = Capabilities{
 	Subtitles: TextShown,
 }
 
-// TV is what nearly every TV or player that uses DLNA can play. It's used for
-// devices that say little about themselves, so it leaves out whatever only
-// some can play, such as HEVC, HDR and DTS.
-var TV = Capabilities{
-	Containers: []ContainerSupport{
-		{Name: media.MP4, Video: []string{"h264", "mpeg4"}, Audio: []string{"aac", "mp3", "ac3"}},
-		{Name: media.MPEGTS, Video: []string{"h264", "mpeg2video"}, Audio: []string{"aac", "ac3", "mp3", "mp2"}},
-		{Name: media.Matroska, Video: []string{"h264"}, Audio: []string{"aac", "ac3", "mp3"}},
-		{Name: "mpeg", Video: []string{"mpeg2video", "mpeg1video"}, Audio: []string{"mp2", "ac3", "mp3"}},
-		{Name: "avi", Video: []string{"mpeg4", "h264"}, Audio: []string{"mp3", "ac3"}},
-		{Name: media.MP3, Audio: []string{"mp3"}},
-		{Name: media.ADTS, Audio: []string{"aac"}},
-		{Name: "wav", Audio: []string{"pcm_s16le"}},
-		{Name: "flac", Audio: []string{"flac"}},
-	},
-	Video:  map[string]VideoLimits{"h264": {Width: 1920, Height: 1080, BitDepth: 8, Level: 42}},
-	Photos: []string{"jpeg"},
-
-	Subtitles: TextMaybe,
-}
-
 // Preferences say what else matters, besides what the device can play.
 type Preferences struct {
 	// Outputs are the containers that something can be converted to for this
@@ -124,6 +103,17 @@ type Preferences struct {
 	Draw bool
 	// CantDraw means that text can't be drawn here. Pictures always can.
 	CantDraw bool
+	// Sound is the sound track that someone wants to hear, or nil for the one
+	// that plays by itself.
+	Sound *media.Stream
+}
+
+// Spoken returns the language of the sound that someone wants, as in the file.
+func (p Preferences) Spoken() string {
+	if p.Sound == nil {
+		return ""
+	}
+	return p.Sound.Language
 }
 
 // Quality limits the picture, and how much has to be sent. The zero value
@@ -179,6 +169,11 @@ type Decision struct {
 	// Subtitle says what to do with the subtitles that someone wants, and is
 	// nil if they want none.
 	Subtitle *Subtitle
+
+	// Sound is the track that's heard, or nil if there's no sound. If it isn't
+	// the one that someone wants, SoundReason explains why, to a person.
+	Sound       *media.Stream
+	SoundReason string
 }
 
 // Subtitle is what to do with a track of subtitles.
@@ -251,14 +246,42 @@ var holds = map[string]ContainerSupport{
 	media.ADTS:     {Audio: []string{"aac"}},
 }
 
-// safest are the codecs for a device that failed to play the original.
-var safest = []string{"h264", "aac", "mp3", "ac3"}
+// safest are the codecs for a device that failed to play the original, and
+// safestVideo is as much as nearly every one can play of them.
+var (
+	safest      = []string{"h264", "aac", "mp3", "ac3"}
+	safestVideo = Capabilities{Video: map[string]VideoLimits{"h264": {Width: 1920, Height: 1080, BitDepth: 8, Level: 42}}}
+)
 
 // Decide picks how a device with these capabilities should be sent m. It
 // prefers the original, then a new container, then converting only the sound,
 // and only then converting the picture. A track that the device can play is
 // never converted, except to draw subtitles that it can't show.
 func Decide(m Media, caps Capabilities, prefs Preferences) Decision {
+	d := withSubtitles(m, caps, prefs)
+	own, ok := m.Info.Main(media.AudioStream)
+	if !ok {
+		return d
+	}
+	d.Sound = &own
+	if prefs.Sound == nil || prefs.Sound.Index == own.Index {
+		return d
+	}
+	if d.Method == None {
+		// Then the film with its own sound is better than nothing.
+		prefs.Sound = nil
+		if other := withSubtitles(m, caps, prefs); other.Method != None {
+			d = other
+			d.Sound, d.SoundReason = &own, "the film can't be converted, which is needed for another sound track"
+			return d
+		}
+	}
+	d.Sound = prefs.Sound
+	return d
+}
+
+// withSubtitles is Decide, but for what it says about the sound.
+func withSubtitles(m Media, caps Capabilities, prefs Preferences) Decision {
 	s := subtitles(m, caps, prefs)
 	if s == nil || s.How != Draw {
 		d := decide(m, caps, prefs, "")
@@ -275,6 +298,14 @@ func Decide(m Media, caps Capabilities, prefs Preferences) Decision {
 	}
 	d.Subtitle = s
 	return d
+}
+
+// heard returns the sound track to play.
+func heard(m Media, prefs Preferences) (media.Stream, bool) {
+	if prefs.Sound != nil {
+		return *prefs.Sound, true
+	}
+	return m.Info.Main(media.AudioStream)
 }
 
 // subtitles decides how to show the subtitles that someone wants, as if any
@@ -309,11 +340,16 @@ func subtitles(m Media, caps Capabilities, prefs Preferences) *Subtitle {
 // decide is Decide for a film without subtitles, or if drawing isn't empty, for
 // one that they have to be drawn onto for that reason.
 func decide(m Media, caps Capabilities, prefs Preferences, drawing string) Decision {
-	reasons := direct(m, caps)
+	reasons := direct(m, caps, prefs)
+	if own, ok := m.Info.Main(media.AudioStream); ok && m.Kind != media.Photo && prefs.Sound != nil && prefs.Sound.Index != own.Index {
+		// Devices play the film's own track, and few can be told to play
+		// another.
+		reasons = append(reasons, "you chose another sound track")
+	}
 	if drawing != "" {
 		reasons = append(reasons, drawing)
 	}
-	if video, ok := first(m.Info, media.VideoStream); ok && m.Kind == media.Video && exceeds(video, m.Info, prefs.Quality) {
+	if video, ok := m.Info.Main(media.VideoStream); ok && m.Kind == media.Video && exceeds(video, m.Info, prefs.Quality) {
 		reasons = append(reasons, "you chose at most "+prefs.Quality.Name)
 	}
 	if len(reasons) == 0 && !prefs.Failed {
@@ -348,7 +384,7 @@ func convert(m Media, caps Capabilities, prefs Preferences, output string, draw 
 	}
 	d := Decision{Method: Remux, Container: output}
 	cost := 0
-	if v, ok := first(m.Info, media.VideoStream); ok && m.Kind == media.Video {
+	if v, ok := m.Info.Main(media.VideoStream); ok && m.Kind == media.Video {
 		var reason string
 		if d.Video, reason = picture(v, m, caps, prefs, output, draw); d.Video == nil {
 			return Decision{}, -1
@@ -361,7 +397,7 @@ func convert(m Media, caps Capabilities, prefs Preferences, output string, draw 
 			d.Reasons = append(d.Reasons, reason)
 		}
 	}
-	if a, ok := first(m.Info, media.AudioStream); ok {
+	if a, ok := heard(m, prefs); ok {
 		var reason string
 		if d.Audio, reason = sound(a, m, caps, prefs, output); d.Audio == nil {
 			return Decision{}, -1
@@ -437,7 +473,7 @@ func picture(v media.Stream, m Media, caps Capabilities, prefs Preferences, outp
 	case !ok:
 	case draw:
 		ok = false
-	case len(videoReasons(v, caps)) > 0 || exceeds(v, m.Info, prefs.Quality) || (prefs.Failed && len(videoReasons(v, TV)) > 0):
+	case len(videoReasons(v, caps)) > 0 || exceeds(v, m.Info, prefs.Quality) || (prefs.Failed && len(videoReasons(v, safestVideo)) > 0):
 		ok = false
 	case v.Rotation != 0:
 		// Most of what we make has no place to say which way up it goes.
@@ -542,7 +578,7 @@ func sound(a media.Stream, m Media, caps Capabilities, prefs Preferences, output
 }
 
 // direct returns the reasons that m can't be played as it is.
-func direct(m Media, caps Capabilities) []string {
+func direct(m Media, caps Capabilities, prefs Preferences) []string {
 	if m.Kind == media.Photo {
 		if !allows(caps.Photos, m.Container) {
 			return []string{fmt.Sprintf("%s pictures aren't supported", strings.ToUpper(m.Container))}
@@ -571,7 +607,7 @@ func direct(m Media, caps Capabilities) []string {
 	}
 
 	if m.Kind == media.Video {
-		if v, ok := first(m.Info, media.VideoStream); ok {
+		if v, ok := m.Info.Main(media.VideoStream); ok {
 			if why := unsupported(v, "video"); why != "" {
 				reasons = append(reasons, why)
 			} else {
@@ -579,7 +615,7 @@ func direct(m Media, caps Capabilities) []string {
 			}
 		}
 	}
-	if a, ok := first(m.Info, media.AudioStream); ok {
+	if a, ok := heard(m, prefs); ok {
 		if why := unsupported(a, "sound"); why != "" {
 			reasons = append(reasons, why)
 		} else if limit := caps.Audio[a.Codec].Channels; limit > 0 && a.Channels > limit {
@@ -615,37 +651,6 @@ func videoReasons(v media.Stream, caps Capabilities) []string {
 		reasons = append(reasons, "HDR isn't supported")
 	}
 	return reasons
-}
-
-// SpokenLanguage returns the language of the sound that plays, as in the file.
-func SpokenLanguage(info *media.Info) string {
-	if info == nil {
-		return ""
-	}
-	s, _ := first(info, media.AudioStream)
-	return s.Language
-}
-
-// first returns the stream that plays unless another is chosen: the first
-// one marked as the default, or else the first.
-func first(info *media.Info, t media.StreamType) (media.Stream, bool) {
-	var found *media.Stream
-	for i := range info.Streams {
-		s := &info.Streams[i]
-		if s.Type != t || s.Cover {
-			continue
-		}
-		if s.Default {
-			return *s, true
-		}
-		if found == nil {
-			found = s
-		}
-	}
-	if found == nil {
-		return media.Stream{}, false
-	}
-	return *found, true
 }
 
 func codecName(codec string) string {

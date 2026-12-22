@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
 	"github.com/OMG-Software/OMGMedia/internal/auth"
 	"github.com/OMG-Software/OMGMedia/internal/config"
+	"github.com/OMG-Software/OMGMedia/internal/device"
+	"github.com/OMG-Software/OMGMedia/internal/diagnostics"
 	"github.com/OMG-Software/OMGMedia/internal/gena"
 	"github.com/OMG-Software/OMGMedia/internal/httpserver"
 	"github.com/OMG-Software/OMGMedia/internal/lan"
@@ -48,6 +51,8 @@ type dlna struct {
 	renderers renderer.Registry
 	finder    *controller.Finder
 	casts     *session.Manager
+	devices   *device.Book
+	recorder  *diagnostics.Recorder
 	log       *slog.Logger
 }
 
@@ -77,11 +82,20 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 		a, err := lan.AddrFor(device)
 		return netip.AddrPortFrom(a, address.Port()), err
 	}
+	profiles := device.LoadProfiles(filepath.Join(cfg.DataDir, "profiles"), log)
+	if d.devices, err = device.OpenBook(ctx, db, profiles, log); err != nil {
+		listener.Close()
+		return nil, err
+	}
+	d.recorder = &diagnostics.Recorder{}
 	client := upnp.NewHTTPClient(nil)
+	client.Transport = d.recorder.Transport(client.Transport)
 	events := &gena.Subscriber{HTTP: client, Log: log}
-	d.finder = controller.NewFinder(controller.Config{Client: &upnp.Client{HTTP: client}, Events: events, Here: here, Log: log}, &d.renderers)
+	d.finder = controller.NewFinder(controller.Config{Client: &upnp.Client{HTTP: client}, Events: events, Here: here, Log: log,
+		Profile: func(i renderer.Info) *device.Profile { return d.devices.Renderer(i).Profile },
+	}, &d.renderers)
 	d.casts = &session.Manager{
-		Store: db, Renderers: &d.renderers, Signer: auth.NewSigner(key), Log: log,
+		Store: db, Renderers: &d.renderers, Devices: d.devices, Signer: auth.NewSigner(key), Log: log,
 		Outputs: converter.Outputs(false), Release: converter.Release,
 		Convert: func(ctx context.Context, q transcode.Request) (time.Duration, error) {
 			job, err := converter.Open(ctx, q)
@@ -102,7 +116,8 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 	}
 	d.server = mediaserver.New(mediaserver.Config{
 		Library: db.Shared(), Artwork: pictures, ChosenPicture: db.Picture, Uses: uses, UUID: uuid, Name: deviceName(cfg.DLNA.Name), Log: log,
-		Convert: converter, Subtitles: texts, Cast: d.casts.File, Notify: events,
+		Convert: converter, Subtitles: texts, Cast: d.casts.File, Notify: events, Events: client,
+		Visit: d.devices.Visit, Record: d.recorder.Handler,
 	})
 	d.discovery = &ssdp.Server{
 		UUID: uuid, Types: d.server.Types(), Product: upnp.Product, Log: log,
@@ -122,13 +137,22 @@ func deviceName(chosen string) string {
 	if chosen != "" {
 		return chosen
 	}
-	host, err := os.Hostname()
-	host, _, _ = strings.Cut(host, ".")
-	if err != nil || host == "" || host == "localhost" {
+	host := hostName()
+	if host == "" || host == "localhost" {
 		return "OMGMedia"
 	}
 	name := []rune("OMGMedia (" + host)
 	return string(name[:min(len(name), 62)]) + ")" // devices may cut off or refuse longer ones
+}
+
+// hostName returns the first part of the host's name, or "".
+func hostName() string {
+	host, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	host, _, _ = strings.Cut(host, ".")
+	return host
 }
 
 func (d *dlna) String() string {
@@ -144,7 +168,11 @@ func (d *dlna) connect(s *api.Server) {
 		return
 	}
 	s.Renderers, s.Casts = &d.renderers, d.casts
-	d.renderers.Changed = s.PublishRenderers
+	s.Devices, s.Recorder, s.TurnAway, s.Names = d.devices, d.recorder, d.server.TurnAway, []string{d.server.Name, hostName()}
+	d.renderers.Changed = func() {
+		d.devices.Found(d.renderers.List())
+		s.PublishRenderers()
+	}
 	d.casts.Changed, d.casts.Ended, d.casts.Progress = s.PublishCasts, s.PublishCastEnded, s.PublishProgress
 }
 
@@ -175,5 +203,6 @@ func (d *dlna) tasks() []lifecycle.Task {
 		{Name: "discovery", Run: d.discovery.Run},
 		{Name: "renderers", Run: d.finder.Run},
 		{Name: "casting", Run: d.casts.Run},
+		{Name: "devices", Run: d.devices.Run},
 	}
 }

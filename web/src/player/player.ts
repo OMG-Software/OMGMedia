@@ -1,7 +1,7 @@
 // Plays things. It lives outside React, so that music carries on whatever is
 // on the screen.
 
-import { APIError, call, qualities, rememberSubtitles, type Decision, type Item, type Progress, type Quality } from '../api';
+import { APIError, call, qualities, rememberSound, rememberSubtitles, type Decision, type Item, type Progress, type Quality } from '../api';
 import { setProgress } from '../data';
 import { subtitle } from '../format';
 import { capabilities } from './capabilities';
@@ -87,6 +87,7 @@ export class Player {
   private track = ''; // the ID of a track, or 'off'
   private draw = false;
   private lastTrack = ''; // to turn on again
+  private sound = ''; // the ID of a sound track
   // The server ends what it's converting for a player when that wants something
   // else, so each page needs a name.
   private readonly name = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -182,6 +183,7 @@ export class Player {
         position: at,
         player: this.name,
         subtitle: this.track,
+        sound: this.sound,
         draw: this.draw,
       });
       const { method, url, reasons } = decision;
@@ -347,6 +349,17 @@ export class Player {
     else this.showText();
   }
 
+  /** Plays another sound track. Browsers can't switch, so the server has to. */
+  setSound(id: string) {
+    const { item, decision } = this.state;
+    const track = decision?.sounds.find((s) => s.id === id);
+    if (!item || !decision || !track || id === decision.sound?.id) return;
+    this.sound = id;
+    rememberSound(track).catch(() => undefined); // it's only for next time
+    this.set({ decision: { ...decision, sound: { id } } }); // and the server's own answer follows
+    this.go(this.started ? this.position() : this.startAt + this.offset);
+  }
+
   /** Turns subtitles off, or on again. */
   toggleSubtitles() {
     const { subtitle, subtitles = [] } = this.state.decision ?? {};
@@ -356,8 +369,8 @@ export class Player {
   }
 
   /** What was chosen here, for playing the same thing elsewhere. */
-  chosenSubtitle(): string | undefined {
-    return this.track || undefined;
+  chosenTracks(): { subtitle?: string | undefined; sound?: string | undefined } {
+    return { subtitle: this.track || undefined, sound: this.sound || undefined };
   }
 
   /** Keeps subtitles clear of the controls. */
@@ -421,6 +434,7 @@ export class Player {
     this.track = '';
     this.draw = false;
     this.lastTrack = '';
+    this.sound = '';
     this.text.hide();
     this.detach();
     this.set({ decision: undefined, subtitleProblem: undefined });

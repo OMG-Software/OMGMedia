@@ -234,12 +234,14 @@ input[type='range']::-moz-range-thumb {
 
 form:not([role='search']) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
 }
 form .field,
 .stack .field,
 .remote .field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
 .choices {
@@ -908,6 +910,7 @@ label.check.wide > input {
 }
 .field select {
   justify-self: start;
+  max-width: 100%; /* long choices would widen a phone's dialog */
 }
 .explanation ul {
   margin: 6px 0;

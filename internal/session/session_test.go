@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/auth"
+	"github.com/OMG-Software/OMGMedia/internal/device"
 	"github.com/OMG-Software/OMGMedia/internal/fakerenderer"
 	"github.com/OMG-Software/OMGMedia/internal/gena"
 	"github.com/OMG-Software/OMGMedia/internal/media"
@@ -56,6 +57,8 @@ type fixture struct {
 	cantStart error // what it answers with instead
 	ended     []Reason
 	changes   int
+
+	sounds map[string][]string // the languages of films to add, by title
 }
 
 // test runs a test in a bubble. The library isn't shared with devices.
@@ -86,13 +89,18 @@ func newFixture(t *testing.T) *fixture {
 	client := upnp.NewHTTPClient(f.network.Dialer(ourAddress))
 	events := &gena.Subscriber{HTTP: client, Log: log}
 	registry := &renderer.Registry{}
+	book, err := device.OpenBook(t.Context(), f.db, device.LoadProfiles(filepath.Join(t.TempDir(), "profiles"), log), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry.Changed = func() { book.Found(registry.List()) }
 	finder := dlna.NewFinder(dlna.Config{
 		Client: &upnp.Client{HTTP: client}, Events: events, Log: log,
 		Here: func(netip.Addr) (netip.AddrPort, error) { return netip.MustParseAddrPort(ourAddress + ":8200"), nil },
 	}, registry)
 	f.run(finder.Run)
 	f.Manager = &Manager{
-		Store: f.db, Renderers: registry, Signer: auth.NewSigner([]byte("key")), Log: log,
+		Store: f.db, Renderers: registry, Devices: book, Signer: auth.NewSigner([]byte("key")), Log: log,
 		Address: func(_ netip.Addr, token string) (string, error) {
 			return "http://" + ourAddress + ":8200" + mediaserver.CastPath + token + "/", nil
 		},
@@ -186,10 +194,14 @@ func (f *fixture) add(kind media.Kind, length time.Duration, names ...string) (i
 			d.Series = group
 		}
 		d.Memberships = []store.Membership{{Path: []store.ContainerRef{{Kind: store.Folder, Key: group, Title: group}}, Position: len(files)}}
+		streams := []media.Stream{{Type: stream, Codec: codec, Width: 1920, Height: 1080, Channels: 2, SampleRate: 48000}}
+		for i, language := range f.sounds[title] {
+			streams = append(streams, media.Stream{Index: i + 1, Type: media.AudioStream, Codec: "aac", Channels: 2, SampleRate: 48000, Language: language})
+		}
 		files = append(files, store.ScannedFile{
 			File: store.File{Path: path, Fingerprint: path, Size: 20, Subtitles: f.beside(path)}, Description: d,
 			Info: &media.Info{Format: map[string]string{".avi": "avi", ".flac": "flac", ".mp4": "mov,mp4,m4a,3gp,3g2,mj2", ".mp3": "mp3", ".jpg": "jpeg_pipe"}[extension],
-				Duration: length, Streams: []media.Stream{{Type: stream, Codec: codec, Width: 1920, Height: 1080, Channels: 2, SampleRate: 48000}}},
+				Duration: length, Streams: streams},
 		})
 	}
 	if err := f.db.SaveScanned(f.Context(), f.lib.ID, files, time.Now()); err != nil {

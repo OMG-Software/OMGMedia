@@ -119,3 +119,20 @@ func FuzzEXIF(f *testing.F) {
 		parseEXIF(data)
 	})
 }
+
+func TestTitle(t *testing.T) {
+	for _, tt := range []struct {
+		tags map[string]string
+		want string
+	}{
+		{map[string]string{"title": "A", "name": "B", "handler_name": "C"}, "A"},
+		{map[string]string{"name": "B", "handler_name": "SoundHandler"}, "B"},
+		{map[string]string{"handler_name": "Deutsch"}, "Deutsch"},
+		{map[string]string{"handler_name": "SoundHandler"}, ""}, {map[string]string{"handler_name": "Core Media Audio"}, ""},
+		{map[string]string{"handler_name": "ISO Media file produced by Google Inc."}, ""}, {map[string]string{"handler_name": "\x00"}, ""}, {nil, ""},
+	} {
+		if got := title(tt.tags); got != tt.want {
+			t.Errorf("%v: got %q, want %q", tt.tags, got, tt.want)
+		}
+	}
+}

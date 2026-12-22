@@ -1,0 +1,9 @@
+name = "Samsung AllShare on a computer"
+tested = false
+evidence = """
+Gerbera: src/upnp/client_manager.cc, as of commit c175b48. It names this
+User-Agent, and warns against treating the software like one of Samsung's TVs.
+"""
+
+[[match]]
+user_agent = "SEC_HHP_[PC]"

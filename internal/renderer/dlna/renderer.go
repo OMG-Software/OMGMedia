@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OMG-Software/OMGMedia/internal/device"
 	"github.com/OMG-Software/OMGMedia/internal/gena"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
@@ -56,6 +57,9 @@ type Config struct {
 	// events.
 	Here func(device netip.Addr) (netip.AddrPort, error)
 	Log  *slog.Logger
+	// Profile returns how to treat a device now, which can change at any time.
+	// Nil means that all are the same.
+	Profile func(renderer.Info) *device.Profile
 }
 
 // Renderer controls one device.
@@ -93,6 +97,13 @@ func newRenderer(c Config, info renderer.Info, d upnp.Description) *Renderer {
 
 // Info says which device it is.
 func (r *Renderer) Info() renderer.Info { return r.info }
+
+func (r *Renderer) profile() *device.Profile {
+	if r.Profile == nil {
+		return device.Unknown()
+	}
+	return r.Profile(r.info)
+}
 
 // take waits until nobody else is talking to the device.
 func (r *Renderer) take(ctx context.Context) error {
@@ -152,8 +163,9 @@ func explain(err error) error {
 
 // Capabilities asks what the device can play.
 func (r *Renderer) Capabilities(ctx context.Context) (playback.Capabilities, error) {
+	profile := r.profile()
 	if r.connections == nil {
-		return anything, nil
+		return profile.Correct(anything(profile.AssumedSound)), nil
 	}
 	if err := r.take(ctx); err != nil {
 		return playback.Capabilities{}, err
@@ -163,7 +175,7 @@ func (r *Renderer) Capabilities(ctx context.Context) (playback.Capabilities, err
 	if _, refused := errors.AsType[*upnp.Error](err); err != nil && !refused {
 		return playback.Capabilities{}, err
 	}
-	return capabilities(upnp.ParseFormats(answer["Sink"])), nil
+	return profile.Correct(capabilities(upnp.ParseFormats(answer["Sink"]), profile.AssumedSound)), nil
 }
 
 // Load gives the device something to play.
@@ -187,12 +199,12 @@ func (r *Renderer) Load(ctx context.Context, item renderer.Playable) error {
 	}
 	r.loaded, r.path, r.confirmed = item, u.Path, false
 	r.status, r.position, r.at = renderer.Loading, 0, time.Now()
-	_, err = r.call(ctx, loadTimeout, r.transport, "SetAVTransportURI", "CurrentURI", item.URL, "CurrentURIMetaData", metadata(item))
+	_, err = r.call(ctx, loadTimeout, r.transport, "SetAVTransportURI", "CurrentURI", item.URL, "CurrentURIMetaData", metadata(item, r.profile()))
 	return explain(err)
 }
 
 // metadata describes an item. Many TVs refuse an address without this.
-func metadata(item renderer.Playable) string {
+func metadata(item renderer.Playable, profile *device.Profile) string {
 	resource := upnp.OriginalResource(item.URL, item.Name, item.Size, item.Info)
 	if item.Duration > 0 {
 		resource.Duration = item.Duration
@@ -200,14 +212,17 @@ func metadata(item renderer.Playable) string {
 	if item.Plan != nil {
 		resource = upnp.ConvertedResource(item.URL, *item.Plan, max(0, item.Duration-item.Start))
 	}
+	resource.MIMEType = profile.MIMEType(resource.MIMEType)
 	o := upnp.Object{
 		ID: "1", ParentID: "0", Title: item.Title, Class: upnp.Class(item.Kind),
 		Artist: item.Artist, AlbumArtist: item.AlbumArtist, Album: item.Album, Track: item.Track,
 		Resources: []upnp.Resource{resource},
 	}
 	if item.Subtitles != "" {
-		// Nobody knows which way this device understands.
+		// Nobody knows which way this device understands. The dot is the only
+		// one that shows, so it's only for devices that need it.
 		o.Captions, o.CaptionForms = []upnp.Caption{{URL: item.Subtitles}}, upnp.AnyCaption
+		o.CaptionForms.Dot = profile.TitleDot
 	}
 	if item.Picture != "" {
 		o.Art = []upnp.Art{{URL: item.Picture, Profile: "JPEG_SM"}}
