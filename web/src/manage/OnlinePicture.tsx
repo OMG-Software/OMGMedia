@@ -60,7 +60,7 @@ export function ContainerPicture({ of, onClose }: { of: Container; onClose: () =
       <div className="picture-choice">
         <Picture of={of} size="small" />
         <OnlinePicture path={path} libraryID={of.library_id} />
-        {data?.state === '' && <p>This picture comes from your files, so none is looked for on the internet.</p>}
+        {data?.state === '' && <p>Nothing is looked for on the internet: there's a picture among your files, or the name doesn't say enough.</p>}
       </div>
     </Dialog>
   );

@@ -114,7 +114,7 @@ function TMDBKey({ present }: { present: boolean }) {
           {save.error && <p role="alert">{save.error.message}</p>}
           <div className="actions">
             <button type="submit" className="primary" disabled={save.isPending}>
-              {save.isPending ? 'Trying it…' : 'Save key'}
+              {save.isPending ? 'Trying it…' : 'Use this key'}
             </button>
             {present && (
               <button type="button" onClick={() => setReplacing(false)}>

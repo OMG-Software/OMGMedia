@@ -133,10 +133,10 @@ test('one library gets posters, and no other', async ({ page, context, server, i
   await expect(watching.getByRole('link', { name: /Long Film/ })).toBeVisible();
   const field = section(page).getByLabel('Key for TMDB');
   await field.fill('f'.repeat(32));
-  await section(page).getByRole('button', { name: 'Save key' }).click();
+  await section(page).getByRole('button', { name: 'Use this key' }).click();
   await expect(section(page).getByRole('alert')).toContainText("TMDB doesn't accept");
   await field.fill(key);
-  await section(page).getByRole('button', { name: 'Save key' }).click();
+  await section(page).getByRole('button', { name: 'Use this key' }).click();
   await expect(section(page)).toContainText("There's a key for TMDB");
   await expect(field).toHaveCount(0);
   await expect(poster(watching, /Long Film/)).toBeVisible(patient);
