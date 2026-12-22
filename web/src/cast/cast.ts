@@ -2,7 +2,7 @@
 // carries on when this page is closed, and every browser sees the same.
 
 import { queryOptions } from '@tanstack/react-query';
-import { call, type Cast, type CastEnd, type Item, type Quality, type Renderers } from '../api';
+import { call, type Cast, type CastEnd, type Item, type Quality, type Renderer, type Renderers } from '../api';
 import { client } from '../data';
 import type { Queue } from '../player/queue';
 
@@ -13,6 +13,26 @@ export const renderersQuery = queryOptions({
   staleTime: Infinity,
   gcTime: Infinity,
 });
+
+/** A device in a list that someone may be about to press. */
+export type ListedRenderer = Renderer & { gone?: true };
+
+/**
+ * Brings a list up to date without moving anything in it, or someone could press
+ * a device just as another takes its place. What has gone keeps its place, and
+ * gets it back even if it has another ID since, as some do. What's new comes
+ * last.
+ */
+export function steady(shown: ListedRenderer[], now: Renderer[]): ListedRenderer[] {
+  const added = now.filter((r) => !shown.some((old) => old.id === r.id));
+  const kept = shown.map((old): ListedRenderer => {
+    const again = added.findIndex((r) => r.name === old.name && r.kind === old.kind);
+    const same = now.find((r) => r.id === old.id) ?? (again < 0 ? undefined : added.splice(again, 1)[0]);
+    if (!same) return old.gone ? old : { ...old, gone: true };
+    return !old.gone && old.name === same.name && old.model === same.model && old.sound_only === same.sound_only ? old : same;
+  });
+  return added.length === 0 && kept.every((r, i) => r === shown[i]) ? shown : [...kept, ...added];
+}
 
 /** A cast, and when we were told, by the clock that performance.now() uses. */
 export type KnownCast = Cast & { at: number };

@@ -1,9 +1,9 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Cast as CastIcon, Speaker, Tv } from 'lucide-react';
 import { useState } from 'react';
-import type { Item, Renderer } from '../api';
+import type { Item } from '../api';
 import { Dialog } from '../parts/Dialog';
-import { castsQuery, renderersQuery } from './cast';
+import { castsQuery, renderersQuery, steady, type ListedRenderer } from './cast';
 
 interface Props {
   /** Starts playing on the device with this ID. */
@@ -32,13 +32,16 @@ export function CastButton({ start, text, kind }: Props) {
 const protocols = { dlna: undefined, cast: 'Chromecast', fcast: 'FCast' };
 
 /** The model, and what else it is if that isn't clear. Many TVs are a Chromecast too, and are listed twice. */
-function describe({ model, kind }: Renderer) {
+function describe({ model, kind }: ListedRenderer) {
   const protocol = protocols[kind];
   return [model, protocol && !model?.includes(protocol) && protocol].filter(Boolean).join(' · ');
 }
 
 function Devices({ start, kind, close }: Omit<Props, 'text'> & { close: () => void }) {
-  const renderers = useQuery(renderersQuery).data?.renderers ?? [];
+  const now = useQuery(renderersQuery).data?.renderers ?? [];
+  const [shown, setShown] = useState<ListedRenderer[]>(now);
+  const renderers = steady(shown, now);
+  if (renderers !== shown) setShown(renderers);
   const casts = useQuery(castsQuery).data ?? [];
   const play = useMutation({ mutationFn: start, onSuccess: close });
   return (
@@ -52,16 +55,16 @@ function Devices({ start, kind, close }: Omit<Props, 'text'> & { close: () => vo
         <ul>
           {renderers.map((renderer) => {
             const busy = casts.find((c) => c.renderer.id === renderer.id);
-            const unfit = kind === 'video' && renderer.sound_only;
+            const unfit = renderer.gone ? 'It has gone' : kind === 'video' && renderer.sound_only ? 'Only plays sound' : '';
             const Icon = renderer.sound_only ? Speaker : Tv;
             const starting = play.isPending && play.variables === renderer.id;
             return (
               <li key={renderer.id}>
-                <button type="button" disabled={play.isPending || unfit} onClick={() => play.mutate(renderer.id)}>
+                <button type="button" disabled={play.isPending || unfit !== ''} onClick={() => play.mutate(renderer.id)}>
                   <Icon aria-hidden />
                   <span className="row-text">
                     <span className="card-title">{renderer.name}</span>
-                    <span className="card-subtitle">{unfit ? 'Only plays sound' : starting ? 'Starting…' : busy ? `Playing “${busy.item.title}”` : describe(renderer)}</span>
+                    <span className="card-subtitle">{unfit || (starting ? 'Starting…' : busy ? `Playing “${busy.item.title}”` : describe(renderer))}</span>
                   </span>
                 </button>
               </li>

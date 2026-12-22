@@ -149,10 +149,36 @@ test('TVs come and go, and can refuse', async ({ page, server, tv }) => {
   await expect.poll(async () => (await playing(page)).paused).toBe(false); // it carries on here
 
   await tv.stop();
-  await expect(dialog.getByRole('button', { name: tv.name })).toHaveCount(0, patient);
+  await expect(dialog.getByRole('button', { name: tv.name })).toBeDisabled(patient);
+  await expect(dialog.getByRole('button', { name: tv.name })).toContainText('It has gone');
   await tv.start();
-  await expect(dialog.getByRole('button', { name: tv.name })).toBeVisible(patient);
+  await expect(dialog.getByRole('button', { name: tv.name })).toBeEnabled(patient);
   await page.keyboard.press('Escape'); // closes the box, not the film
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('video')).toHaveCount(1);
+});
+
+test('nothing moves in the list while someone chooses', async ({ page, server, pretend }) => {
+  await server.prepare(page.request, 'videos');
+  await openFilm(page, server.url);
+  const [first, second] = [pretend('faketv'), pretend('faketv')].sort((a, b) => (a.name < b.name ? -1 : 1)) as [TV, TV];
+  try {
+    await Promise.all([first.start(), second.start()]);
+    await expect.poll(async () => (await page.request.get(`${server.url}/api/v1/renderers`)).text(), patient).toMatch(new RegExp(`${first.name}.*${second.name}`));
+    await page.getByRole('button', { name: 'Play on…' }).click();
+    const button = (tv: TV) => page.getByRole('dialog', { name: 'Play on a device' }).getByRole('button', { name: tv.name });
+    await expect(button(first)).toBeEnabled(patient);
+    await expect(button(second)).toBeEnabled(patient);
+    const place = await button(second).boundingBox();
+
+    await first.stop();
+    await expect(button(first)).toBeDisabled(patient);
+    expect(await button(second).boundingBox()).toEqual(place);
+    await first.start();
+    await expect(button(first)).toBeEnabled(patient);
+    expect(await button(second).boundingBox()).toEqual(place);
+  } finally {
+    await first.stop();
+    await second.stop();
+  }
 });

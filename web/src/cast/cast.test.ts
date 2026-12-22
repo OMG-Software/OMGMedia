@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { CastEnd } from '../api';
 import { client } from '../data';
-import { castsQuery, explainEnd, positionAt, setCasts, type KnownCast } from './cast';
+import { castsQuery, explainEnd, positionAt, setCasts, steady, type KnownCast } from './cast';
 
 const cast: KnownCast = {
   id: 'x',
@@ -21,6 +21,21 @@ const cast: KnownCast = {
   revision: 5,
   at: 1000,
 };
+
+test('devices keep their place in the list', () => {
+  const device = (id: string) => ({ id, name: id, kind: 'dlna' as const });
+  const [a, b, c] = [device('a'), device('b'), device('c')];
+  const both = steady([], [b, c]);
+  expect(both).toEqual([b, c]);
+  expect(steady(both, [{ ...b }, { ...c }])).toBe(both); // or the page would never come to rest
+  expect(steady(both, [a, b, c])).toEqual([b, c, a]);
+  const less = steady(both, [c]);
+  expect(less).toEqual([{ ...b, gone: true }, c]);
+  expect(steady(less, [c])).toBe(less);
+  expect(steady(less, [b, c])).toEqual([b, c]);
+  expect(steady(less, [c, { ...b, id: 'new' }, a])).toEqual([{ ...b, id: 'new' }, c, a]);
+  expect(steady(both, [{ ...b, name: 'B' }, c])).toEqual([{ ...b, name: 'B' }, c]);
+});
 
 test('the position moves on only while playing', () => {
   expect(positionAt(cast, 6000)).toBe(15);

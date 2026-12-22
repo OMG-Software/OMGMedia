@@ -1148,6 +1148,13 @@ button.bar-title {
 .devices {
   min-height: 120px;
 }
+/* It gets longer as devices are found, which mustn't move those above. */
+dialog:has(.devices) {
+  margin-top: min(12vh, 100px);
+}
+.devices .card-subtitle:empty::before {
+  content: '\200b'; /* so that the line is there before it's needed */
+}
 .devices button {
   width: 100%;
   justify-content: flex-start;
