@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -17,15 +19,31 @@ import (
 // It's made up on the first call and never changes, or TVs would list the
 // server twice.
 func (s *Store) DeviceUUID(ctx context.Context) (string, error) {
-	var id string
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO server_state (key, value) VALUES ('device_uuid', ?) ON CONFLICT DO NOTHING`,
-			uuid.NewV4().String()); err != nil {
+	return s.keep(ctx, "device_uuid", uuid.NewV4().String())
+}
+
+// SigningKey returns the secret that addresses for devices are signed with.
+// It's made up on the first call and kept, so that a restart doesn't cut off
+// whatever is playing.
+func (s *Store) SigningKey(ctx context.Context) ([]byte, error) {
+	key := make([]byte, 32)
+	rand.Read(key) // never fails
+	text, err := s.keep(ctx, "signing_key", hex.EncodeToString(key))
+	if err != nil {
+		return nil, err
+	}
+	return hex.DecodeString(text)
+}
+
+// keep saves a value the first time, and always returns the one that was saved.
+func (s *Store) keep(ctx context.Context, key, first string) (value string, err error) {
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO server_state (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING`, key, first); err != nil {
 			return err
 		}
-		return tx.QueryRowContext(ctx, `SELECT value FROM server_state WHERE key = 'device_uuid'`).Scan(&id)
+		return tx.QueryRowContext(ctx, `SELECT value FROM server_state WHERE key = ?`, key).Scan(&value)
 	})
-	return id, err
+	return value, err
 }
 
 // sharedChanged records that what devices can see has changed. It does

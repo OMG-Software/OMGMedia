@@ -241,7 +241,7 @@ func TestSearches(t *testing.T) {
 				from = netip.MustParseAddrPort(tt.from)
 			}
 			start := time.Since(a.start)
-			a.in <- packet{tt.data, from, tt.index}
+			a.in <- packet{data: tt.data, from: from, index: tt.index}
 			time.Sleep(4 * time.Second)
 			out := a.take()
 			if len(out) != tt.want {
@@ -279,7 +279,7 @@ func TestFloodOfSearches(t *testing.T) {
 		time.Sleep(time.Second)
 		a.take()
 		for range 10 * maxPending {
-			a.in <- packet{searchFor("ssdp:all"), netip.MustParseAddrPort("192.168.1.20:50000"), 2}
+			a.in <- packet{data: searchFor("ssdp:all"), from: netip.MustParseAddrPort("192.168.1.20:50000"), index: 2}
 		}
 		time.Sleep(4 * time.Second)
 		if n := len(a.take()); n == 0 || n > maxPending {

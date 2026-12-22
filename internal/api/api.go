@@ -13,12 +13,15 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
 	"github.com/OMG-Software/OMGMedia/internal/auth"
 	"github.com/OMG-Software/OMGMedia/internal/events"
 	"github.com/OMG-Software/OMGMedia/internal/library"
+	"github.com/OMG-Software/OMGMedia/internal/renderer"
+	"github.com/OMG-Software/OMGMedia/internal/session"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
 )
@@ -37,6 +40,10 @@ type Server struct {
 	Libraries *library.Manager
 	Artwork   *artwork.Cache
 	Events    *events.Hub
+	// Renderers and Casts are for playing on other devices. Both are nil if
+	// that's turned off.
+	Renderers *renderer.Registry
+	Casts     *session.Manager
 	Log       *slog.Logger
 	// UI serves everything that isn't the API. It may be nil.
 	UI http.Handler
@@ -45,6 +52,8 @@ type Server struct {
 	// Stopping is closed when the server is shutting down, to end requests
 	// that would otherwise last for ever.
 	Stopping <-chan struct{}
+
+	publishing sync.Mutex // so that an older list of sessions can't follow a newer one
 }
 
 // handler answers one request. If it returns an error it must not have
@@ -108,6 +117,12 @@ func (s *Server) Handler() http.Handler {
 	route(store.Viewer, "POST "+v1+"/items/{id}/playback", s.playback)
 	route(store.Viewer, "PUT "+v1+"/items/{id}/progress", s.setProgress)
 
+	route(store.Viewer, "GET "+v1+"/renderers", s.renderers)
+	route(store.Viewer, "GET "+v1+"/cast/sessions", s.casts)
+	route(store.Viewer, "POST "+v1+"/cast/sessions", s.startCast)
+	route(store.Viewer, "GET "+v1+"/cast/sessions/{id}", s.cast)
+	route(store.Viewer, "POST "+v1+"/cast/sessions/{id}/commands", s.commandCast)
+
 	route(store.Viewer, "GET "+v1+"/events", s.events)
 
 	public("/api/", func(http.ResponseWriter, *http.Request) error { return store.ErrNotFound })
@@ -139,6 +154,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	reqErr, isRequest := errors.AsType[*requestError](err)
 	invalidErr, isInvalid := errors.AsType[auth.InvalidError](err)
 	wait, isWait := errors.AsType[auth.WaitError](err)
+	unsupported, isUnsupported := errors.AsType[*session.UnsupportedError](err)
+	device, isDevice := errors.AsType[*session.DeviceError](err)
 	_, isTooLarge := errors.AsType[*http.MaxBytesError](err)
 	switch {
 	case isRequest:
@@ -164,6 +181,25 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		status, code, message = http.StatusConflict, "exists", "That already exists."
 	case errors.Is(err, store.ErrLastAdmin):
 		status, code, message = http.StatusConflict, "last_admin", "There must be at least one admin."
+	case isUnsupported:
+		status, code, message = http.StatusConflict, "unsupported", unsupported.Error()+"."
+	case isDevice:
+		status, code, message = http.StatusBadGateway, "device", device.Error()+"."
+		s.Log.Info("a device didn't do as it was told", "device", device.Name, "error", device.Err)
+	case errors.Is(err, session.ErrPhoto):
+		status, code, message = http.StatusConflict, "unsupported", "Photos can't be played on another device yet."
+	case errors.Is(err, session.ErrNoRenderer):
+		status, code, message = http.StatusNotFound, "no_renderer", "That device isn't there any more."
+	case errors.Is(err, session.ErrNotFound):
+		status, code, message = http.StatusNotFound, "ended", "That has already ended."
+	case errors.Is(err, session.ErrNoNeighbour):
+		status, code, message = http.StatusConflict, "no_more", "There's nothing more to play."
+	case errors.Is(err, session.ErrReplaced):
+		status, code, message = http.StatusConflict, "replaced", "Something else was started on that device."
+	case errors.Is(err, session.ErrStopping):
+		status, code, message = http.StatusServiceUnavailable, "starting", "The server is starting or stopping. Try again in a moment."
+	case errors.Is(err, session.ErrList):
+		status, code, message = http.StatusBadRequest, "invalid", "That isn't a list to play from."
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, artwork.ErrNone), errors.Is(err, stream.ErrGone):
 		status, code, message = http.StatusNotFound, "not_found", "There's nothing here."
 	default:

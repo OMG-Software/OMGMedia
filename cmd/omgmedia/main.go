@@ -127,6 +127,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		UI: web.Handler(), Log: log, Hosts: cfg.Web.AllowedHosts, Stopping: ctx.Done(),
 	}
 	libraries.Changed = server.PublishScan
+	devices.connect(server)
 
 	log.Info("started", "version", version(), "web", listener.Addr().String(), "dlna", devices.String(), "data_dir", cfg.DataDir)
 	if setup {

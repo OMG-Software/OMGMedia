@@ -613,46 +613,6 @@ func TestProtocolInfoIsHonest(t *testing.T) {
 	}
 }
 
-func TestProfiles(t *testing.T) {
-	picture := func(codec, profile, pixels string, w, h int) *media.Info {
-		return &media.Info{Streams: []media.Stream{{Type: media.VideoStream, Codec: codec, Profile: profile, PixelFormat: pixels, Width: w, Height: h}}}
-	}
-	sound := func(format, codec, profile string, channels, rate int, bits int64) *media.Info {
-		return &media.Info{Format: format, Streams: []media.Stream{
-			{Type: media.AudioStream, Codec: codec, Profile: profile, Channels: channels, SampleRate: rate, BitRate: bits}, {Type: media.VideoStream, Cover: true}}}
-	}
-	const mp4 = "mov,mp4,m4a,3gp,3g2,mj2"
-	for i, tt := range []struct {
-		name string
-		info *media.Info
-		want string
-	}{
-		{"a.jpg", picture("mjpeg", "Baseline", "yuvj420p", 160, 160), "JPEG_TN"},
-		{"a.jpg", picture("mjpeg", "Baseline", "yuvj422p", 640, 480), "JPEG_SM"},
-		{"a.jpg", picture("mjpeg", "Baseline", "yuvj420p", 480, 640), "JPEG_MED"}, // too tall to be small
-		{"a.jpg", picture("mjpeg", "Baseline", "yuvj420p", 4096, 4096), "JPEG_LRG"},
-		{"a.jpg", picture("mjpeg", "Baseline", "yuvj420p", 4097, 100), ""},
-		{"a.jpg", picture("mjpeg", "Progressive", "yuvj420p", 100, 100), ""},
-		{"a.jpg", picture("mjpeg", "Baseline", "gray", 100, 100), ""},
-		{"a.jpg", picture("png", "", "rgb24", 100, 100), ""}, // not what its name says
-		{"a.jpg", &media.Info{}, ""},
-		{"a.png", picture("png", "", "rgb24", 100, 100), "PNG_LRG"},
-		{"a.gif", picture("gif", "", "bgra", 100, 100), ""},
-		{"a.mp3", sound("mp3", "mp3", "", 2, 44100, 320_000), "MP3"},
-		{"a.mp3", sound("mp3", "mp3", "", 2, 22050, 64_000), ""},
-		{"a.mp3", sound("mp3", "mp3", "", 2, 44100, 0), ""},
-		{"a.m4a", sound(mp4, "aac", "LC", 2, 44100, 256_000), "AAC_ISO_320"},
-		{"a.m4a", sound(mp4, "aac", "LC", 2, 44100, 400_000), "AAC_ISO"},
-		{"a.m4a", sound(mp4, "aac", "HE-AAC", 2, 44100, 64_000), ""},
-		{"a.m4a", sound(mp4, "aac", "LC", 6, 48000, 256_000), ""},
-		{"a.m4a", sound(mp4, "alac", "", 2, 44100, 256_000), ""},
-	} {
-		if got := profile(tt.name, tt.info); got != tt.want {
-			t.Errorf("%d: got %q, want %q", i, got, tt.want)
-		}
-	}
-}
-
 func TestPlaying(t *testing.T) {
 	f := newFixture(t)
 	film := f.children(objectID{'l', f.videos.ID, everything}.String()).objects[0]
@@ -821,6 +781,65 @@ func TestPrivateLibraries(t *testing.T) {
 	f.share(f.photos, true)
 	if got := f.children(private); got.total != 3 {
 		t.Errorf("shared again: %+v", got)
+	}
+}
+
+// TestCasting is about files that a user plays on a device. Those can be from
+// a library that isn't shared.
+func TestCasting(t *testing.T) {
+	f := newFixture(t)
+	f.share(f.videos, false)
+	f.share(f.music, false)
+	var log bytes.Buffer
+	const film, song = "FILMSECRET", "SONGSECRET"
+	paths := map[string]string{film: "videos/Film", song: "music/a/tone.mp3"}
+	server := New(Config{
+		Library: f.db.Shared(), Artwork: f.server.Artwork, UUID: testUUID, Name: "x", Log: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Cast: func(ctx context.Context, token string) (store.Library, store.File, *media.Info, error) {
+			for _, lib := range []store.Library{f.videos, f.music} {
+				items, _, err := f.db.Items(ctx, lib.ID, store.Page{})
+				if err != nil {
+					return lib, store.File{}, nil, err
+				}
+				for _, i := range items {
+					file, info, err := f.db.ItemFile(ctx, i.ID)
+					if err == nil && paths[token] != "" && strings.HasPrefix(string(lib.Kind)+"/"+file.Path, paths[token]) {
+						return lib, file, info, nil
+					}
+				}
+			}
+			return store.Library{}, store.File{}, nil, store.ErrNotFound
+		},
+		Notify: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusPreconditionFailed) }),
+	})
+	f.http.Close()
+	f.http = httptest.NewServer(server.Handler())
+	t.Cleanup(f.http.Close)
+
+	resp, _ := f.do("GET", "/cast/"+film+"/media.mp4", "", "getcontentFeatures.dlna.org", "1", "Range", "bytes=0-9")
+	if resp.StatusCode != 206 || resp.ContentLength != 10 || resp.Header.Get("Content-Type") != "video/mp4" ||
+		resp.Header.Get("transferMode.dlna.org") != "Streaming" || !strings.Contains(resp.Header.Get("contentFeatures.dlna.org"), "DLNA.ORG_OP=01") {
+		t.Errorf("film: status %d, %v", resp.StatusCode, resp.Header)
+	}
+	for path, want := range map[string]int{
+		film + "/art.jpg": 200, song + "/media.mp3": 200, song + "/media.mp4": 404, film + "/media": 404, film + "/": 404, film: 404,
+		film + "/other": 404, "guess/media.mp4": 404, "guess/art.jpg": 404, film + "/../media.mp4": 404, film + "/media.mp4/x": 404,
+	} {
+		for _, method := range []string{"GET", "HEAD"} {
+			if resp, _ := f.do(method, "/cast/"+path, ""); resp.StatusCode != want {
+				t.Errorf("%s %s: status %d, want %d", method, path, resp.StatusCode, want)
+			}
+		}
+	}
+	if resp, _ := f.do("POST", "/cast/"+film+"/media.mp4", ""); resp.StatusCode != 405 {
+		t.Errorf("POST: status %d", resp.StatusCode)
+	}
+	if resp, _ := f.do("NOTIFY", "/notify/EVENTSECRET", ""); resp.StatusCode != 412 {
+		t.Errorf("NOTIFY: status %d", resp.StatusCode)
+	}
+	f.do("GET", "//cast/"+film+"/media.mp4", "")
+	if strings.Contains(log.String(), "SECRET") || !strings.Contains(log.String(), "/cast/.../media.mp4") {
+		t.Errorf("logged %s", log.String())
 	}
 }
 

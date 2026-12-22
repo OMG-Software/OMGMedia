@@ -1,0 +1,590 @@
+package session
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/OMG-Software/OMGMedia/internal/media"
+	"github.com/OMG-Software/OMGMedia/internal/playback"
+	"github.com/OMG-Software/OMGMedia/internal/renderer"
+	"github.com/OMG-Software/OMGMedia/internal/store"
+)
+
+const (
+	saveEvery = 10 * time.Second
+
+	// A device can say it has stopped for a moment before it starts.
+	startGrace = 10 * time.Second
+	// slowStart is when to tell the user that nothing is happening.
+	slowStart = 30 * time.Second
+	idleAfter = 10 * time.Minute
+
+	// The end is hard to tell from someone pressing stop. The last position
+	// that a device gave can be a while ago, and some leave out the credits.
+	endMargin = 10 * time.Second
+
+	seekAgainAfter = 2 * time.Second
+	seekTries      = 5
+	// seekSettles is how long a device may claim to have stopped while it moves.
+	seekSettles = 5 * time.Second
+
+	maxSkips = 10 // over things that the device can't play
+
+	// tokenSlack is how much longer than the item its address lasts, for a
+	// session that ends without the device noticing.
+	tokenSlack = time.Hour
+
+	goodbyeTime  = 10 * time.Second // for the last things to do
+	shutdownTime = 3 * time.Second
+	// drift is how far the position can be from where it was expected before
+	// anyone is told.
+	drift = 2 * time.Second
+)
+
+// cast is one session. Everything happens in run, but for reading.
+type cast struct {
+	m        *Manager
+	r        renderer.Renderer
+	caps     playback.Capabilities
+	ctx      context.Context
+	cancel   context.CancelCauseFunc
+	commands chan command
+	done     chan struct{}
+
+	mu      sync.Mutex
+	session Session
+	token   string
+
+	// The rest is only for run.
+	told   Session // what others were last told
+	loaded loaded
+	skips  int // since anything last played
+	saved  time.Time
+	quiet  time.Time // since when it hasn't been playing or paused
+}
+
+// loaded is about what the device has now.
+type loaded struct {
+	id     string
+	at     time.Time
+	auto   bool // nobody asked for this one in particular
+	played bool // it has been playing
+	paused bool
+	given  bool // it couldn't be played, and we've given up
+	notice bool // the problem is about something else, so playing doesn't solve it
+
+	position time.Duration // the last that the device gave while playing
+	when     time.Time     // it did; zero if it isn't moving
+	seek     *seek         // nil if it's where it should be
+}
+
+// seek is a change of position that hasn't happened yet.
+type seek struct {
+	to, from time.Duration
+	tries    int
+	tried    time.Time
+	accepted bool
+}
+
+func (c *cast) id() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.session.ID
+}
+
+func (c *cast) snapshot() Session {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.session
+}
+
+func (c *cast) uses(token string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.token == token
+}
+
+func (c *cast) change(f func(*Session)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f(&c.session)
+	c.session.Revision++
+}
+
+func (c *cast) track() track {
+	s := c.snapshot()
+	return track{s.Item, s.Queue}
+}
+
+// explain says which device an error is about, if it's about one.
+func (c *cast) explain(err error) error {
+	switch cause := context.Cause(c.ctx); {
+	case err == nil:
+		return nil
+	case errors.Is(cause, ErrReplaced):
+		return ErrReplaced
+	case cause != nil:
+		return ErrNotFound
+	case errors.Is(err, ErrNoNeighbour), errors.Is(err, store.ErrNotFound), errors.Is(err, ErrList):
+		return err
+	}
+	if _, ok := errors.AsType[*UnsupportedError](err); ok {
+		return err
+	}
+	if _, ok := errors.AsType[*DeviceError](err); ok {
+		return err
+	}
+	return &DeviceError{c.snapshot().Renderer.Name, err}
+}
+
+// run plays until the session ends. begun gets the result of starting.
+func (c *cast) run(before *cast, first track, at time.Duration, begun chan<- error) {
+	defer close(c.done)
+	defer c.cancel(nil)
+	if before != nil {
+		before.cancel(ErrReplaced)
+		<-before.done
+	}
+	states, err := c.r.Watch(c.ctx)
+	if err == nil {
+		c.quiet = time.Now()
+		err = c.load(first, at, false)
+	}
+	if err != nil {
+		err = c.explain(err)
+		c.finish(failed)
+		begun <- err
+		return
+	}
+	c.look()
+	begun <- nil
+	c.m.Log.Info("playing on a device", "device", c.snapshot().Renderer.Name, "item", first.item.ID)
+	c.finish(c.loop(states))
+}
+
+func (c *cast) loop(states <-chan renderer.State) Reason {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		var reason Reason
+		select {
+		case <-c.ctx.Done():
+			switch cause := context.Cause(c.ctx); {
+			case errors.Is(cause, errStop):
+				return Stopped
+			case errors.Is(cause, ErrReplaced):
+				return Replaced
+			}
+			return shutdown
+		case q := <-c.commands:
+			q.result <- q.do(c)
+		case s, ok := <-states:
+			if !ok {
+				if c.ctx.Err() != nil {
+					continue
+				}
+				return Lost
+			}
+			reason = c.observe(s)
+		case <-ticker.C:
+			reason = c.tick()
+		}
+		if reason != "" {
+			return reason
+		}
+		c.tell()
+	}
+}
+
+// tell says that something has changed, if it's something that others can't
+// work out.
+func (c *cast) tell() {
+	now := c.snapshot()
+	was, position := c.told, c.told.Now()
+	was.Position, was.At, was.Revision = now.Position, now.At, now.Revision
+	if was == now && (position-now.Now()).Abs() <= drift {
+		return
+	}
+	c.told = now
+	if c.m.Changed != nil {
+		c.m.Changed()
+	}
+}
+
+// load gives the device something to play. If the device can't play it, nothing
+// changes.
+func (c *cast) load(t track, at time.Duration, auto bool) error {
+	f, info, err := c.m.playable(c.ctx, t.item, c.caps)
+	if err != nil {
+		return err
+	}
+	if t.item.Duration > 0 && at >= t.item.Duration {
+		at = 0
+	}
+	token := c.m.Signer.Sign(t.item.ID, time.Now().Add(t.item.Duration+tokenSlack))
+	file, picture, err := c.m.Address(c.r.Info().Addr, token, f.Path)
+	if err != nil {
+		return err
+	}
+	if _, cover := info.CoverStream(); t.item.Kind != media.Video && !cover && f.Sidecar == "" {
+		picture = ""
+	}
+	c.save()
+
+	c.loaded = loaded{id: rand.Text(), at: time.Now(), auto: auto}
+	if at > 0 {
+		c.loaded.seek = &seek{to: at}
+	}
+	c.change(func(s *Session) {
+		c.token = token
+		s.Item, s.Queue, s.Previous, s.Next = t.item, t.place, false, false
+		s.Status, s.Position, s.At, s.Duration, s.Problem = renderer.Loading, at, time.Now(), t.item.Duration, ""
+	})
+	c.tell()
+
+	err = c.r.Load(c.ctx, renderer.Playable{
+		ID: c.loaded.id, URL: file, Picture: picture, Kind: t.item.Kind, Name: f.Path, Size: f.Size, Info: info, Duration: t.item.Duration,
+		Title: t.item.Title, Artist: t.item.Artist, AlbumArtist: t.item.AlbumArtist, Album: t.item.Album, Track: t.item.Track,
+	})
+	if err == nil {
+		err = c.r.Play(c.ctx)
+	}
+	if err != nil {
+		c.giveUp(c.explain(err).Error())
+		return err
+	}
+	c.loaded.at = time.Now()
+	return nil
+}
+
+// look finds out what comes before and after.
+func (c *cast) look() {
+	from := c.track()
+	_, previous, err := neighbour(c.ctx, c.m.Store, from, -1)
+	_, next, err2 := neighbour(c.ctx, c.m.Store, from, 1)
+	if err := errors.Join(err, err2); err != nil && c.ctx.Err() == nil {
+		c.m.Log.Warn("can't tell what comes next", "error", err)
+	}
+	c.change(func(s *Session) { s.Previous, s.Next = previous, next })
+}
+
+// giveUp stays with something that can't be played, saying why.
+func (c *cast) giveUp(problem string) {
+	c.loaded.given = true
+	c.loaded.when = time.Time{}
+	c.change(func(s *Session) { s.Status, s.Problem = renderer.Stopped, problem })
+}
+
+// skip plays whatever comes next, or before, that the device can play. If
+// auto is set, that's because something has ended.
+func (c *cast) skip(step int, auto bool) error {
+	from := c.track()
+	var problem error
+	for {
+		t, ok, err := neighbour(c.ctx, c.m.Store, from, step)
+		if err != nil {
+			return err
+		}
+		if !ok || c.skips >= maxSkips || (auto && !follows(from.item, t.item)) {
+			if !auto {
+				c.skips = 0
+			}
+			if problem != nil {
+				return problem
+			}
+			return ErrNoNeighbour
+		}
+		at, err := c.m.resume(c.ctx, c.snapshot().UserID, t.item)
+		if err != nil {
+			return err
+		}
+		err = c.load(t, at, auto)
+		if err == nil {
+			c.look()
+			if problem != nil {
+				c.loaded.notice = true
+				c.change(func(s *Session) { s.Problem = "Skipped: " + problem.Error() })
+			}
+			return nil
+		}
+		_, unsupported := errors.AsType[*UnsupportedError](err)
+		if !unsupported && !errors.Is(err, store.ErrNotFound) && !(auto && renderer.Refused(err)) {
+			c.look()
+			return err
+		}
+		c.m.Log.Info("skipping something that a device can't play", "item", t.item.ID, "error", err)
+		c.skips++
+		from, problem = t, err
+	}
+}
+
+// follows reports whether one thing should lead to another by itself. Albums
+// and series carry on, but one film doesn't lead to another.
+func follows(a, b store.Item) bool {
+	return a.Kind == media.Audio || (a.Series != "" && a.Series == b.Series)
+}
+
+func (c *cast) play() error {
+	if c.loaded.given {
+		c.skips = 0
+		err := c.load(c.track(), c.snapshot().Position, false)
+		c.look()
+		return err
+	}
+	return c.r.Play(c.ctx)
+}
+
+func (c *cast) seekTo(to time.Duration) {
+	s := c.snapshot()
+	if s.Duration > 0 {
+		to = min(to, s.Duration-time.Second)
+	}
+	to = max(to, 0)
+	c.change(func(s *Session) { s.Position, s.At = to, time.Now() })
+	if c.loaded.given {
+		return // it's where to try again from
+	}
+	c.change(func(s *Session) { s.Problem = "" })
+	c.loaded.seek = &seek{to: to}
+	if s.Status == renderer.Playing {
+		c.trySeek(s.Now())
+	}
+}
+
+// trySeek carries out a change of position. Devices may refuse until they've
+// been playing for a while, or say that they've done it when they haven't. So
+// this is called with each new position until it's right.
+func (c *cast) trySeek(position time.Duration) {
+	k := c.loaded.seek
+	if k == nil {
+		return
+	}
+	since := time.Since(k.tried)
+	if k.accepted {
+		// Players go to the nearest place that they can start from.
+		early := min(12*time.Second, (k.to-k.from).Abs()/2)
+		if position >= k.to-early && position <= k.to+since+5*time.Second {
+			c.loaded.seek = nil
+			return
+		}
+	}
+	if k.tries > 0 && since < seekAgainAfter {
+		return
+	}
+	if k.tries >= seekTries {
+		c.loaded.seek = nil
+		c.change(func(s *Session) { s.Problem = s.Renderer.Name + " won't move to another part of this." })
+		return
+	}
+	k.tries++
+	err := c.r.Seek(c.ctx, k.to)
+	k.tried, k.from, k.accepted = time.Now(), position, err == nil
+	if err != nil {
+		c.m.Log.Debug("a device won't seek yet", "device", c.snapshot().Renderer.Name, "error", err)
+	}
+}
+
+// observe takes news of the device. It returns a reason if that's the end.
+func (c *cast) observe(s renderer.State) Reason {
+	c.change(func(now *Session) { now.Volume, now.Muted = s.Volume, s.Muted })
+	l := &c.loaded
+	if s.ID != l.id {
+		return "" // from before
+	}
+	if s.Foreign {
+		return TakenOver
+	}
+	now := time.Now()
+	if s.Status == renderer.Stopped {
+		return c.stopped(now, s.Duration)
+	}
+	if l.given && s.Status == renderer.Loading {
+		return "" // it hasn't noticed that we've given up
+	}
+	was := c.snapshot()
+	switch s.Status {
+	case renderer.Playing:
+		if !l.played || l.given {
+			l.played, l.given, c.skips = true, false, 0
+			c.saved = now
+			if was.Problem != "" && !l.notice {
+				c.change(func(s *Session) { s.Problem = "" })
+			}
+		}
+		l.paused, l.position, l.when = false, s.Position, now
+		c.trySeek(s.Position)
+	case renderer.Paused:
+		l.played, l.paused, l.position, l.when = true, true, s.Position, time.Time{}
+	case renderer.Loading:
+		l.position, l.when = c.reached(now), time.Time{}
+	}
+	position := l.position
+	if l.seek != nil {
+		position = l.seek.to // it isn't there yet, but it will be
+	}
+	c.change(func(n *Session) {
+		n.Status, n.Position, n.At = s.Status, position, now
+		if n.Item.Duration == 0 && s.Duration > 0 {
+			n.Duration = s.Duration
+		}
+	})
+	if s.Status == renderer.Paused && was.Status != renderer.Paused {
+		c.save()
+	}
+	return ""
+}
+
+// reached returns how far the device has really got.
+func (c *cast) reached(now time.Time) time.Duration {
+	if c.loaded.when.IsZero() {
+		return c.loaded.position
+	}
+	return c.loaded.position + now.Sub(c.loaded.when)
+}
+
+// stopped works out why the device has stopped.
+func (c *cast) stopped(now time.Time, length time.Duration) Reason {
+	l := &c.loaded
+	if l.given {
+		return ""
+	}
+	if s := c.snapshot(); s.Item.Duration > 0 {
+		length = s.Item.Duration
+	}
+	if l.seek != nil && now.Sub(l.seek.tried) < seekSettles {
+		return ""
+	}
+	reached := c.reached(now)
+	if !l.played {
+		waited := now.Sub(l.at)
+		if length > 0 && length < startGrace && waited > length {
+			reached = length // too short for us to have seen it playing
+		} else if waited < startGrace {
+			return ""
+		} else {
+			return c.unplayable()
+		}
+	}
+	margin := min(endMargin, length/3)
+	if l.paused || length <= 0 || reached < length-margin {
+		return Stopped // by someone at the device
+	}
+	c.keep(length)
+	l.played = false
+	err := c.skip(1, true)
+	switch {
+	case err == nil:
+		return ""
+	case c.ctx.Err() != nil:
+		return "" // loop will see why
+	case errors.Is(err, ErrNoNeighbour):
+	default:
+		c.m.Log.Info("couldn't carry on to the next item", "error", err)
+	}
+	return Finished
+}
+
+// unplayable deals with something that the device accepted but didn't play.
+func (c *cast) unplayable() Reason {
+	s := c.snapshot()
+	c.m.Log.Info("a device stopped without playing something", "device", s.Renderer.Name, "item", s.Item.ID)
+	if c.loaded.auto {
+		c.skips++
+		if c.skip(1, true) == nil {
+			return ""
+		}
+		return Finished
+	}
+	c.giveUp(fmt.Sprintf("%s couldn't play this.", s.Renderer.Name))
+	return ""
+}
+
+// tick does what depends only on the time.
+func (c *cast) tick() Reason {
+	now := time.Now()
+	s := c.snapshot()
+	if s.Status == renderer.Playing || s.Status == renderer.Paused {
+		c.quiet = now
+	}
+	if now.Sub(c.quiet) >= idleAfter {
+		return Idle
+	}
+	if s.Status == renderer.Loading && !c.loaded.played && s.Problem == "" && now.Sub(c.loaded.at) >= slowStart {
+		c.change(func(s *Session) { s.Problem = s.Renderer.Name + " is taking a long time to start." })
+	}
+	if s.Status == renderer.Playing && now.Sub(c.saved) >= saveEvery {
+		c.save()
+	}
+	return ""
+}
+
+// save keeps the user's progress, unless the device isn't where it should be.
+func (c *cast) save() {
+	if c.loaded.played && c.loaded.seek == nil {
+		c.keep(c.reached(time.Now()))
+	}
+}
+
+func (c *cast) keep(position time.Duration) {
+	s := c.snapshot()
+	c.saved = time.Now()
+	if !resumes(s.Item) {
+		return
+	}
+	// It matters most when we're stopping.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), shutdownTime)
+	defer cancel()
+	all, err := c.m.Store.Progress(ctx, s.UserID, []int64{s.Item.ID})
+	p := all[s.Item.ID].At(position, s.Duration)
+	if err == nil {
+		err = c.m.Store.SetProgress(ctx, s.UserID, s.Item.ID, p)
+	}
+	switch {
+	case errors.Is(err, store.ErrNotFound): // the item or the user has been removed
+	case err != nil:
+		c.m.Log.Error("can't save how far a user got", "error", err)
+	case c.m.Progress != nil:
+		c.m.Progress(s.UserID, s.Item.ID, p)
+	}
+}
+
+// finish tidies up after the session.
+func (c *cast) finish(why Reason) {
+	limit := goodbyeTime
+	if why == shutdown {
+		limit = shutdownTime
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), limit)
+	defer cancel()
+	c.save()
+	last := c.snapshot()
+	last.Position, last.At, last.Status = last.Now(), time.Now(), renderer.Stopped
+	c.change(func(s *Session) { *s = last })
+	last = c.snapshot()
+	// Leave the device alone if someone else is using it, or it has stopped by
+	// itself.
+	cause := context.Cause(c.ctx)
+	if why == Idle || (cause != nil && !errors.Is(cause, ErrReplaced)) {
+		if err := c.r.Stop(ctx); err != nil {
+			c.m.Log.Debug("a device didn't stop", "device", last.Renderer.Name, "error", err)
+		}
+	}
+	c.m.mu.Lock()
+	if c.m.casts[last.Renderer.ID] == c {
+		delete(c.m.casts, last.Renderer.ID)
+	}
+	c.m.mu.Unlock()
+	if why != failed {
+		c.m.Log.Info("no longer playing on a device", "device", last.Renderer.Name, "reason", why)
+		if c.m.Ended != nil {
+			c.m.Ended(last, why)
+		}
+	}
+	if c.m.Changed != nil {
+		c.m.Changed()
+	}
+}

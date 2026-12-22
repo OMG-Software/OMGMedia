@@ -1,5 +1,6 @@
 // Package upnp describes devices and services to control points, answers their
-// SOAP requests, and writes DIDL-Lite.
+// SOAP requests, and writes DIDL-Lite. It's also a control point's side of the
+// same: reading other devices' descriptions and controlling them.
 package upnp
 
 import (

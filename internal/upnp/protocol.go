@@ -2,7 +2,9 @@ package upnp
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // ProtocolInfo says how a file is sent and what's in it.
@@ -75,3 +77,77 @@ func (p ProtocolInfo) Features() string {
 }
 
 func (p ProtocolInfo) String() string { return "http-get:*:" + p.MIMEType + ":" + p.Features() }
+
+// Format is something that a device says it can play.
+type Format struct {
+	MIMEType string // in lower case; may be * or, say, audio/*
+	Profile  string // the DLNA media profile, or "" for any
+}
+
+// maxFormats is several times what the longest real lists hold.
+const maxFormats = 2000
+
+// ParseFormats reads the list that GetProtocolInfo returns. Devices are
+// careless about these, so whatever makes no sense is left out.
+func ParseFormats(list string) []Format {
+	var found []Format
+	seen := map[Format]bool{}
+	for entry := range strings.SplitSeq(list, ",") {
+		parts := strings.SplitN(strings.TrimSpace(entry), ":", 4)
+		if len(parts) < 3 || (parts[0] != "http-get" && parts[0] != "*") {
+			continue
+		}
+		mimeType, _, _ := strings.Cut(parts[2], ";") // such as audio/L16;rate=44100
+		f := Format{MIMEType: strings.ToLower(strings.TrimSpace(mimeType))}
+		if f.MIMEType != "*" && !strings.Contains(f.MIMEType, "/") {
+			continue
+		}
+		if len(parts) == 4 {
+			for parameter := range strings.SplitSeq(parts[3], ";") {
+				if name, ok := strings.CutPrefix(strings.TrimSpace(parameter), "DLNA.ORG_PN="); ok {
+					f.Profile = name
+				}
+			}
+		}
+		if seen[f] {
+			continue
+		}
+		if len(found) == maxFormats {
+			break
+		}
+		seen[f] = true
+		found = append(found, f)
+	}
+	return found
+}
+
+// Time writes a time to seek to, as H:MM:SS. Devices needn't accept
+// fractions.
+func Time(d time.Duration) string {
+	s := int64(max(d, 0).Seconds())
+	return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+}
+
+// ParseTime reads a length of time as devices write them: H:MM:SS, perhaps
+// with a fraction. It returns false for anything else, such as
+// NOT_IMPLEMENTED.
+func ParseTime(s string) (time.Duration, bool) {
+	s, fraction, _ := strings.Cut(strings.TrimSpace(s), ".")
+	parts := strings.Split(s, ":")
+	if len(parts) != 3 {
+		return 0, false
+	}
+	var total time.Duration
+	for i, unit := range []time.Duration{time.Hour, time.Minute, time.Second} {
+		n, err := strconv.ParseUint(parts[i], 10, 16)
+		if err != nil {
+			return 0, false
+		}
+		total += time.Duration(n) * unit
+	}
+	// The other way to write a fraction, F0/F1, is so rare that it's ignored.
+	if f, err := strconv.ParseFloat("0."+fraction, 64); err == nil {
+		total += time.Duration(f * float64(time.Second)).Round(time.Millisecond)
+	}
+	return total, true
+}

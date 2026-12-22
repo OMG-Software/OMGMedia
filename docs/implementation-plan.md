@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 to M4 are built, though M4 hasn't been tried on a real TV; M5 is next**. Last updated 2026-12-22.
+Status: **M0 to M5 are built, though neither M4 nor M5 has been tried on a real TV; M6 is next**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -35,7 +35,7 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 |---|---|---|---|---|
 | D1 | Go module path | `github.com/OMG-Software/OMGMedia` | Matches the sibling projects. Confirmed by the owner | Settled |
 | D2 | Web UI stack | React, TypeScript, Vite, embedded with `go:embed` | The player, queue and live cast state suit a client-side app; embedding keeps one binary. Accepted by the owner | Settled |
-| D3 | Target devices | **Open.** No physical devices named yet | Decides which workarounds matter. M4 was built and tested without any, so nothing depends on this yet | M5 exit |
+| D3 | Target devices | **Open.** No physical devices named yet | Decides which workarounds matter. M4 and M5 were built and tested without any, so nothing depends on this yet | M6 exit |
 | D4 | Changing files on disk | **Open.** Libraries are read-only unless write access is enabled for that library | Rename and delete bugs destroy user data | M8 |
 | D5 | Libraries visible over DLNA | Explicit choice when a library is created | DLNA has no login, so shared means visible to the whole LAN. Built this way in M4 | Settled |
 | D6 | Online metadata (film posters, album data) | **Open.** Not included; use embedded tags and local artwork | Sends library contents to third parties and needs API keys | After M8 |
@@ -43,7 +43,7 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D8 | Database | SQLite through `modernc.org/sqlite` | No separate service, no CGo, simple cross-compiling. FTS5 confirmed by a test | Settled |
 | D9 | Transcoder | External `ffmpeg` and `ffprobe` processes | A crash can't take the server down | Settled |
 | D10 | SSDP | Our own `internal/ssdp` | Needs a per-interface `LOCATION`, response jitter and injectable clocks and sockets | Settled |
-| D11 | Controller SOAP client | `github.com/huin/goupnp` `dcps/av1` | Generated clients for AVTransport, RenderingControl and ConnectionManager | Settled |
+| D11 | Controller SOAP client | Our own, in `internal/upnp`. Changed in M5 from `github.com/huin/goupnp` | M4 had already written most of the SOAP code. goupnp reads answers of any size, and has no time limits or checks on the addresses a device gives | Settled |
 | D12 | Eventing (GENA) | Our own `internal/gena`, server and client | No subscription support was found in goupnp's docs | Settled |
 | D13 | Config file | TOML, through `github.com/BurntSushi/toml` | Allows comments, reports line numbers, no further dependencies | Settled |
 | D14 | Migrations | Our own, numbered SQL files and `user_version` | About 60 lines; a library would add many dependencies | Settled |
@@ -53,6 +53,8 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D18 | Multicast sockets | `golang.org/x/net/ipv4` | One socket has to join the group on several interfaces and say which one a packet came in by. The standard library can't without code for each system | Settled |
 | D19 | DLNA when first installed | On, on every local network | It's the point of the program, and shows only libraries that someone chose to share. `dlna.enabled` turns it off | Settled |
 | D20 | DLNA object IDs | `l3` for a library, `l3-album` for a view of it, `c42` for a container, `i99` for an item | Something keeps one ID wherever it's listed, instead of one for each place it can be found | Settled |
+| D21 | Who may control a cast | Anyone who is logged in sees and controls every session, like a remote control on the table. Progress is saved for whoever started it | Everyone in the room is watching the same TV, and every user can already see every library | Settled |
+| D22 | Casting when `dlna.enabled` is off | Off too, and the buttons for it are hidden | Devices fetch from the DLNA listener, which is then closed. To cast without sharing, leave DLNA on and share no library | Settled |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -105,12 +107,15 @@ internal/subtitle/    discovery, extraction, conversion
 internal/stream/      media handlers used by both listeners
 internal/lan/         network interfaces, and which addresses are local
 internal/ssdp/        discovery: advertise, respond, search
-internal/upnp/        device description, SOAP server, DIDL-Lite
+internal/upnp/        device descriptions, SOAP server and client, DIDL-Lite
 internal/gena/        event publisher and subscriber
 internal/mediaserver/ ContentDirectory, ConnectionManager, MS registrar
 internal/renderer/    Renderer interface, registry
 internal/renderer/dlna/  AVTransport and RenderingControl
 internal/renderer/cast/  Chromecast
+internal/renderer/renderertest/  the tests that every Renderer must pass
+internal/fakerenderer/   a pretend TV for tests, and faketv/, which runs it as a program
+internal/testnet/     a network in memory, for tests with a fake clock
 internal/session/     cast sessions, queue, handoff
 internal/device/      device matching and workarounds
 internal/testmedia/   generates the media samples (make samples)
@@ -161,6 +166,8 @@ type Renderer interface {
 }
 ```
 
+`State` repeats the ID given to `Load`, so news about the last film isn't taken for news about this one. An error is a `RefusedError` if the device said no; any other means that it couldn't be asked.
+
 ### 3.5 Data model
 
 | Table | Purpose |
@@ -192,7 +199,7 @@ All under `/api/v1`, on the web listener.
 | Browse | `GET /libraries/{id}/items`, `GET /libraries/{id}/containers?kind=`, `GET /containers/{id}`, `GET /containers/{id}/children`, `GET /containers/{id}/artwork`, `GET /items/{id}`, `GET /items/{id}/artwork`, `GET /search` |
 | Manage | `PATCH /items/{id}`, `POST /items/{id}/move`, `DELETE /items/{id}`, `/uploads`, `/trash`, `/playlists` |
 | Play | `POST /items/{id}/playback` (browser sends capabilities, gets a decision and URL), `GET /items/{id}/stream`, `PUT /items/{id}/progress` |
-| Cast | `GET /renderers`, `/cast/sessions`, `POST /cast/sessions/{id}/commands` |
+| Cast | `GET /renderers`, `GET /cast/sessions`, `POST /cast/sessions`, `GET /cast/sessions/{id}`, `POST /cast/sessions/{id}/commands` |
 | Live | `GET /events` (SSE: scans, renderers, cast state, transcodes) |
 | Admin | `/devices`, `/transcodes`, `/settings`, `GET /healthz` |
 
@@ -321,7 +328,6 @@ Notes:
 - Thumbnails need JPEG versions in DLNA sizes.
 - Every file is listed and sent as it is, whatever the device can play. `playback.Decide` has no part in this until M6.
 - An answer holds at most 5,000 objects, even if everything was asked for. `TotalMatches` tells the device to ask for more.
-- `internal/gena` has only the publisher so far, and `internal/ssdp` only advertises. The subscriber and the search come with M5.
 
 **Exit check:** browse, play and seek from VLC, Kodi and at least one real TV. Capture the traffic into `testdata/`. *Only partly done, on 2026-12-22, with generated samples in a private network.*
 
@@ -340,7 +346,7 @@ Known limits:
 - Devices are told that something changed, but not which folder.
 - An album or artist with no picture still lists one, which answers 404.
 
-### M5: Play to
+### M5: Play to (built)
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
@@ -361,8 +367,25 @@ Notes:
 - Find the local address with a UDP `net.Dial` to the renderer, which sends no packet. Never use `localhost` or the browser's `Host` header.
 - Signed URLs must outlast long pauses: renew validity while a session is active.
 - If another app takes over the TV, end our session. Don't fight for control.
+- With DLNA on, the server searches for renderers when it starts and every two minutes.
+- A queue is a list's API path and an index, read 100 entries at a time. Another kind of list, such as a playlist or a shuffled one, goes in `listAt` in `internal/session`.
+- Songs always carry on to the next. A film only does so within its series. Whatever the device can't play is skipped, with a message.
+- Casting uses `/cast/<token>/` on the DLNA listener, for libraries that aren't shared too. A token lasts for the item's length and an hour more, or as long as its session.
+- What a device can play comes only from `GetProtocolInfo`, which seldom gives sizes, bit depths or HDR. A device may still turn down something we thought it could play.
 
-**Exit check:** start a film in the browser, move it to a TV, pause with the TV remote, see that in the browser, and move it back.
+**Exit check:** start a film in the browser, move it to a TV, pause with the TV remote, see that in the browser, and move it back. *Passed on 2026-12-22 with a pretend TV only, as an automated browser test.* No real device has been tried.
+
+- The browser tests use the real server and the pretend TV in `internal/fakerenderer`. They also cover two browsers controlling one TV, an album that plays on with every browser closed, and TVs that come, go and refuse.
+- Rygel 46, a renderer that isn't ours, was found, played, paused, moved, turned down, muted and stopped in a private network, with its picture and sound thrown away. A short film played to its end and was marked as watched. Its answers are in `internal/renderer/dlna/testdata/rygel/`, and a test replays them.
+- **Not tested:** any TV or speaker, Wi-Fi, a computer with several networks, and real Safari or a real phone as the remote control. Do these before relying on it, and fill in section 6.
+
+Known limits:
+
+- Photos can't be cast yet.
+- A device that can't play a format gets a reason instead of the film until M6.
+- Sessions end when the server stops. The position is saved.
+- After a session ends, its address keeps working until the token expires.
+- Films are sent without subtitles until M7.
 
 ### M6: Remuxing and transcoding
 
@@ -481,8 +504,8 @@ Fill in with observed results only. Never infer a pass from a spec sheet.
 
 | Risk | Effect | Response |
 |---|---|---|
-| Devices depart from the standard | Works in VLC, fails on a TV | Test on a real TV before M5 is done, as M4 had none; keep captures; profiles as data |
-| No target devices named | Profiles built on guesswork | Settle D3 before leaving M5 |
+| Devices depart from the standard | Works in VLC, fails on a TV | Test on a real TV before M6 is done, as M4 and M5 had none; keep captures; profiles as data |
+| No target devices named | Profiles built on guesswork | Settle D3 before leaving M6 |
 | Multicast blocked by VLANs, guest Wi-Fi, containers or firewalls | Server is invisible | Startup diagnostics, host networking docs, adding a renderer by address |
 | Transcoding overloads the machine | Stuttering for everyone | Job limits, hardware encoding, prefer remuxing |
 | File operations lose data | Unrecoverable | Read-only by default, trash, `os.Root`, fault-injection tests |
@@ -494,7 +517,7 @@ Fill in with observed results only. Never infer a pass from a spec sheet.
 Checked on 2026-12-22:
 
 - [ContentDirectory:1 specification](https://openconnectivity.org/wp-content/uploads/2015/11/UPnP-av-ContentDirectory-v1-Service.pdf) (read for M4, along with ConnectionManager:1 and the UPnP Device Architecture 1.0)
-- [goupnp av1 package](https://pkg.go.dev/github.com/huin/goupnp/dcps/av1), v1.3.1
+- [goupnp av1 package](https://pkg.go.dev/github.com/huin/goupnp/dcps/av1), v1.3.1 (not used; see D11)
 - [anacrolix/dms](https://github.com/anacrolix/dms), v1.9.1
 - [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), v1.64.0
 - [async-upnp-client DLNA constants](https://github.com/StevenLooman/async_upnp_client/blob/development/async_upnp_client/profiles/dlna.py), for flag and seek bits

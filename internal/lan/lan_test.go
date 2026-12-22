@@ -61,3 +61,15 @@ func TestAnnounceable(t *testing.T) {
 		}
 	}
 }
+
+func TestAddrFor(t *testing.T) {
+	loopback := netip.MustParseAddr("127.0.0.1")
+	for _, device := range []string{"127.0.0.1", "127.0.0.9", "::ffff:127.0.0.1"} {
+		if got, err := AddrFor(netip.MustParseAddr(device)); err != nil || got != loopback {
+			t.Errorf("%s reaches us at %s, %v", device, got, err)
+		}
+	}
+	if _, err := AddrFor(netip.MustParseAddr("::1")); err == nil {
+		t.Error("DLNA doesn't use IPv6")
+	}
+}

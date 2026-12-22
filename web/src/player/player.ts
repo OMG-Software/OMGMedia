@@ -101,7 +101,8 @@ export class Player {
 
   current = () => this.state;
 
-  async play(item: Item, queue?: Queue, fromStart = false) {
+  /** Plays an item. Without a time to start at, it resumes. */
+  async play(item: Item, queue?: Queue, start?: number) {
     const attempt = ++this.attempt;
     this.unload();
     this.set({ item, queue, neighbours: {}, problems: [], loading: true, time: 0, duration: item.duration ?? 0 });
@@ -119,7 +120,7 @@ export class Player {
         this.set({ loading: false, problems: decision.reasons });
         return;
       }
-      this.startAt = fromStart ? 0 : resumePosition({ ...item, progress: { position: decision.position, completed: false } });
+      this.startAt = start ?? resumePosition({ ...item, progress: { position: decision.position, completed: false } });
       this.media.src = decision.url;
       await this.media.play();
     } catch (error) {
@@ -137,6 +138,22 @@ export class Player {
     this.unload();
     this.set({ item: undefined, queue: undefined, neighbours: {}, problems: [], loading: false, time: 0, duration: 0 });
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
+  }
+
+  /**
+   * Passes what's playing on to somewhere else, such as a TV. Here it only
+   * stops, and carries on if that fails. Call close if it works.
+   */
+  async handOver(to: (position?: number) => Promise<unknown>) {
+    const { attempt, started } = this;
+    const playing = started && !this.media.paused;
+    this.media.pause();
+    try {
+      await to(started ? this.media.currentTime : undefined);
+    } catch (error) {
+      if (playing && attempt === this.attempt) this.toggle();
+      throw error;
+    }
   }
 
   toggle() {

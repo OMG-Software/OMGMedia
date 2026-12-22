@@ -1,4 +1,5 @@
-// Package gena tells devices when something changes, using UPnP's events.
+// Package gena tells devices when something changes, and hears when something
+// changes on them, using UPnP's events.
 package gena
 
 import (
@@ -8,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -46,6 +46,8 @@ type Publisher struct {
 	// State returns every variable that sends events, for new subscribers.
 	State func(context.Context) ([]Variable, error)
 	Log   *slog.Logger
+	// HTTP sends the events. It may be nil.
+	HTTP *http.Client
 
 	send func(ctx context.Context, to *url.URL, header http.Header, body []byte) (status int, err error) // nil for HTTP
 
@@ -325,7 +327,7 @@ func next(key uint32) uint32 {
 func (p *Publisher) deliver(ctx context.Context, s *subscription, key uint32, variables []Variable) bool {
 	send := p.send
 	if send == nil {
-		send = notify
+		send = p.notify
 	}
 	header := http.Header{ // devices may care about the case
 		"CONTENT-TYPE": {`text/xml; charset="utf-8"`}, "NT": {"upnp:event"}, "NTS": {"upnp:propchange"},
@@ -362,24 +364,16 @@ func propertySet(variables []Variable) []byte {
 	return b.Bytes()
 }
 
-// client sends events. It uses no proxy, follows no redirects, and so only
-// ever talks to the address it was given.
-var client = &http.Client{
-	Timeout:       sendTimeout,
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	Transport: &http.Transport{
-		DialContext:            (&net.Dialer{Timeout: sendTimeout}).DialContext,
-		DisableKeepAlives:      true,
-		MaxResponseHeaderBytes: 16 << 10,
-	},
-}
-
-func notify(ctx context.Context, to *url.URL, header http.Header, body []byte) (int, error) {
+func (p *Publisher) notify(ctx context.Context, to *url.URL, header http.Header, body []byte) (int, error) {
 	r, err := http.NewRequestWithContext(ctx, "NOTIFY", to.String(), bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}
 	r.Header = header.Clone()
+	client := p.HTTP
+	if client == nil {
+		client = upnp.NewHTTPClient(nil)
+	}
 	resp, err := client.Do(r)
 	if err != nil {
 		// The full address may hold something private.

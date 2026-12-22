@@ -2,7 +2,7 @@
 
 A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs.
 
-**Status: M0 (foundations), M1 (library), M2 (API and streaming), M3 (web UI) and M4 (DLNA server) are built.** You can set up the server, browse libraries, play files the browser supports, and find and play shared libraries from DLNA software. No real TV has been tried. The next step is M5 (Play to) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
+**Status: M0 (foundations), M1 (library), M2 (API and streaming), M3 (web UI), M4 (DLNA server) and M5 (Play to) are built.** You can set up the server, browse libraries, play files the browser supports, find and play shared libraries from DLNA software, and send films and music to renderers. No real TV has been tried. The next step is M6 (transcoding) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
 
 ## Before you start work
 
@@ -55,7 +55,8 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - **One decision point.** Only `playback.Decide` chooses between direct play, remux and transcode. It does no I/O. Don't add format checks elsewhere.
 - **Workarounds are data.** Device-specific behaviour goes in a device profile, never `if samsung` in a handler.
 - **Protocol stays at the edge.** Sessions and the API use the `renderer.Renderer` interface and never see SOAP or DIDL-Lite.
-- **The server owns cast sessions and queues.** They must continue when every browser is closed.
+- **The server owns cast sessions and queues.** They must continue when every browser is closed. Every user sees and controls every session (D21).
+- **`internal/mediaserver` never gets the full store.** It reads shared libraries through `store.Shared`. Cast files come from `Config.Cast`, which needs a valid token.
 - **Object IDs are database keys, never paths.** TVs cache them, so they survive renames, rescans and restarts. Never change what a DLNA object ID means; `objectID` in `internal/mediaserver` lists them. The device UUID is persistent too.
 - **User metadata edits live in `metadata_overrides`.** A scan must never overwrite them.
 
@@ -68,7 +69,9 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - Never place user filenames in an ffmpeg filter string. Link to a generated name in a temp directory instead.
 - Treat everything from the network as hostile, LAN included: SSDP packets, `LOCATION` URLs, SOAP bodies, device descriptions, event callbacks. Cap sizes, set timeouts, and only contact LAN addresses.
 - Accept a GENA callback only if it points back to the subscriber's own LAN address (CallStranger, CVE-2020-12695).
-- Media URLs for casting are signed and expire. Never log the full URL.
+- Media URLs for casting are signed and expire. Never log the full URL: a new secret in a path on the DLNA listener must go through `loggable`.
+- Contact renderers only through the client in `internal/upnp`. It keeps to the device's own LAN address and limits size and time.
+- Never search for, or send commands to, real devices from tests or experiments. Listening on `127.0.0.1` keeps discovery on this machine; `unshare -rn` gives a private network.
 - Read items for users through the `visible_items` view, which leaves out missing and unreadable files.
 - The DLNA listener answers only local addresses, and only a `Host` that is an IP address or our own name. The second stops websites from reaching it through a visitor's browser.
 - Libraries with `dlna_visible` off must not appear in `Browse`, `Search`, artwork or direct URLs on the DLNA listener.
@@ -158,6 +161,7 @@ Answer `406` to a transfer mode that doesn't suit the file, and to `TimeSeekRang
 - SQLite allows one writer. Keep write transactions short, and never hold one while running ffprobe.
 - File names on Linux needn't be valid UTF-8, and `io/fs` rejects those that aren't. Use `os` functions for library paths, and `printable` before showing a name.
 - `fsnotify` isn't recursive and often misses changes on network mounts.
+- `http.Transport` keeps connecting after the request that wanted it is cancelled. Give the dialler its own time limit.
 - `ffmpeg -encoders` lists what was compiled in, not what the hardware can do. Run a test encode.
 
 ## Testing
@@ -165,7 +169,9 @@ Answer `406` to a transfer mode that doesn't suit the file, and to `TimeSeekRang
 - Every bug found on a device gets a regression test built from its captured request.
 - Browser tests are in `web/e2e`, each with its own server and generated media. They also check accessibility, so call `checkAccessibility` on new screens.
 - Use `testing/synctest` for timers and expiry. No `time.Sleep` in tests.
-- Every `Renderer` implementation runs the shared contract tests.
+- Every `Renderer` implementation runs the shared contract tests in `internal/renderer/renderertest`.
+- `internal/fakerenderer` is a pretend TV that can be slow, silent, stubborn or gone. Browser tests run it as a program, `faketv`; it must never be part of `omgmedia`.
+- Real sockets don't work in a `synctest` bubble, as waiting on one stops the fake clock. Use `internal/testnet`.
 - Passing in VLC doesn't prove a TV works. Only record results in the plan's compatibility table after testing on that device, and say clearly what wasn't tested.
 
 ## Code conventions
@@ -179,6 +185,7 @@ Answer `406` to a transfer mode that doesn't suit the file, and to `TimeSeekRang
 - Wrap errors with `%w` and useful context. Log with `log/slog`, once, where the error is handled.
 - Migrations are `internal/store/migrations/NNNN_name.sql`, numbered without gaps, and only go forward. Never edit one that has been released.
 - The web UI is in `web/`: React, TypeScript, Vite and plain CSS. Server data lives in the query cache (`data.ts`) and live events keep it fresh (`live.ts`). The player (`player/player.ts`) is outside React.
+- An answer and a live event can arrive in either order. Casts carry a `revision`, and the web UI keeps the newer.
 - Lists can be huge, so refer to them by API path and index, as `Queue` does, and never load a whole one.
 - The web UI must work over plain HTTP on a LAN address, which browsers don't treat as secure: no service workers, `crypto.randomUUID` or clipboard. The content policy also forbids inline scripts, styles and `data:` addresses.
 - Describe the product as "DLNA-compatible", never "DLNA certified".

@@ -338,9 +338,9 @@ func homeOf(c store.SharedContainer) string {
 // classes gives the UPnP class of each kind of item and container. Those with
 // no class of their own are folders, which every device understands.
 var classes = map[string]string{
-	string(media.Video): "object.item.videoItem",
-	string(media.Audio): "object.item.audioItem.musicTrack",
-	string(media.Photo): "object.item.imageItem.photo",
+	string(media.Video): upnp.Class(media.Video),
+	string(media.Audio): upnp.Class(media.Audio),
+	string(media.Photo): upnp.Class(media.Photo),
 
 	string(store.Folder): upnp.StorageFolder,
 	string(store.Artist): "object.container.person.musicArtist",

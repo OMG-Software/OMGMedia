@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 /** A box over the page. The browser keeps the keyboard inside it. */
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -9,7 +10,8 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
     element?.showModal();
     return () => element?.close();
   }, []);
-  return (
+  // In the body it has the page's colours, whatever it was opened from.
+  return createPortal(
     <dialog
       ref={dialog}
       aria-labelledby={id}
@@ -20,6 +22,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
     >
       <h2 id={id}>{title}</h2>
       {children}
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }

@@ -1,0 +1,67 @@
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Cast as CastIcon, Tv } from 'lucide-react';
+import { useState } from 'react';
+import { Dialog } from '../parts/Dialog';
+import { castsQuery, renderersQuery } from './cast';
+
+interface Props {
+  /** Starts playing on the device with this ID. */
+  start: (rendererID: string) => Promise<unknown>;
+  /** Shows words beside the icon. */
+  text?: string;
+}
+
+/** Offers the devices that something can be played on. */
+export function CastButton({ start, text }: Props) {
+  const available = useQuery(renderersQuery).data?.available ?? false;
+  const [open, setOpen] = useState(false);
+  if (!available) return null;
+  return (
+    <>
+      <button type="button" className={text ? undefined : 'icon'} onClick={() => setOpen(true)} aria-label={text ? undefined : 'Play on a device'}>
+        <CastIcon aria-hidden /> {text}
+      </button>
+      {open && <Devices start={start} close={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function Devices({ start, close }: { start: Props['start']; close: () => void }) {
+  const renderers = useQuery(renderersQuery).data?.renderers ?? [];
+  const casts = useQuery(castsQuery).data ?? [];
+  const play = useMutation({ mutationFn: start, onSuccess: close });
+  return (
+    <Dialog title="Play on a device" onClose={close}>
+      <div className="devices" aria-live="polite">
+        {renderers.length === 0 && (
+          <p>
+            Looking for TVs and speakers. They need to be switched on, and on the same network as the server.
+          </p>
+        )}
+        <ul>
+          {renderers.map((renderer) => {
+            const busy = casts.find((c) => c.renderer.id === renderer.id);
+            const starting = play.isPending && play.variables === renderer.id;
+            return (
+              <li key={renderer.id}>
+                <button type="button" disabled={play.isPending} onClick={() => play.mutate(renderer.id)}>
+                  <Tv aria-hidden />
+                  <span className="row-text">
+                    <span className="card-title">{renderer.name}</span>
+                    <span className="card-subtitle">{starting ? 'Starting…' : busy ? `Playing “${busy.item.title}”` : renderer.model}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      {play.error && <p role="alert">{play.error.message}</p>}
+      <div className="actions end">
+        <button type="button" onClick={close}>
+          Cancel
+        </button>
+      </div>
+    </Dialog>
+  );
+}

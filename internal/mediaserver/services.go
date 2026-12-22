@@ -86,8 +86,8 @@ var formats = sync.OnceValue(func() string {
 	for _, t := range media.MIMETypes() {
 		all = append(all, "http-get:*:"+t+":*")
 	}
-	for _, p := range profiles {
-		all = append(all, "http-get:*:"+p.mimeType+":DLNA.ORG_PN="+p.name)
+	for _, p := range upnp.Profiles {
+		all = append(all, "http-get:*:"+p.MIMEType+":DLNA.ORG_PN="+p.Name)
 	}
 	return strings.Join(all, ",")
 })

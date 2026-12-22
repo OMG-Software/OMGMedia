@@ -17,6 +17,10 @@ type Media struct {
 	Info      *media.Info
 }
 
+// Any stands for every container, codec or picture format. It's for devices
+// that don't say which they can play, where all we can do is try.
+const Any = "*"
+
 // Capabilities say what a device can play. The JSON form is what browsers
 // send.
 type Capabilities struct {
@@ -96,14 +100,14 @@ func Decide(m Media, caps Capabilities) Decision {
 // direct returns the reasons that m can't be played as it is.
 func direct(m Media, caps Capabilities) []string {
 	if m.Kind == media.Photo {
-		if !slices.Contains(caps.Photos, m.Container) {
+		if !allows(caps.Photos, m.Container) {
 			return []string{fmt.Sprintf("%s pictures aren't supported", strings.ToUpper(m.Container))}
 		}
 		return nil
 	}
 
 	var reasons []string
-	i := slices.IndexFunc(caps.Containers, func(c ContainerSupport) bool { return c.Name == m.Container })
+	i := slices.IndexFunc(caps.Containers, func(c ContainerSupport) bool { return c.Name == m.Container || c.Name == Any })
 	if i < 0 {
 		reasons = append(reasons, fmt.Sprintf("%s files aren't supported", strings.ToUpper(m.Container)))
 	}
@@ -115,7 +119,7 @@ func direct(m Media, caps Capabilities) []string {
 			if t == media.AudioStream {
 				list = c.Audio
 			}
-			if (i < 0 || i == j) && slices.Contains(list, codec) {
+			if (i < 0 || i == j) && allows(list, codec) {
 				return true
 			}
 		}
@@ -139,6 +143,10 @@ func direct(m Media, caps Capabilities) []string {
 		}
 	}
 	return reasons
+}
+
+func allows(list []string, name string) bool {
+	return slices.Contains(list, name) || slices.Contains(list, Any)
 }
 
 func videoReasons(v media.Stream, caps Capabilities) []string {

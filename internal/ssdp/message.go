@@ -22,6 +22,8 @@ const (
 
 	// maxMessage is more than any sensible message needs.
 	maxMessage = 2048
+	// searchWait is how many seconds devices have to answer our searches.
+	searchWait = 2
 	// maxWait limits how long a search can ask us to wait before answering.
 	maxWait = 5 * time.Second
 )
@@ -64,6 +66,85 @@ func byebye(t target) []byte {
 func found(t target, location, product string, now time.Time) []byte {
 	return message("HTTP/1.1 200 OK", "CACHE-CONTROL", cacheControl(), "DATE", now.UTC().Format(http.TimeFormat), "EXT", "",
 		"LOCATION", location, "SERVER", product, "ST", t.kind, "USN", t.usn)
+}
+
+// Announcement is news of a device. It could have been sent by anyone, so
+// nothing in it is certain but From, and even that can be forged.
+type Announcement struct {
+	Type     string // one of the types being watched, though maybe of a later version
+	ID       string // the device's UUID, which some fill with other text
+	Location string // where it describes itself
+	Gone     bool   // it has said goodbye, and Location is empty
+	From     netip.Addr
+}
+
+const maxID = 128 // characters
+
+func searchMessage(target string) []byte {
+	return message("M-SEARCH * HTTP/1.1", "HOST", group.String(), "MAN", `"ssdp:discover"`, "MX", strconv.Itoa(searchWait), "ST", target)
+}
+
+var errNotAnnouncement = errors.New("not an announcement")
+
+// parseAnnouncement reads a packet from the network, which could hold
+// anything: news that a device sends to everyone, or its answer to a search.
+func parseAnnouncement(data []byte) (Announcement, error) {
+	if len(data) >= maxMessage {
+		return Announcement{}, errNotAnnouncement
+	}
+	// Some devices leave off the blank line at the end.
+	r := bufio.NewReader(bytes.NewReader(append(bytes.Clone(data), "\r\n\r\n"...)))
+	var h http.Header
+	var a Announcement
+	switch {
+	case bytes.HasPrefix(data, []byte("NOTIFY ")):
+		request, err := http.ReadRequest(r)
+		if err != nil {
+			return Announcement{}, err
+		}
+		h = request.Header
+		a.Type = h.Get("Nt")
+		switch h.Get("Nts") {
+		case "ssdp:alive":
+		case "ssdp:byebye":
+			a.Gone = true
+		default:
+			return Announcement{}, errNotAnnouncement
+		}
+	case bytes.HasPrefix(data, []byte("HTTP/1.")):
+		response, err := http.ReadResponse(r, nil)
+		if err != nil {
+			return Announcement{}, err
+		}
+		if response.StatusCode != http.StatusOK {
+			return Announcement{}, errNotAnnouncement
+		}
+		h = response.Header
+		a.Type = h.Get("St")
+	default:
+		return Announcement{}, errNotAnnouncement
+	}
+	id, _, _ := strings.Cut(h.Get("Usn"), "::")
+	id, ok := strings.CutPrefix(id, "uuid:")
+	if !ok || id == "" || len(id) > maxID {
+		return Announcement{}, fmt.Errorf("bad USN %q", h.Get("Usn"))
+	}
+	a.ID = id
+	if !a.Gone {
+		if a.Location = h.Get("Location"); a.Location == "" {
+			return Announcement{}, errors.New("no LOCATION")
+		}
+	}
+	return a, nil
+}
+
+// unversioned takes the version off a type. Later versions of a device can do
+// everything that earlier ones can.
+func unversioned(kind string) string {
+	if i := strings.LastIndexByte(kind, ':'); i >= 0 {
+		return kind[:i]
+	}
+	return kind
 }
 
 // search is a request for devices to make themselves known.

@@ -1,6 +1,9 @@
 package upnp
 
-import "net/http"
+import (
+	"net/http"
+	"strconv"
+)
 
 // Service is something a device offers. Its description, and the checks on
 // what's sent to it, both come from its actions and variables.
@@ -36,6 +39,7 @@ type Variable struct {
 	Name    string
 	Type    string // string, i4, ui4, uri, int or bin.base64
 	Allowed []string
+	Maximum int  // of a number; 0 if there's no limit
 	Events  bool // subscribers are told when it changes
 }
 
@@ -95,6 +99,12 @@ func (s *Service) description() string {
 				w.text("allowedValue", a)
 			}
 			w.close("allowedValueList")
+		}
+		if v.Maximum > 0 {
+			w.open("allowedValueRange")
+			w.text("minimum", "0")
+			w.text("maximum", strconv.Itoa(v.Maximum))
+			w.close("allowedValueRange")
 		}
 		w.close("stateVariable")
 	}

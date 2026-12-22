@@ -119,3 +119,26 @@ func TestDefaultTrackDecides(t *testing.T) {
 		t.Errorf("got %+v", d)
 	}
 }
+
+func TestAny(t *testing.T) {
+	film := Media{media.Video, "avi", &media.Info{Streams: []media.Stream{
+		{Type: media.VideoStream, Codec: "mpeg4"}, {Type: media.AudioStream, Codec: "dts", Channels: 6},
+	}}}
+	for name, tt := range map[string]struct {
+		m    Media
+		caps Capabilities
+		want Method
+	}{
+		"everything":      {film, Capabilities{Containers: []ContainerSupport{{Any, []string{Any}, []string{Any}}}}, Direct},
+		"one container":   {film, Capabilities{Containers: []ContainerSupport{{"avi", []string{Any}, []string{Any}}}}, Direct},
+		"another":         {film, Capabilities{Containers: []ContainerSupport{{"mp4", []string{Any}, []string{Any}}}}, None},
+		"not the sound":   {film, Capabilities{Containers: []ContainerSupport{{"avi", []string{Any}, []string{"mp3"}}}}, None},
+		"up to a limit":   {film, Capabilities{Containers: []ContainerSupport{{Any, []string{Any}, []string{Any}}}, Audio: map[string]AudioLimits{"dts": {2}}}, None},
+		"any picture":     {Media{media.Photo, "tiff", &media.Info{}}, Capabilities{Photos: []string{Any}}, Direct},
+		"not any picture": {Media{media.Photo, "tiff", &media.Info{}}, Capabilities{Photos: []string{"jpeg"}}, None},
+	} {
+		if d := Decide(tt.m, tt.caps); d.Method != tt.want {
+			t.Errorf("%s: %+v", name, d)
+		}
+	}
+}

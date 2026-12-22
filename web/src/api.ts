@@ -100,6 +100,41 @@ export interface Scan {
   unavailable: boolean;
 }
 
+/** A device that things can be played on, such as a TV. */
+export interface Renderer {
+  id: string;
+  name: string;
+  model?: string;
+  kind: string;
+}
+
+export interface Renderers {
+  available: boolean; // false if it's turned off
+  renderers: Renderer[];
+}
+
+/** Something playing on a device. */
+export interface Cast {
+  id: string;
+  user: string; // who started it
+  renderer: Renderer;
+  item: Item;
+  queue?: { path: string; index: number };
+  previous: boolean; // whether there is one
+  next: boolean;
+  status: 'loading' | 'playing' | 'paused' | 'stopped';
+  position: number; // seconds, when it was sent
+  duration: number; // or 0 if it isn't known
+  volume: number | null; // percent, or null if it can't be changed
+  muted: boolean;
+  problem?: string;
+  revision: number; // goes up with every change
+}
+
+export interface CastEnd extends Cast {
+  reason: 'stopped' | 'finished' | 'taken_over' | 'lost' | 'replaced' | 'idle' | 'shutdown';
+}
+
 export interface Folders {
   path: string;
   parent?: string;

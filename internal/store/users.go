@@ -167,13 +167,26 @@ type Progress struct {
 	Completed bool          // played to the end at least once since last reset
 }
 
+// finished is how much of an item counts as all of it, allowing for credits.
+const finished = 0.95
+
+// At returns the progress after playing to a position in an item of some
+// length, which may be 0 if it isn't known.
+func (p Progress) At(position, length time.Duration) Progress {
+	if length > 0 && position.Seconds() >= length.Seconds()*finished {
+		return Progress{Completed: true}
+	}
+	p.Position = position.Round(time.Millisecond)
+	return p
+}
+
 // SetProgress saves a user's progress. It fails with ErrNotFound if there is
-// no such item.
+// no such item or user.
 func (s *Store) SetProgress(ctx context.Context, userID, itemID int64, p Progress) error {
 	result, err := s.db.ExecContext(ctx, `INSERT INTO watch_state (user_id, item_id, position_ms, completed, updated_at)
-		SELECT ?, id, ?, ?, ? FROM items WHERE id = ?
+		SELECT u.id, i.id, ?, ?, ? FROM users u, items i WHERE u.id = ? AND i.id = ?
 		ON CONFLICT DO UPDATE SET position_ms = excluded.position_ms, completed = excluded.completed, updated_at = excluded.updated_at`,
-		userID, p.Position.Milliseconds(), p.Completed, time.Now().Unix(), itemID)
+		p.Position.Milliseconds(), p.Completed, time.Now().Unix(), userID, itemID)
 	if err != nil {
 		return err
 	}

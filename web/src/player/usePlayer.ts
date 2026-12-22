@@ -27,13 +27,13 @@ export function pageState(location: Location): PageState {
   return (location.state as PageState | null) ?? {};
 }
 
-/** Returns a function that plays an item, or shows a photo. */
+/** Returns a function that plays an item, or shows a photo. Without a time to start at, it resumes. */
 export function useOpen() {
   const navigate = useNavigate();
   const location = useLocation();
   return useCallback(
-    (item: Item, queue?: Queue, fromStart = false) => {
-      if (item.kind !== 'photo') void player.play(item, queue, fromStart);
+    (item: Item, queue?: Queue, start?: number) => {
+      if (item.kind !== 'photo') void player.play(item, queue, start);
       if (item.kind === 'audio') return;
       const cover = item.kind === 'photo' ? { photo: item, queue } : ('video' as const);
       void navigate(location, {

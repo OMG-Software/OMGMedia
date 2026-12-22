@@ -4,7 +4,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -47,7 +46,7 @@ func (s *Service) control(log *slog.Logger) http.HandlerFunc {
 		// A test's recorder has no deadlines. A real connection does.
 		limits := http.NewResponseController(w)
 		_ = limits.SetReadDeadline(time.Now().Add(receiveTimeout))
-		c, err := parseCall(http.MaxBytesReader(w, r.Body, maxRequest))
+		c, err := parseCall(xml.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequest)))
 		_ = limits.SetReadDeadline(time.Time{}) // or it would look as if the device had gone
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 			http.Error(w, "too large", http.StatusRequestEntityTooLarge)
@@ -161,11 +160,10 @@ type call struct {
 	arguments map[string]string
 }
 
-// parseCall reads a SOAP request, which could hold anything. It ignores
-// elements it doesn't know and which prefixes are used.
-func parseCall(r io.Reader) (call, error) {
+// parseCall reads a SOAP request, or the answer to one, which could hold
+// anything. It ignores elements it doesn't know and which prefixes are used.
+func parseCall(d *xml.Decoder) (call, error) {
 	c := call{arguments: map[string]string{}}
-	d := xml.NewDecoder(r)
 	const envelope, body, action, argument = 1, 2, 3, 4 // how deep each element is
 	depth := 0
 	inBody, done := false, false

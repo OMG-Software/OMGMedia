@@ -1,12 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
-import { Search, Settings } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Search, Settings, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, ScrollRestoration, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { CastBars } from '../cast/CastBar';
+import { setNotice, useNotice } from '../cast/notice';
 import { librariesQuery } from '../data';
 import { useLiveUpdates } from '../live';
 import { PhotoView } from '../player/PhotoView';
 import { player } from '../player/player';
-import { PlayerView } from '../player/PlayerView';
+import { FilmView, MusicBar } from '../player/PlayerView';
 import { pageState } from '../player/usePlayer';
 
 const searchDelay = 250;
@@ -44,11 +46,45 @@ export function Shell() {
         <main id="content" tabIndex={-1}>
           <Outlet />
         </main>
+        <Bars />
       </div>
-      <PlayerView />
+      <FilmView />
       <PhotoView />
       <ScrollRestoration />
     </>
+  );
+}
+
+/** What's playing, here and on other devices, along the bottom of the page. */
+function Bars() {
+  const box = useRef<HTMLDivElement>(null);
+  const notice = useNotice();
+  // Leave room for them below the page, however many there are.
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => document.body.style.setProperty('--bar', `${element.offsetHeight}px`));
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      document.body.style.removeProperty('--bar');
+    };
+  }, []);
+  return (
+    <div className="bars" ref={box}>
+      <div role="status">
+        {notice && (
+          <p className="notice">
+            {notice}
+            <button type="button" className="icon" onClick={() => setNotice('')} aria-label="Dismiss">
+              <X aria-hidden />
+            </button>
+          </p>
+        )}
+      </div>
+      <CastBars />
+      <MusicBar />
+    </div>
   );
 }
 

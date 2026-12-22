@@ -208,19 +208,25 @@ type itemJSON struct {
 	Progress    *progressJSON `json:"progress,omitempty"`
 }
 
+// toItem converts an item, leaving out any progress.
+func toItem(i store.Item) itemJSON {
+	out := itemJSON{
+		ID: i.ID, LibraryID: i.LibraryID, Kind: i.Kind, Title: i.Title, Artist: i.Artist, AlbumArtist: i.AlbumArtist,
+		Album: i.Album, Disc: i.Disc, Track: i.Track, Series: i.Series, Season: i.Season, Episode: i.Episode,
+		Year: i.Year, Duration: i.Duration.Seconds(),
+	}
+	if !i.Taken.IsZero() {
+		out.Taken = i.Taken.Format("2006-01-02T15:04:05")
+	}
+	return out
+}
+
 // toItems converts items, adding the user's progress with each.
 func (s *Server) toItems(ctx context.Context, userID int64, items []store.Item) ([]itemJSON, error) {
 	ids := convert(items, func(i store.Item) int64 { return i.ID })
 	progress, err := s.Store.Progress(ctx, userID, ids)
 	return convert(items, func(i store.Item) itemJSON {
-		out := itemJSON{
-			ID: i.ID, LibraryID: i.LibraryID, Kind: i.Kind, Title: i.Title, Artist: i.Artist, AlbumArtist: i.AlbumArtist,
-			Album: i.Album, Disc: i.Disc, Track: i.Track, Series: i.Series, Season: i.Season, Episode: i.Episode,
-			Year: i.Year, Duration: i.Duration.Seconds(),
-		}
-		if !i.Taken.IsZero() {
-			out.Taken = i.Taken.Format("2006-01-02T15:04:05")
-		}
+		out := toItem(i)
 		if p, ok := progress[i.ID]; ok {
 			j := toProgress(p)
 			out.Progress = &j

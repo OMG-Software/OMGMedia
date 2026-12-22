@@ -2,6 +2,8 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Check, Play, RotateCcw } from 'lucide-react';
 import { useLocation, useParams } from 'react-router';
 import { APIError, call, type Progress } from '../api';
+import { castTo } from '../cast/cast';
+import { CastButton } from '../cast/CastButton';
 import { itemQuery, setProgress } from '../data';
 import { clock, describeStream, episodeNumber, fileSize, length, takenOn } from '../format';
 import { ProgressBar } from '../parts/Entry';
@@ -46,10 +48,11 @@ export function ItemPage() {
             <Play aria-hidden /> {resume ? `Resume from ${clock(resume)}` : 'Play'}
           </button>
           {resume > 0 && (
-            <button type="button" onClick={() => open(item, queue, true)}>
+            <button type="button" onClick={() => open(item, queue, 0)}>
               <RotateCcw aria-hidden /> Start again
             </button>
           )}
+          {item.kind !== 'photo' && <CastButton text="Play on…" start={(id) => castTo(id, item, undefined, queue)} />}
           {item.kind === 'video' && (
             <button type="button" aria-pressed={watched} disabled={mark.isPending} onClick={() => mark.mutate(!watched)}>
               <Check aria-hidden /> {watched ? 'Watched' : 'Mark as watched'}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/gena"
 	"github.com/OMG-Software/OMGMedia/internal/httpserver"
 	"github.com/OMG-Software/OMGMedia/internal/lan"
+	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
 )
@@ -59,6 +61,14 @@ type Config struct {
 	UUID    string // must never change
 	Name    string // shown on devices
 	Log     *slog.Logger
+
+	// Cast finds the file that a signed token is for, and fails with
+	// store.ErrNotFound if it isn't valid. A user can cast from a library that
+	// isn't shared, so this is the only way that devices get at one. Nil means
+	// there's no casting.
+	Cast func(ctx context.Context, token string) (store.Library, store.File, *media.Info, error)
+	// Notify takes the events that devices send us. It may be nil.
+	Notify http.Handler
 }
 
 // Server is a media server that devices can control.
@@ -137,14 +147,31 @@ func (s *Server) Handler() http.Handler {
 	s.device.Register(mux)
 	mux.HandleFunc("GET /media/{name}", s.media)
 	mux.HandleFunc("GET /art/{size}/{name}", s.art)
+	if s.Cast != nil {
+		mux.HandleFunc("GET "+CastPath+"{token}/{name}", s.cast)
+	}
+	if s.Notify != nil {
+		mux.Handle("NOTIFY "+gena.NotifyPath, s.Notify)
+	}
 	return s.protect(mux)
+}
+
+// loggable returns a request's path without the secrets that are in some.
+func loggable(r *http.Request) string {
+	parts := strings.Split(r.URL.Path, "/")
+	for i := 1; i < len(parts); i++ {
+		if parts[i-1]+"/" == CastPath[1:] || parts[i-1]+"/" == gena.NotifyPath[1:] {
+			parts[i] = "..."
+		}
+	}
+	return strings.Join(parts, "/")
 }
 
 // protect turns away requests from outside the local network, and those made
 // by websites through someone's browser.
 func (s *Server) protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.Log.Debug("request from a device", "method", r.Method, "path", r.URL.Path, "from", r.RemoteAddr)
+		s.Log.Debug("request from a device", "method", r.Method, "path", loggable(r), "from", r.RemoteAddr)
 		from, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err != nil || !lan.IsLocal(from.Addr()) {
 			http.Error(w, "only for the local network", http.StatusForbidden)

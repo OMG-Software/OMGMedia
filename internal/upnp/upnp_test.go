@@ -242,7 +242,7 @@ func FuzzParseCall(f *testing.F) {
 	f.Add(envelope(""))
 	f.Add(`<a><b><c><d><e>`)
 	f.Fuzz(func(t *testing.T, text string) {
-		c, err := parseCall(strings.NewReader(text))
+		c, err := parseCall(xml.NewDecoder(strings.NewReader(text)))
 		if err == nil && c.action == "" {
 			t.Errorf("no action in %q, but no error", text)
 		}

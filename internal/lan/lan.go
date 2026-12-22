@@ -93,3 +93,14 @@ func IsLocal(a netip.Addr) bool {
 	networks, err := Networks()
 	return err == nil && slices.ContainsFunc(networks, func(n Network) bool { return n.Addr.Contains(a) })
 }
+
+// AddrFor returns the address of ours that a device can reach us at: the one
+// that anything we send it comes from. This sends nothing.
+func AddrFor(device netip.Addr) (netip.Addr, error) {
+	c, err := net.Dial("udp4", netip.AddrPortFrom(device.Unmap(), 9).String()) // any port will do
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap(), nil
+}

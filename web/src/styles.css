@@ -11,7 +11,7 @@
   --on-accent: light-dark(#ffffff, #0d2b24);
   --problem: light-dark(#a8261d, #ff9d93);
   --radius: 8px;
-  --bar: 0px; /* the height of the music bar */
+  --bar: 0px; /* the height of whatever is along the bottom */
   font: 16px/1.45 system-ui, sans-serif;
   background: var(--back);
   color: var(--text);
@@ -26,11 +26,8 @@
 body {
   margin: 0;
   min-height: 100dvh;
-  padding-bottom: calc(var(--bar) + env(safe-area-inset-bottom));
+  padding-bottom: max(var(--bar), env(safe-area-inset-bottom));
   overflow-y: scroll; /* so that dialogs don't shift the page */
-}
-body.has-music {
-  --bar: 76px;
 }
 
 h1,
@@ -231,7 +228,8 @@ label.check {
 }
 form [role='alert'],
 section > [role='alert'],
-article [role='alert'] {
+article [role='alert'],
+dialog [role='alert'] {
   color: var(--problem);
 }
 
@@ -571,7 +569,7 @@ main {
   background: var(--sunken);
 }
 .rows .picture,
-.music-bar .picture {
+.bar-title .picture {
   flex: none;
   width: 44px;
   height: 44px;
@@ -579,7 +577,7 @@ main {
   border-radius: 5px;
 }
 .rows .picture svg,
-.music-bar .picture svg {
+.bar-title .picture svg {
   width: 55%;
   height: 55%;
 }
@@ -798,20 +796,39 @@ main {
   }
 }
 
-.music-bar {
+.bars {
   position: fixed;
   inset: auto 0 0;
   z-index: 15;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--raised);
+}
+.bar {
   display: grid;
-  grid-template-columns: 44px minmax(120px, 1fr) minmax(200px, 2fr) auto;
+  grid-template-columns: minmax(180px, 2fr) minmax(200px, 3fr) auto;
   align-items: center;
   gap: 16px;
-  height: calc(76px + env(safe-area-inset-bottom));
-  padding: 0 max(12px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(16px, env(safe-area-inset-left));
-  background: var(--raised);
+  height: 76px;
+  padding: 0 max(12px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
   border-top: 1px solid var(--line);
 }
-.music-bar .problems {
+.bar-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+button.bar-title {
+  justify-content: flex-start;
+  height: 60px;
+  margin-left: -8px;
+  padding: 0 8px;
+  text-align: left;
+  border: 0;
+  background: none;
+}
+.bar .problems,
+.bar-problem {
   max-width: none;
   max-height: 74px;
   padding: 0;
@@ -820,14 +837,49 @@ main {
   color: var(--problem);
   background: none;
 }
-.music-bar .problems ul {
+.bar .problems ul {
   margin: 0;
+}
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 12px 4px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--sunken);
+}
+
+.devices {
+  min-height: 120px;
+}
+.devices button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 14px;
+  min-height: 60px;
+  margin-bottom: 8px;
+  text-align: left;
+}
+.remote {
+  display: grid;
+  gap: 14px;
+}
+.remote > .card-subtitle {
+  margin-top: -14px;
+}
+.remote .card-picture.square {
+  width: min(100%, 240px);
+  margin: auto;
+  aspect-ratio: 1;
+}
+.remote .buttons {
+  justify-content: center;
+}
+.remote .volume input {
+  flex: 1;
 }
 
 @media (max-width: 700px) {
-  body.has-music {
-    --bar: 108px;
-  }
   header {
     flex-wrap: wrap;
   }
@@ -850,18 +902,18 @@ main {
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;
   }
-  .music-bar {
-    grid-template-columns: 44px minmax(0, 1fr) auto;
+  .bar {
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 0 10px;
     align-content: center;
-    height: calc(108px + env(safe-area-inset-bottom));
+    height: 108px;
   }
-  .music-bar :is(.position, .problems) {
+  .bar > :is(.position, .problems, .bar-problem) {
     grid-column: 1 / -1;
     grid-row: 2;
   }
-  .volume input,
-  .music-bar .volume {
+  .film .volume input,
+  .bar > .buttons .volume {
     display: none;
   }
 }

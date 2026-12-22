@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -233,6 +234,62 @@ func TestDeviceUUIDIsKept(t *testing.T) {
 	s = openStore(t, path)
 	if again, err := s.DeviceUUID(t.Context()); err != nil || again != first {
 		t.Errorf("went from %s to %s, %v", first, again, err)
+	}
+}
+
+func TestSigningKeyIsKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	s := openStore(t, path)
+	first, err := s.SigningKey(t.Context())
+	if err != nil || len(first) != 32 {
+		t.Fatal(len(first), err)
+	}
+	s.Close()
+	s = openStore(t, path)
+	if again, err := s.SigningKey(t.Context()); err != nil || !bytes.Equal(again, first) {
+		t.Errorf("it changed, %v", err)
+	}
+	if other, err := openStore(t, filepath.Join(t.TempDir(), "other.db")).SigningKey(t.Context()); err != nil || bytes.Equal(other, first) {
+		t.Errorf("two servers have the same key, %v", err)
+	}
+}
+
+func TestProgress(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "test.db"))
+	lib := addLibrary(t, s, "/m", media.Music)
+	if err := s.SaveScanned(t.Context(), lib.ID, []ScannedFile{song(0, "1", "a", "b", "c")}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	u, err := s.AddUser(t.Context(), User{Name: "jo", PasswordHash: "x", Role: Admin}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Progress{Position: time.Minute, Completed: true}
+	if err := s.SetProgress(t.Context(), u.ID, 1, want); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := s.Progress(t.Context(), u.ID, []int64{1, 2}); err != nil || len(all) != 1 || all[1] != want {
+		t.Errorf("got %v, %v", all, err)
+	}
+	for _, ids := range [][2]int64{{u.ID, 99}, {99, 1}} { // an item, or a user, that has gone
+		if err := s.SetProgress(t.Context(), ids[0], ids[1], want); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%v: %v", ids, err)
+		}
+	}
+
+	for _, tt := range []struct {
+		before           Progress
+		position, length time.Duration
+		want             Progress
+	}{
+		{Progress{}, time.Minute, time.Hour, Progress{Position: time.Minute}},
+		{Progress{Completed: true}, time.Minute, time.Hour, Progress{Position: time.Minute, Completed: true}}, // watching again
+		{Progress{Position: time.Minute}, 57 * time.Minute, time.Hour, Progress{Completed: true}},
+		{Progress{}, 99 * time.Hour, 0, Progress{Position: 99 * time.Hour}}, // the length isn't known
+	} {
+		if got := tt.before.At(tt.position, tt.length); got != tt.want {
+			t.Errorf("%+v at %s of %s: %+v", tt.before, tt.position, tt.length, got)
+		}
 	}
 }
 

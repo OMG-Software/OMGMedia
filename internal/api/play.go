@@ -61,9 +61,6 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 	return send(w, http.StatusOK, out)
 }
 
-// finished is how much of an item counts as all of it, allowing for credits.
-const finished = 0.95
-
 func (s *Server) setProgress(w http.ResponseWriter, r *http.Request, session auth.Session) error {
 	id, err := pathID(r)
 	if err != nil {
@@ -80,8 +77,11 @@ func (s *Server) setProgress(w http.ResponseWriter, r *http.Request, session aut
 	if in.Position == nil && in.Completed == nil {
 		return invalid("Give a position, completed, or both.")
 	}
-	if in.Position != nil && (*in.Position < 0 || *in.Position > 1e7) {
-		return invalid("The position must be a number of seconds from the start.")
+	var position time.Duration
+	if in.Position != nil {
+		if position, err = seconds(*in.Position); err != nil {
+			return err
+		}
 	}
 	item, err := s.Store.Item(r.Context(), id)
 	if err != nil {
@@ -93,10 +93,7 @@ func (s *Server) setProgress(w http.ResponseWriter, r *http.Request, session aut
 	}
 	p := old[id]
 	if in.Position != nil {
-		p.Position = time.Duration(*in.Position * float64(time.Second)).Round(time.Millisecond)
-		if item.Duration > 0 && p.Position.Seconds() >= item.Duration.Seconds()*finished {
-			p = store.Progress{Completed: true}
-		}
+		p = p.At(position, item.Duration)
 	}
 	if in.Completed != nil {
 		p.Completed = *in.Completed
@@ -107,13 +104,16 @@ func (s *Server) setProgress(w http.ResponseWriter, r *http.Request, session aut
 	if err := s.Store.SetProgress(r.Context(), session.User.ID, id, p); err != nil {
 		return err
 	}
-	out := toProgress(p)
-	// The user's other browsers will want to know.
-	s.Events.Publish(events.Event{Type: "progress", UserID: session.User.ID, Data: struct {
+	s.PublishProgress(session.User.ID, id, p)
+	return send(w, http.StatusOK, toProgress(p))
+}
+
+// PublishProgress tells a user's browsers how far they've got with an item.
+func (s *Server) PublishProgress(userID, itemID int64, p store.Progress) {
+	s.Events.Publish(events.Event{Type: "progress", UserID: userID, Data: struct {
 		ItemID int64 `json:"item_id"`
 		progressJSON
-	}{id, out}})
-	return send(w, http.StatusOK, out)
+	}{itemID, toProgress(p)}})
 }
 
 type scanJSON struct {
@@ -169,7 +169,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, session auth.Ses
 		}
 		return write(fmt.Sprintf("event: %s\ndata: %s\n\n", e.Type, data))
 	}
-	state := map[string]any{"scans": convert(s.Libraries.Status(), toScan)}
+	state := map[string]any{"scans": convert(s.Libraries.Status(), toScan), "renderers": s.rendererList(), "casts": s.castList()}
 	if !event(events.Event{Type: "state", Data: state}) {
 		return nil
 	}

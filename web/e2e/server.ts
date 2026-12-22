@@ -1,7 +1,7 @@
 // Starts a server of its own for each test, with generated media.
 
 import { test as base, expect, type APIRequestContext, type Page } from '@playwright/test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -13,6 +13,71 @@ export const admin = { name: 'jo', password: 'password1' };
 type Kind = 'videos' | 'music' | 'photos';
 const expected: Record<Kind, number> = { videos: 5, music: 3, photos: 230 };
 
+/** Waits for a program to print something, and returns the part in brackets. */
+function said(child: ChildProcess, what: RegExp): Promise<string> {
+  let output = '';
+  return new Promise((found, failed) => {
+    const read = (data: Buffer) => {
+      output += data.toString();
+      const match = what.exec(output)?.[1];
+      if (match) found(match);
+    };
+    child.stdout?.on('data', read);
+    child.stderr?.on('data', read);
+    child.on('error', failed);
+    child.on('exit', () => failed(new Error(`it stopped: ${output}`)));
+  });
+}
+
+async function end(child?: ChildProcess) {
+  if (!child || child.exitCode !== null) return;
+  const stopped = new Promise((done) => child.on('exit', done));
+  child.kill('SIGTERM');
+  await stopped;
+}
+
+/** What the pretend TV is doing. */
+interface Status {
+  state: string;
+  position: number; // nanoseconds
+  volume: number;
+  muted: boolean;
+  fetches: number[] | null;
+}
+
+/** A pretend TV, which only this machine can see. */
+export class TV {
+  private child?: ChildProcess;
+  private remote = '';
+  constructor(
+    private program: string,
+    readonly name: string,
+  ) {}
+
+  async start() {
+    this.child = spawn(this.program, ['-name', this.name], { stdio: ['ignore', 'pipe', 'pipe'] });
+    this.remote = await said(this.child, /^(http:\S+)$/m);
+  }
+
+  stop() {
+    return end(this.child);
+  }
+
+  /** Uses its own remote control: play, pause, stop, takeover or skip/50s. */
+  async press(button: string) {
+    expect((await fetch(`${this.remote}/${button}`, { method: 'POST' })).status).toBe(200);
+  }
+
+  async behave(behaviour: Record<string, unknown>) {
+    expect((await fetch(`${this.remote}/behaviour`, { method: 'PUT', body: JSON.stringify(behaviour) })).status).toBe(200);
+  }
+
+  async status() {
+    const status = (await (await fetch(`${this.remote}/status`)).json()) as Status;
+    return { ...status, position: status.position / 1e9 };
+  }
+}
+
 export class Server {
   url = '';
   private child?: ChildProcess;
@@ -22,28 +87,15 @@ export class Server {
   ) {}
 
   async start(listen = '127.0.0.1:0') {
-    const args = ['-data-dir', this.data, '-web-listen', listen, '-dlna-enabled', 'false', '-log-format', 'json'];
+    // Listening only on this machine also keeps its search for TVs here.
+    const args = ['-data-dir', this.data, '-web-listen', listen, '-dlna-listen', '127.0.0.1:0', '-log-format', 'json'];
     const child = spawn(resolve('../bin/omgmedia'), args, { stdio: ['ignore', 'pipe', 'pipe'] });
     this.child = child;
-    let output = '';
-    this.url = await new Promise<string>((found, failed) => {
-      const read = (data: Buffer) => {
-        output += data.toString();
-        const address = /"msg":"started".*"web":"([^"]+)"/.exec(output)?.[1];
-        if (address) found(`http://${address}`);
-      };
-      child.stdout.on('data', read);
-      child.stderr.on('data', read);
-      child.on('exit', () => failed(new Error(`the server stopped: ${output}`)));
-    });
+    this.url = `http://${await said(child, /"msg":"started".*"web":"([^"]+)"/)}`;
   }
 
   async stop() {
-    const { child } = this;
-    if (!child || child.exitCode !== null) return;
-    const stopped = new Promise((done) => child.on('exit', done));
-    child.kill('SIGTERM');
-    await stopped;
+    await end(this.child);
   }
 
   /** Restarts at the same address, as an upgrade would. */
@@ -92,7 +144,7 @@ export async function seek(page: Page, share: number) {
   await page.mouse.click(box.x + box.width * share, box.y + box.height / 2);
 }
 
-export const test = base.extend<{ server: Server }, { media: Record<Kind, string> }>({
+export const test = base.extend<{ server: Server; tv: TV }, { media: Record<Kind, string>; tvProgram: string }>({
   media: [
     // eslint-disable-next-line no-empty-pattern -- Playwright insists on the braces
     async ({}, use) => {
@@ -106,6 +158,24 @@ export const test = base.extend<{ server: Server }, { media: Record<Kind, string
     },
     { scope: 'worker', timeout: 60_000 },
   ],
+  tvProgram: [
+    // eslint-disable-next-line no-empty-pattern -- Playwright insists on the braces
+    async ({}, use) => {
+      const folder = mkdtempSync(join(tmpdir(), 'omgmedia-e2e-tv-'));
+      const program = join(folder, 'faketv');
+      execFileSync('go', ['build', '-o', program, './internal/fakerenderer/faketv'], { cwd: resolve('..'), stdio: 'inherit' });
+      await use(program);
+      rmSync(folder, { recursive: true });
+    },
+    { scope: 'worker', timeout: 180_000 },
+  ],
+  tv: async ({ tvProgram }, use, info) => {
+    // Tests that run at the same time see each other's TVs.
+    const tv = new TV(tvProgram, `TV ${info.testId.slice(-6)}-${info.retry}`);
+    await tv.start();
+    await use(tv);
+    await tv.stop();
+  },
   server: async ({ media }, use) => {
     const data = mkdtempSync(join(tmpdir(), 'omgmedia-e2e-data-'));
     const server = new Server(data, media);

@@ -45,24 +45,13 @@ func (u urls) art(id string) []upnp.Art {
 func itemObject(i store.SharedItem, parent string, u urls) upnp.Object {
 	id := objectID{'i', i.ID, ""}.String()
 	o := upnp.Object{
-		ID: id, ParentID: parent, Title: i.Title, Class: classes[string(i.Kind)],
+		ID: id, ParentID: parent, Title: i.Title, Class: upnp.Class(i.Kind),
 		Artist: i.Artist, AlbumArtist: i.AlbumArtist, Album: i.Album, Track: i.Track, Date: i.Date(),
 	}
-	original := upnp.Resource{
-		URL: u.base + "/media/" + id + strings.ToLower(path.Ext(i.Path)), ProtocolInfo: original(i.Path, i.Info),
-		Size: i.Size, Duration: i.Duration,
-	}
-	for _, s := range i.Info.Streams {
-		switch {
-		case s.Type == media.VideoStream && !s.Cover && original.Width == 0:
-			original.Width, original.Height = s.Width, s.Height
-		case s.Type == media.AudioStream && original.Channels == 0:
-			original.Channels, original.SampleRate = s.Channels, s.SampleRate
-		}
-	}
+	original := upnp.OriginalResource(u.base+"/media/"+id+strings.ToLower(path.Ext(i.Path)), i.Path, i.Size, i.Info)
+	original.Duration = i.Duration
 	o.Resources = []upnp.Resource{original}
 	if i.Kind != media.Photo {
-		o.Resources[0].BitRate = i.Info.BitRate
 		_, cover := i.Info.CoverStream()
 		if i.Kind == media.Video || cover || i.Sidecar {
 			o.Art = u.art(id)
@@ -71,7 +60,7 @@ func itemObject(i store.SharedItem, parent string, u urls) upnp.Object {
 	}
 	// Devices that can't show the original, or not at that size, can have a
 	// JPEG instead.
-	o.Resources[0].Duration = 0
+	o.Resources[0].Duration, o.Resources[0].BitRate = 0, 0
 	for _, size := range []string{medium, small, thumbnail} {
 		if size == medium && original.Width <= artwork.Small.Width && original.Height <= artwork.Small.Height {
 			continue // it would be the same as the small one
@@ -85,70 +74,6 @@ func itemObject(i store.SharedItem, parent string, u urls) upnp.Object {
 func scaled(size string) upnp.ProtocolInfo {
 	return upnp.ProtocolInfo{MIMEType: "image/jpeg", Profile: size, Seek: upnp.SeekBytes, Converted: true, Image: true}
 }
-
-// original describes a file as it is.
-func original(name string, info *media.Info) upnp.ProtocolInfo {
-	return upnp.ProtocolInfo{
-		MIMEType: media.MIMEType(name), Profile: profile(name, info), Seek: upnp.SeekBytes, Image: media.KindOf(name) == media.Photo,
-	}
-}
-
-// profiles lists every media profile that we ever claim.
-var profiles = []struct{ mimeType, name string }{
-	{"image/jpeg", thumbnail}, {"image/jpeg", small}, {"image/jpeg", medium}, {"image/jpeg", "JPEG_LRG"},
-	{"image/png", "PNG_LRG"}, {"audio/mpeg", "MP3"}, {"audio/mp4", "AAC_ISO"}, {"audio/mp4", "AAC_ISO_320"},
-}
-
-// profile returns the DLNA media profile that a file is known to follow, or
-// "". Video profiles set limits on things that ffprobe doesn't report, so no
-// video gets one.
-func profile(name string, info *media.Info) string {
-	var stream media.Stream // the only one that counts
-	for _, s := range info.Streams {
-		if s.Cover {
-			continue
-		}
-		if stream.Codec != "" {
-			return "" // more than one
-		}
-		stream = s
-	}
-	fits := func(width, height int) bool {
-		return stream.Width > 0 && stream.Height > 0 && stream.Width <= width && stream.Height <= height
-	}
-	switch mime := media.MIMEType(name); {
-	case mime == "image/jpeg" && stream.Codec == "mjpeg" && stream.Profile == "Baseline" &&
-		(strings.HasPrefix(stream.PixelFormat, "yuvj420") || strings.HasPrefix(stream.PixelFormat, "yuvj422")):
-		switch {
-		case fits(160, 160):
-			return thumbnail
-		case fits(640, 480):
-			return small
-		case fits(1024, 768):
-			return medium
-		case fits(4096, 4096):
-			return "JPEG_LRG"
-		}
-	case mime == "image/png" && stream.Codec == "png" && fits(4096, 4096):
-		return "PNG_LRG"
-	case mime == "audio/mpeg" && info.Format == "mp3" && stream.Codec == "mp3" && stereo(stream):
-		// Other sampling rates belong to MPEG-2, which the profile excludes.
-		if r := stream.SampleRate; (r == 32000 || r == 44100 || r == 48000) && stream.BitRate >= 32_000 && stream.BitRate <= 320_000 {
-			return "MP3"
-		}
-	case mime == "audio/mp4" && media.Container(name, info) == media.MP4 && stream.Codec == "aac" && stream.Profile == "LC" &&
-		stereo(stream) && stream.SampleRate >= 8000 && stream.SampleRate <= 48000 && stream.BitRate > 0:
-		switch {
-		case stream.BitRate <= 320_000:
-			return "AAC_ISO_320"
-		case stream.BitRate <= 576_000:
-			return "AAC_ISO"
-		}
-	}
-	return ""
-}
-
-func stereo(s media.Stream) bool { return s.Channels == 1 || s.Channels == 2 }
 
 // fileID reads the name at the end of one of our addresses. The extension is
 // only there because some devices go by it.
@@ -198,10 +123,48 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if !negotiate(w, r, original(f.Path, info)) {
+	if !negotiate(w, r, upnp.Original(f.Path, info)) {
 		return
 	}
 	if err := stream.File(w, r, lib.Root, f.Path); err != nil {
+		s.fail(w, r, err)
+	}
+}
+
+// CastPath is where the files are that users play on devices. What follows is
+// a token, then a slash, and then CastFile or CastPicture. So the token is like
+// a folder, and can hold other files that go with it.
+const (
+	CastPath    = "/cast/"
+	CastPicture = "art.jpg"
+)
+
+// CastFile returns the name to use for a file. The extension is only there
+// because some devices go by it.
+func CastFile(name string) string { return "media" + strings.ToLower(path.Ext(name)) }
+
+// cast sends a file that a user is playing on a device.
+func (s *Server) cast(w http.ResponseWriter, r *http.Request) {
+	lib, f, info, err := s.Cast(r.Context(), r.PathValue("token"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	switch r.PathValue("name") {
+	case CastFile(f.Path):
+		if !negotiate(w, r, upnp.Original(f.Path, info)) {
+			return
+		}
+		err = stream.File(w, r, lib.Root, f.Path)
+	case CastPicture:
+		if !negotiate(w, r, scaled(small)) {
+			return
+		}
+		err = stream.Artwork(w, r, s.Artwork, lib.Root, f, info, sizes[small])
+	default:
+		err = store.ErrNotFound
+	}
+	if err != nil {
 		s.fail(w, r, err)
 	}
 }
@@ -247,10 +210,10 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case r.Context().Err() != nil: // the device has gone
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, stream.ErrGone), errors.Is(err, artwork.ErrNone):
-		s.Log.Debug("nothing to send to a device", "path", r.URL.Path, "error", err)
+		s.Log.Debug("nothing to send to a device", "path", loggable(r), "error", err)
 		http.NotFound(w, r)
 	default:
-		s.Log.Error("couldn't send a file to a device", "path", r.URL.Path, "error", err)
+		s.Log.Error("couldn't send a file to a device", "path", loggable(r), "error", err)
 		http.Error(w, "something went wrong", http.StatusInternalServerError)
 	}
 }

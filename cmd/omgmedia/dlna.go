@@ -11,12 +11,18 @@ import (
 
 	"golang.org/x/net/netutil"
 
+	"github.com/OMG-Software/OMGMedia/internal/api"
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
+	"github.com/OMG-Software/OMGMedia/internal/auth"
 	"github.com/OMG-Software/OMGMedia/internal/config"
+	"github.com/OMG-Software/OMGMedia/internal/gena"
 	"github.com/OMG-Software/OMGMedia/internal/httpserver"
 	"github.com/OMG-Software/OMGMedia/internal/lan"
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
 	"github.com/OMG-Software/OMGMedia/internal/mediaserver"
+	"github.com/OMG-Software/OMGMedia/internal/renderer"
+	controller "github.com/OMG-Software/OMGMedia/internal/renderer/dlna"
+	"github.com/OMG-Software/OMGMedia/internal/session"
 	"github.com/OMG-Software/OMGMedia/internal/ssdp"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
@@ -26,13 +32,18 @@ import (
 // network can connect, so there has to be a limit.
 const maxConnections = 256
 
-// dlna is the part of the server that devices use. It's nil if that's turned
-// off.
+// dlna is the part of the server that deals with devices. It's nil if that's
+// turned off. Then nothing can be played on them either: they fetch what they
+// play from the same listener, and are found by the same means.
 type dlna struct {
-	listener net.Listener
-	server   *mediaserver.Server
-	finder   *ssdp.Server
-	log      *slog.Logger
+	listener  net.Listener
+	server    *mediaserver.Server
+	discovery *ssdp.Server
+
+	renderers renderer.Registry
+	finder    *controller.Finder
+	casts     *session.Manager
+	log       *slog.Logger
 }
 
 func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, pictures *artwork.Cache, log *slog.Logger) (*dlna, error) {
@@ -43,16 +54,42 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 	if err != nil {
 		return nil, err
 	}
+	key, err := db.SigningKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 	// Devices only use IPv4.
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", cfg.DLNA.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("dlna.listen: %w (another media server may be using it; choose another port, or set dlna.enabled to false)", err)
 	}
 	d := &dlna{listener: netutil.LimitListener(listener, maxConnections), log: log}
-	d.server = mediaserver.New(mediaserver.Config{Library: db.Shared(), Artwork: pictures, UUID: uuid, Name: deviceName(cfg.DLNA.Name), Log: log})
 	address := listener.Addr().(*net.TCPAddr).AddrPort()
-	d.finder = &ssdp.Server{
+	here := func(device netip.Addr) (netip.AddrPort, error) {
+		if a := address.Addr().Unmap(); !a.IsUnspecified() {
+			return netip.AddrPortFrom(a, address.Port()), nil
+		}
+		a, err := lan.AddrFor(device)
+		return netip.AddrPortFrom(a, address.Port()), err
+	}
+	client := upnp.NewHTTPClient(nil)
+	events := &gena.Subscriber{HTTP: client, Log: log}
+	d.finder = controller.NewFinder(controller.Config{Client: &upnp.Client{HTTP: client}, Events: events, Here: here, Log: log}, &d.renderers)
+	d.casts = &session.Manager{
+		Store: db, Renderers: &d.renderers, Signer: auth.NewSigner(key), Log: log,
+		Address: func(device netip.Addr, token, name string) (file, picture string, err error) {
+			at, err := here(device)
+			folder := "http://" + at.String() + mediaserver.CastPath + token + "/"
+			return folder + mediaserver.CastFile(name), folder + mediaserver.CastPicture, err
+		},
+	}
+	d.server = mediaserver.New(mediaserver.Config{
+		Library: db.Shared(), Artwork: pictures, UUID: uuid, Name: deviceName(cfg.DLNA.Name), Log: log,
+		Cast: d.casts.File, Notify: events,
+	})
+	d.discovery = &ssdp.Server{
 		UUID: uuid, Types: d.server.Types(), Product: upnp.Product, Log: log,
+		Watch: []string{controller.Type}, Heard: d.finder.Heard,
 		Location: func(a netip.Addr) string {
 			return "http://" + netip.AddrPortFrom(a, address.Port()).String() + upnp.DescriptionPath
 		},
@@ -84,6 +121,16 @@ func (d *dlna) String() string {
 	return d.listener.Addr().String()
 }
 
+// connect lets browsers play things on devices, and see what happens.
+func (d *dlna) connect(s *api.Server) {
+	if d == nil {
+		return
+	}
+	s.Renderers, s.Casts = &d.renderers, d.casts
+	d.renderers.Changed = s.PublishRenderers
+	d.casts.Changed, d.casts.Ended, d.casts.Progress = s.PublishCasts, s.PublishCastEnded, s.PublishProgress
+}
+
 func (d *dlna) close() {
 	if d != nil {
 		d.listener.Close()
@@ -99,6 +146,8 @@ func (d *dlna) tasks() []lifecycle.Task {
 			return httpserver.Run(ctx, httpserver.Config{Listener: d.listener, Handler: d.server.Handler(), Log: d.log})
 		}},
 		{Name: "dlna events", Run: d.server.Run},
-		{Name: "discovery", Run: d.finder.Run},
+		{Name: "discovery", Run: d.discovery.Run},
+		{Name: "renderers", Run: d.finder.Run},
+		{Name: "casting", Run: d.casts.Run},
 	}
 }

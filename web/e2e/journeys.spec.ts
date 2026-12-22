@@ -1,11 +1,5 @@
-import AxeBuilder from '@axe-core/playwright';
-import type { Page } from '@playwright/test';
+import { checkAccessibility } from './accessibility';
 import { admin, expect, logIn, playing, seek, test } from './server';
-
-async function checkAccessibility(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
-}
 
 test('from first start to watching a film', async ({ page, server }) => {
   const errors: string[] = [];

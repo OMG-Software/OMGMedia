@@ -1,19 +1,28 @@
 import { Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
+import type { Item } from '../api';
+import { castTo } from '../cast/cast';
+import { CastButton } from '../cast/CastButton';
 import { clock, subtitle } from '../format';
 import { Picture } from '../parts/Picture';
+import { Slider } from '../parts/Slider';
 import { player, type State } from './player';
 import { pageState, usePlayer } from './usePlayer';
 
 const hideAfter = 3000;
 
-/** Shows whatever is playing: films over the page, music along the bottom. */
-export function PlayerView() {
+/** Shows the film that's playing, over the page. */
+export function FilmView() {
   const state = usePlayer();
   const covering = useVideoCover(state);
-  if (!state.item) return null;
-  return covering ? <Film state={state} /> : state.item.kind === 'audio' ? <MusicBar state={state} /> : null;
+  return covering && state.item ? <Film state={state} /> : null;
+}
+
+/** Shows the music that's playing. */
+export function MusicBar() {
+  const state = usePlayer();
+  return state.item?.kind === 'audio' ? <Music state={state} item={state.item} /> : null;
 }
 
 /** Reports whether a film covers the page, and stops it on leaving. */
@@ -81,6 +90,7 @@ function Film({ state }: { state: State }) {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       wake();
       const target = event.target as HTMLElement;
+      if (document.querySelector('dialog[open]')) return; // a box over the film
       const keys: Record<string, () => void> = {
         ' ': () => player.toggle(),
         k: () => player.toggle(),
@@ -143,6 +153,12 @@ function Film({ state }: { state: State }) {
           <Transport state={state} skips />
           <span className="spacer" />
           <Volume state={state} />
+          <CastButton
+            start={async (id) => {
+              await player.handOver((position) => castTo(id, item, position, state.queue));
+              if (player.current().item === item) void navigate(-1); // which closes it here
+            }}
+          />
           <button type="button" className="icon" onClick={toggleFull} aria-label={full ? 'Leave full screen' : 'Full screen'}>
             {full ? <Minimize aria-hidden /> : <Maximize aria-hidden />}
           </button>
@@ -152,24 +168,26 @@ function Film({ state }: { state: State }) {
   );
 }
 
-function MusicBar({ state }: { state: State }) {
-  const { item } = state;
-  useEffect(() => {
-    document.body.classList.add('has-music');
-    return () => document.body.classList.remove('has-music');
-  }, []);
-  if (!item) return null;
+function Music({ state, item }: { state: State; item: Item }) {
   return (
-    <section className="music-bar" aria-label="Now playing">
-      <Picture of={item} size="thumbnail" />
-      <div className="row-text">
-        <span className="card-title">{item.title}</span>
-        <span className="card-subtitle">{subtitle(item)}</span>
+    <section className="bar music-bar" aria-label="Now playing">
+      <div className="bar-title">
+        <Picture of={item} size="thumbnail" />
+        <div className="row-text">
+          <span className="card-title">{item.title}</span>
+          <span className="card-subtitle">{subtitle(item)}</span>
+        </div>
       </div>
       {state.problems.length > 0 ? <Problems state={state} /> : <Position state={state} />}
       <div className="buttons">
         <Transport state={state} />
         <Volume state={state} />
+        <CastButton
+          start={async (id) => {
+            await player.handOver((position) => castTo(id, item, position, state.queue));
+            player.close();
+          }}
+        />
         <button type="button" className="icon" onClick={() => player.close()} aria-label="Stop">
           <X aria-hidden />
         </button>
@@ -234,16 +252,13 @@ function Position({ state }: { state: State }) {
   return (
     <div className="position">
       <span>{clock(time)}</span>
-      <input
-        type="range"
-        min={0}
+      <Slider
+        label="Position"
+        value={time}
         max={duration || 1}
         step={duration > 60 ? 1 : 0.1}
-        value={Math.min(time, duration || 1)}
-        style={{ '--filled': `${duration ? (time / duration) * 100 : 0}%` }}
-        onChange={(e) => player.seek(Number(e.target.value))}
-        aria-label="Position"
-        aria-valuetext={`${clock(time)} of ${clock(duration)}`}
+        text={`${clock(time)} of ${clock(duration)}`}
+        onChange={(to) => player.seek(to)}
       />
       <span>{clock(duration)}</span>
     </div>
@@ -257,16 +272,13 @@ function Volume({ state }: { state: State }) {
       <button type="button" className="icon" onClick={() => player.toggleMute()} aria-label={state.muted ? 'Unmute' : 'Mute'}>
         {volume === 0 ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
       </button>
-      <input
-        type="range"
-        min={0}
+      <Slider
+        label="Volume"
+        value={volume}
         max={1}
         step={0.05}
-        value={volume}
-        style={{ '--filled': `${volume * 100}%` }}
-        onChange={(e) => player.setVolume(Number(e.target.value))}
-        aria-label="Volume"
-        aria-valuetext={`${Math.round(volume * 100)}%`}
+        text={`${Math.round(volume * 100)}%`}
+        onChange={(to) => player.setVolume(to)}
       />
     </div>
   );

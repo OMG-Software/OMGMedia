@@ -33,7 +33,16 @@ type udp struct{ *ipv4.PacketConn }
 func listen() (socket, error) {
 	// For a multicast address, this listens on every address and lets other
 	// programs here use the port as well.
-	c, err := net.ListenPacket("udp4", group.String())
+	return open(group.String())
+}
+
+// listenForAnswers returns a socket to search from. Devices answer to the
+// address a search came from. Port 1900 wouldn't do for that, as each answer
+// goes to only one of the programs that use it.
+func listenForAnswers() (socket, error) { return open("0.0.0.0:0") }
+
+func open(address string) (socket, error) {
+	c, err := net.ListenPacket("udp4", address)
 	if err != nil {
 		return nil, err
 	}
