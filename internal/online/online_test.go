@@ -488,7 +488,7 @@ func TestSixMonths(t *testing.T) {
 
 		// And if the server wasn't on.
 		f.services.Change(func(s *fakeonline.Services) { s.Answer = nil })
-		if f.run(2 * time.Hour); f.online("Some Film") == "" {
+		if f.run(4 * time.Hour); f.online("Some Film") == "" { // the longest pause, and a bit
 			t.Fatal("it didn't come back")
 		}
 		time.Sleep(180 * day)
@@ -614,9 +614,63 @@ func TestBackingOff(t *testing.T) {
 			t.Errorf("got %+v", s)
 		}
 		f.services.Change(func(s *fakeonline.Services) { s.Answer = nil })
-		f.run(2 * time.Hour)
+		f.run(4 * time.Hour) // the longest pause, and a bit
 		if f.online("The Testers First Album 1") == "" || len(f.m.Status().Problems) > 0 {
 			t.Errorf("it didn't get going again: %+v", f.m.Status())
+		}
+	})
+}
+
+// MusicBrainz often says that it's busy, and to try again in a second.
+func TestBusyForAMoment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t)
+		f.everythingIn()
+		f.turnOn(f.music, true)
+		busy := 0
+		f.services.Answer = func(w http.ResponseWriter, r *http.Request) bool {
+			if r.Host != "musicbrainz.org" || busy == 3 {
+				return false
+			}
+			busy++
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return true
+		}
+		f.run(3 * time.Minute)
+		if f.online("The Testers First Album 1") == "" {
+			t.Errorf("there's no cover yet: %+v", f.m.Status())
+		}
+		all := f.services.Requests("musicbrainz.org")
+		for i := range 3 {
+			if apart := all[i+1].At.Sub(all[i].At); apart < shortPause<<i {
+				t.Errorf("tried again after %v", apart)
+			}
+		}
+	})
+}
+
+// A picture that's locked away is no reason to doubt the key.
+func TestLockedPicture(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t)
+		f.everythingIn()
+		f.setKey()
+		f.turnOn(f.films, true)
+		f.services.Answer = func(w http.ResponseWriter, r *http.Request) bool {
+			if r.Host != "image.tmdb.org" {
+				return false
+			}
+			w.WriteHeader(http.StatusForbidden)
+			return true
+		}
+		f.run(10 * time.Minute)
+		if s := f.m.Status(); len(s.Problems) > 0 {
+			t.Errorf("got %+v", s)
+		}
+		counts, err := f.db.OnlineCounts(t.Context())
+		if err != nil || !slices.ContainsFunc(counts, func(c store.OnlineCount) bool { return c.Kind == store.OnlineFilm && c.State == store.OnlineFailed }) {
+			t.Errorf("got %+v, %v", counts, err)
 		}
 	})
 }

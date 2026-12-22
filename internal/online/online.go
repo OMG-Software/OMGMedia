@@ -58,7 +58,8 @@ const (
 
 	firstRetry  = time.Hour // for one question
 	lastRetry   = 30 * day
-	firstPause  = time.Minute // for a service
+	firstPause  = time.Minute      // for a service
+	shortPause  = 10 * time.Second // for one that says when to come back, as MusicBrainz does when it's busy
 	lastPause   = 3 * time.Hour
 	manyFaults  = 5 // in a row, after which it's likely the service, and not the questions
 	tidyEvery   = 6 * time.Hour
@@ -505,8 +506,11 @@ func (m *Manager) putOff(ctx, asking context.Context, q store.OnlineQuestion, p 
 	case p.from == tmdb && p.refused():
 		m.keyRefused = true
 	case p.passing() || t.faults >= manyFaults:
-		pause := min(firstPause<<min(t.faults, 10), lastPause)
-		t.asked = p.wait > 0
+		first := firstPause
+		if t.asked = p.wait > 0; t.asked {
+			first = shortPause
+		}
+		pause := min(first<<min(t.faults, 10), lastPause)
 		t.paused = time.Now().Add(max(around(pause), p.wait))
 	}
 	t.faults++

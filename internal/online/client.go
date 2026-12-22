@@ -164,19 +164,20 @@ var (
 // problem is why nothing came of a request, in words for people. It never says
 // what was asked for, nor with which key, so it can go in the log.
 type problem struct {
-	from   *service
-	text   string
-	status int           // the answer's, or 0
-	wait   time.Duration // that the service asked for, or 0
+	from    *service
+	text    string
+	status  int           // the answer's, or 0
+	wait    time.Duration // that the service asked for, or 0
+	picture bool          // it was a picture that we asked for
 }
 
 func (p *problem) Error() string { return p.text }
 
 // refused reports whether the service wants nothing to do with us.
 func (p *problem) refused() bool {
-	// A few of the archive's pictures are locked away, which says nothing about
-	// the rest.
-	return p.from != coverArt && (p.status == http.StatusUnauthorized || p.status == http.StatusForbidden)
+	// A picture that's locked away says nothing about the rest, nor about a key,
+	// which isn't sent for pictures.
+	return !p.picture && (p.status == http.StatusUnauthorized || p.status == http.StatusForbidden)
 }
 
 // passing reports whether it's nothing to do with what was asked, so that other
@@ -211,7 +212,7 @@ func (c *client) get(ctx context.Context, s *service, u url.URL, token string, p
 	defer a.Body.Close()
 	if a.StatusCode != http.StatusOK {
 		_, _ = io.CopyN(io.Discard, a.Body, 4<<10) // so that the connection can be used again
-		p := &problem{from: s, status: a.StatusCode, wait: retryAfter(a.Header.Get("Retry-After"), time.Now())}
+		p := &problem{from: s, status: a.StatusCode, wait: retryAfter(a.Header.Get("Retry-After"), time.Now()), picture: picture}
 		switch {
 		case a.StatusCode == http.StatusTooManyRequests, a.StatusCode == http.StatusServiceUnavailable:
 			p.text = s.name + " is busy."
