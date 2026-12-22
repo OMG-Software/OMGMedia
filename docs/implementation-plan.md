@@ -475,7 +475,7 @@ Notes:
 - Forced tracks in the language of the sound are shown to everyone who hasn't chosen others, if they're text. Forced pictures aren't, as the whole film would have to be converted for a few lines.
 - Browsing devices get `/subtitles/i{item}/{track}.srt` for shared libraries, and casts `/cast/<token>/subtitles.srt`. `captionRules` in `internal/mediaserver` says which devices get which extensions.
 
-**Exit check:** text and image subtitles both work in a browser and on a TV. *Passed for a browser on 2026-12-22, as automated tests in Chromium, on a desktop and a phone-sized screen. There's no test TV, so that part is only tested with a pretend one.*
+**Exit check:** text and image subtitles both work in a browser and on a TV. *Passed for a browser on 2026-12-22, as automated tests in Chromium, on a desktop and a phone-sized screen, and in CI in Playwright's Firefox and WebKit too. There's no test TV, so that part is only tested with a pretend one.*
 
 - In the browser: text from files beside a film, one of them in Windows-1252, and from inside an MKV. The line shown is checked against the time, after seeking and in a converted film that starts part-way. Switching asks the server for nothing but the lines. Drawn text and PGS are checked by the brightness of the picture where they should be.
 - ffmpeg's results are checked by pixels for SRT, ASS, PGS, VobSub and DVB, with and without an offset: there when they should be, and gone when they shouldn't.

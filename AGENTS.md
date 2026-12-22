@@ -187,12 +187,13 @@ All of this is from the source of MiniDLNA or Gerbera §. No device has confirme
 - ffmpeg needs `-fix_sub_duration` to see where VobSub and DVB subtitles end.
 - Answer `503` with `Retry-After`, never `404`, for something that will work later. A TV may remember a `404`.
 - A text track can't be taken away from a media element again. The player makes only one, and empties it.
+- WebKit says that it refused a style sheet whenever a `<select>` appears. That's its own, and not a hole in our content policy.
 - `ffmpeg -encoders` lists what was compiled in, not what the hardware can do. Run a test encode.
 
 ## Testing
 
 - Every bug found on a device gets a regression test built from its captured request.
-- Browser tests are in `web/e2e`, each with its own server and generated media. They also check accessibility, so call `checkAccessibility` on new screens.
+- Browser tests are in `web/e2e`, each with its own server and generated media. They also check accessibility, so call `checkAccessibility` on new screens. The controls over a film hide themselves, so use `pressControl` and `seek`.
 - The controls over a film hide after 3 s, and a click on a hidden one waits. Use `pressControl` in browser tests.
 - Use `testing/synctest` for timers and expiry. No `time.Sleep` in tests.
 - Every `Renderer` implementation runs the shared contract tests in `internal/renderer/renderertest`.
