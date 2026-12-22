@@ -43,11 +43,11 @@ func Input(file string) []string {
 // out of its library, not even if it changes at the last moment. format is
 // ffprobe's name for what the file was when it was scanned.
 func OpenInput(format string) []string {
-	args := []string{"-protocol_whitelist", "file", "-format_whitelist", formats}
+	args := []string{"-protocol_whitelist", openProtocol, "-format_whitelist", formats}
 	if name, _, _ := strings.Cut(format, ","); slices.Contains(strings.Split(formats, ","), name) {
 		args = append(args, "-f", name) // it can't turn out to be anything else
 	}
-	return append(args, "-i", "file:/dev/fd/3") // the first of ExtraFiles
+	return append(args, "-i", openName)
 }
 
 // ExitError reports that the program ran and failed, which usually means
@@ -73,18 +73,19 @@ var errTooMuchOutput = errors.New("too much output")
 // error is an *ExitError only if the program itself reported failure, not if
 // it couldn't start or ctx ended.
 func Run(ctx context.Context, limit int, program string, args ...string) ([]byte, error) {
-	return RunOn(ctx, nil, limit, program, args...)
+	return RunOn(ctx, nil, nil, limit, program, args...)
 }
 
 // RunOn is Run with a file for the program, which its arguments refer to with
-// OpenInput.
-func RunOn(ctx context.Context, file *os.File, limit int, program string, args ...string) ([]byte, error) {
+// OpenInput, and another, which they call OtherFile. Either can be nil. On some
+// systems, the other must be called OtherName.
+func RunOn(ctx context.Context, file, other *os.File, limit int, program string, args ...string) ([]byte, error) {
 	stdout := capped{limit: limit, strict: true}
 	stderr := capped{limit: 2048}
 	cmd := lifecycle.Command(ctx, program, args...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if file != nil {
-		cmd.ExtraFiles = []*os.File{file}
+	if err := hand(cmd, file, nil, other); err != nil {
+		return nil, err
 	}
 	err := cmd.Run()
 	if stdout.exceeded && ctx.Err() == nil {

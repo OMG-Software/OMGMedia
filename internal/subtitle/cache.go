@@ -336,7 +336,7 @@ func (c *Cache) extract(ctx context.Context, j *job, file *os.File, f Film) erro
 			"-fs", strconv.Itoa(MaxFile), "-f", format, "file:"+filepath.Join(j.dir, strconv.Itoa(s.Index)))
 	}
 	start := time.Now()
-	_, err := ffmpeg.RunOn(ctx, file, 1<<10, c.program, args...)
+	_, err := ffmpeg.RunOn(ctx, file, nil, 1<<10, c.program, args...)
 	if _, ok := errors.AsType[*ffmpeg.ExitError](err); ok && found(j.dir) {
 		// The film is damaged, or one of its tracks. This is what there is.
 		c.log.Warn("couldn't read all the subtitles in a film", "path", f.Path, "error", err)

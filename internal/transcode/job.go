@@ -312,7 +312,7 @@ func (j *Job) convert() error {
 	}
 }
 
-const drawnFile = "subtitles"
+const drawnFile = ffmpeg.OtherName
 
 // prepareText puts the text to draw onto the picture, if any, in a file. The
 // first time, that can take as long as reading the whole film.

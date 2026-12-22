@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime/debug"
 	"syscall"
 
 	"github.com/OMG-Software/OMGMedia/internal/api"
@@ -30,6 +29,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/stream"
 	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 	"github.com/OMG-Software/OMGMedia/internal/transcode"
+	"github.com/OMG-Software/OMGMedia/internal/version"
 	"github.com/OMG-Software/OMGMedia/web"
 )
 
@@ -66,7 +66,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if *showVersion {
-		fmt.Fprintln(stdout, "omgmedia", version())
+		fmt.Fprintln(stdout, "omgmedia", version.String())
 		return 0
 	}
 
@@ -157,7 +157,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 	libraries.Changed, manager.Changed = server.PublishScan, server.PublishItems
 	devices.connect(server)
 
-	log.Info("started", "version", version(), "web", listener.Addr().String(), "dlna", devices.String(), "data_dir", cfg.DataDir)
+	log.Info("started", "version", version.String(), "web", listener.Addr().String(), "dlna", devices.String(), "data_dir", cfg.DataDir)
 	if setup {
 		log.Info("no accounts yet; create the first one in the web interface", "setup_code", accounts.SetupCode())
 	}
@@ -189,12 +189,4 @@ func newLogger(cfg config.Log, w io.Writer) *slog.Logger {
 		return slog.New(slog.NewJSONHandler(w, opts))
 	}
 	return slog.New(slog.NewTextHandler(w, opts))
-}
-
-// version comes from the Git tag or commit that Go records in the binary.
-func version() string {
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
-		return info.Main.Version
-	}
-	return "(unknown)"
 }

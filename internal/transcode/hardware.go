@@ -147,7 +147,7 @@ func (m *Manager) try(ctx context.Context, e *encoder) error {
 	if err != nil {
 		return err
 	}
-	got, err := ffmpeg.RunOn(ctx, file, 1<<20, m.FFmpeg, append(append([]string{"-nostdin", "-v", "error"}, ffmpeg.OpenInput(media.MPEGTS)...), look...)...)
+	got, err := ffmpeg.RunOn(ctx, file, nil, 1<<20, m.FFmpeg, append(append([]string{"-nostdin", "-v", "error"}, ffmpeg.OpenInput(media.MPEGTS)...), look...)...)
 	if err != nil {
 		return err
 	}
@@ -175,11 +175,15 @@ func (m *Manager) tryToneMap(ctx context.Context) error {
 func (m *Manager) tryDraw(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, proofTime)
 	defer cancel()
-	file, err := os.CreateTemp(m.Dir, jobPrefix+"proof-")
+	dir, err := os.MkdirTemp(m.Dir, jobPrefix+"proof-")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer os.RemoveAll(dir)
+	file, err := os.Create(filepath.Join(dir, drawnFile))
+	if err != nil {
+		return err
+	}
 	defer file.Close()
 	if _, err := file.WriteString(subtitle.ASS([]subtitle.Cue{{End: time.Minute, Text: []subtitle.Span{{Text: "MMMM"}}}})); err != nil {
 		return err
@@ -187,8 +191,8 @@ func (m *Manager) tryDraw(ctx context.Context) error {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	picture, err := ffmpeg.RunOn(ctx, file, 1<<20, m.FFmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=black:size=320x180",
-		"-vf", "ass=filename=/dev/fd/3,format=gray", "-frames:v", "1", "-f", "rawvideo", "pipe:1")
+	picture, err := ffmpeg.RunOn(ctx, nil, file, 1<<20, m.FFmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=black:size=320x180",
+		"-vf", "ass=filename="+ffmpeg.OtherFile+",format=gray", "-frames:v", "1", "-f", "rawvideo", "pipe:1")
 	if err != nil {
 		return err
 	}

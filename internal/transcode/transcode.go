@@ -434,7 +434,7 @@ func (m *Manager) snap(ctx context.Context, file *os.File, r Request) time.Durat
 	ctx, cancel := context.WithTimeout(ctx, seekTimeout)
 	defer cancel()
 	const slack = time.Millisecond // times are rounded in most kinds of file
-	out, err := ffmpeg.RunOn(ctx, file, 1<<20, m.FFprobe, append([]string{
+	out, err := ffmpeg.RunOn(ctx, file, nil, 1<<20, m.FFprobe, append([]string{
 		"-v", "error", "-select_streams", strconv.Itoa(r.Plan.Video.Index), "-of", "json",
 		// From there, on from the start of the file, for this many packets.
 		"-read_intervals", "+" + seconds(start+slack) + "%+#600",

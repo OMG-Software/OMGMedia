@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -285,6 +286,10 @@ func defaultDataDir(env func(string) string) (string, error) {
 	// The XDG spec says to ignore relative paths.
 	if dir := env("XDG_DATA_HOME"); filepath.IsAbs(dir) {
 		return filepath.Join(dir, "omgmedia"), nil
+	}
+	if runtime.GOOS == "windows" {
+		dir, err := os.UserCacheDir() // %LocalAppData%, which is for data too
+		return filepath.Join(dir, "omgmedia"), err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,9 +33,8 @@ type Process struct {
 	reading sync.WaitGroup
 }
 
-// OtherFile is what the arguments of a program call the second file that Start
-// was given. It can go in a filter, as no name of ours or of a user is in it.
-const OtherFile = "/dev/fd/5"
+// OtherName is what to call a file that a program is given as OtherFile.
+const OtherName = "subtitles"
 
 // Start starts an ffmpeg that reads file, which its arguments refer to with
 // OpenInput, and writes to pipe:1. It may be given other, which they call
@@ -56,12 +56,12 @@ func Start(ctx context.Context, program string, file, other *os.File, args ...st
 	defer report.Close()
 
 	p := &Process{Output: output, ctx: ctx, program: program, output: output}
-	p.cmd = lifecycle.Command(ctx, program, append([]string{"-nostdin", "-v", "error", "-progress", "pipe:4"}, args...)...)
-	p.cmd.Stdout, p.cmd.Stderr, p.cmd.ExtraFiles = stdout, &p.errors, []*os.File{file, report}
-	if other != nil {
-		p.cmd.ExtraFiles = append(p.cmd.ExtraFiles, other)
+	p.cmd = lifecycle.Command(ctx, program, append([]string{"-nostdin", "-v", "error", "-progress", progressPipe}, args...)...)
+	p.cmd.Stdout, p.cmd.Stderr = stdout, &p.errors
+	if err = hand(p.cmd, file, report, other); err == nil {
+		err = p.cmd.Start()
 	}
-	if err := p.cmd.Start(); err != nil {
+	if err != nil {
 		output.Close()
 		progress.Close()
 		return nil, err
@@ -75,7 +75,11 @@ func Start(ctx context.Context, program string, file, other *os.File, args ...st
 	return p, nil
 }
 
-// follow reads the reports that ffmpeg makes twice a second.
+// progressLine is one that ffmpeg writes for programs, like "fps=25.00".
+var progressLine = regexp.MustCompile(`^[a-z0-9_]+=`)
+
+// follow reads the reports that ffmpeg makes twice a second. On Windows, its
+// errors are among them.
 func (p *Process) follow(r io.Reader) {
 	lines := bufio.NewScanner(r)
 	for lines.Scan() {
@@ -83,6 +87,8 @@ func (p *Process) follow(r io.Reader) {
 			if us, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err == nil && us > 0 {
 				p.made.Store(us)
 			}
+		} else if !progressLine.MatchString(lines.Text()) {
+			_, _ = p.errors.Write(append(lines.Bytes(), '\n'))
 		}
 	}
 	_, _ = io.Copy(io.Discard, r) // or it would wait for us

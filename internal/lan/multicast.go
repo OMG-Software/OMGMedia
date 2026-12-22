@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"sync"
 	"syscall"
 
 	"golang.org/x/net/ipv4"
@@ -16,6 +17,11 @@ import (
 type Multicast struct {
 	c     *ipv4.PacketConn
 	group netip.AddrPort
+
+	// Windows can't be told with each packet which interface to use. Then it's
+	// set before each, and mu is held until the packet is sent.
+	oneByOne bool
+	mu       sync.Mutex
 }
 
 // ListenMulticast opens a socket on an address and port. ttl is how many
@@ -38,8 +44,8 @@ func newMulticast(c net.PacketConn, group netip.AddrPort, ttl int) (*Multicast, 
 		return nil, errors.Join(err, c.Close())
 	}
 	// Not every system can do this. If not, the sender's address has to do.
-	_ = p.SetControlMessage(ipv4.FlagInterface, true)
-	return &Multicast{p, group}, nil
+	err = p.SetControlMessage(ipv4.FlagInterface, true)
+	return &Multicast{c: p, group: group, oneByOne: err != nil}, nil
 }
 
 // Read waits for a packet and reports who sent it, and the index of the
@@ -58,6 +64,13 @@ func (m *Multicast) Read(buf []byte) (n int, from netip.AddrPort, index int, err
 
 // Write sends a packet by way of one network.
 func (m *Multicast) Write(data []byte, via Network, to netip.AddrPort) error {
+	if m.oneByOne {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if err := m.c.SetMulticastInterface(&net.Interface{Index: via.Index, Name: via.Name}); err != nil {
+			return err
+		}
+	}
 	control := &ipv4.ControlMessage{IfIndex: via.Index, Src: via.Addr.Addr().AsSlice()}
 	_, err := m.c.WriteTo(data, control, net.UDPAddrFromAddrPort(to))
 	return err

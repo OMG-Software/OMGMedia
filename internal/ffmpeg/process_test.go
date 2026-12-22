@@ -23,7 +23,7 @@ func TestOpenInput(t *testing.T) {
 		got := OpenInput(format)
 		i := slices.Index(got, "-f")
 		if (i < 0) != (want == "") || (i >= 0 && got[i+1] != want) || !slices.Contains(got, "-format_whitelist") ||
-			!strings.HasPrefix(strings.Join(got, " "), "-protocol_whitelist file ") || got[len(got)-1] != "file:/dev/fd/3" {
+			!strings.HasPrefix(strings.Join(got, " "), "-protocol_whitelist "+openProtocol+" ") || got[len(got)-1] != openName {
 			t.Errorf("%s: got %v", format, got)
 		}
 	}
