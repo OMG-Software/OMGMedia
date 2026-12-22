@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"os/user"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -949,4 +950,23 @@ func TestIgnoringCase(t *testing.T) {
 	f.rescan()
 	f.wantItem("FILM.mkv", id)
 	f.unchanged(2)
+}
+
+func TestMayNotWrite(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("nothing is forbidden this way")
+	}
+	f := newFixture(t, media.Videos, "a.mkv")
+	ctx := t.Context()
+	f.must(f.SetWritable(ctx, f.lib.ID, false))
+	f.must(os.RemoveAll(filepath.Join(f.root, ownFolder))) // generated for this test
+	f.must(os.Chmod(f.root, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(f.root, 0o755) })
+	err := f.SetWritable(ctx, f.lib.ID, true)
+	f.wantKind("write to a folder that isn't ours", err, Unavailable)
+	me, unknown := user.Current()
+	f.must(unknown)
+	if !strings.Contains(err.Error(), "the user "+me.Username) {
+		t.Errorf("it doesn't say who the server runs as: %v", err)
+	}
 }

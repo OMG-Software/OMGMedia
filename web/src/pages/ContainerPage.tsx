@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Image, ListPlus, Play } from 'lucide-react';
+import { ChevronRight, Image, ListPlus, Play, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { APIError } from '../api';
-import { containerQuery, librariesQuery, pageQuery, useGuest } from '../data';
+import { containerQuery, librariesQuery, meQuery, pageQuery, useGuest } from '../data';
 import { count } from '../format';
 import { AddToPlaylist } from '../manage/AddToPlaylist';
 import { ContainerPicture, useOnlinePicture } from '../manage/OnlinePicture';
@@ -14,6 +14,7 @@ import { Picture } from '../parts/Picture';
 import { StarButton } from '../parts/StarButton';
 import { useTitle } from '../parts/useTitle';
 import { useOpen } from '../player/usePlayer';
+import { uploadTo } from '../upload/address';
 
 export function ContainerPage() {
   const id = Number(useParams().id);
@@ -23,6 +24,7 @@ export function ContainerPage() {
   const first = useQuery(pageQuery(path, 0)).data;
   const open = useOpen();
   const guest = useGuest();
+  const admin = useQuery(meQuery).data?.role === 'admin';
   const [adding, setAdding] = useState(false);
   const changeable = useOnlinePicture(container.data);
   const [picturing, setPicturing] = useState(false);
@@ -35,6 +37,8 @@ export function ContainerPage() {
 
   const { kind, title, ancestors } = container.data;
   const isAlbum = kind === 'album';
+  // The top folder is the library, so it isn't part of the path.
+  const folder = [...ancestors.filter((a) => a.parent_id).map((a) => a.title), title].join('/');
   const pictured = isAlbum || (kind === 'series' && library?.online_pictures);
   const layout: Layout = isAlbum || (kind === 'folder' && library?.kind === 'music') ? 'rows' : library?.kind === 'videos' ? 'wide' : 'square';
   const index = first?.entries.findIndex((e) => e.type === 'item' && e.item.kind === 'audio') ?? -1;
@@ -77,6 +81,11 @@ export function ContainerPage() {
               <button type="button" onClick={() => setPicturing(true)}>
                 <Image aria-hidden /> Picture
               </button>
+            )}
+            {admin && library && kind === 'folder' && (
+              <Link className="button" to={uploadTo(library.id, folder)}>
+                <Upload aria-hidden /> Upload
+              </Link>
             )}
             {library?.kind === 'music' && kind !== 'folder' && <StarButton path={`/containers/${id}`} starred={container.data.starred} />}
           </div>

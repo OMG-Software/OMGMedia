@@ -7,6 +7,7 @@ import { client, librariesQuery, meQuery, uploadsQuery } from '../data';
 import { ago, count, fileSize } from '../format';
 import { LibraryFolders, pathOf, type Destination } from '../manage/LibraryFolders';
 import { Field } from '../parts/Field';
+import { Confirm } from '../parts/FormDialog';
 import { Message, NotFound } from '../parts/Message';
 import { useTitle } from '../parts/useTitle';
 import { isSame, uploader, type Job } from '../upload/uploader';
@@ -21,17 +22,22 @@ export function UploadPage() {
   const [search, setSearch] = useSearchParams();
   if (!admin) return <NotFound />;
   if (!libraries) return <p className="loading">Loading…</p>;
-  const writable = libraries.filter((l) => l.writable);
-  const library = writable.find((l) => l.id === Number(search.get('library'))) ?? writable[0];
+  const library = libraries.find((l) => l.id === Number(search.get('library'))) ?? libraries.find((l) => l.writable) ?? libraries[0];
   return (
     <div className="narrow">
       <h1>Upload</h1>
       {library ? (
-        <Chooser key={library.id} library={library} all={writable} onLibrary={(id) => setSearch({ library: String(id) }, { replace: true })} />
+        <Chooser
+          key={library.id}
+          library={library}
+          all={libraries}
+          start={search.get('folder') ?? ''}
+          onLibrary={(id) => setSearch({ library: String(id) }, { replace: true })}
+        />
       ) : (
-        <Message title="No library can be added to">
+        <Message title="There's no library yet">
           <p>
-            Libraries are read-only until you say otherwise. Edit one in <Link to="/settings">Settings</Link> to let admins change its files.
+            Add one in <Link to="/settings">Settings</Link> first.
           </p>
         </Message>
       )}
@@ -41,8 +47,15 @@ export function UploadPage() {
   );
 }
 
-function Chooser({ library, all, onLibrary }: { library: Library; all: Library[]; onLibrary: (id: number) => void }) {
-  const [to, setTo] = useState<Destination>({ folder: '', added: '' });
+interface ChooserProps {
+  library: Library;
+  all: Library[];
+  start: string; // the folder to begin with, or '' for the top
+  onLibrary: (id: number) => void;
+}
+
+function Chooser({ library, all, start, onLibrary }: ChooserProps) {
+  const [to, setTo] = useState<Destination>({ folder: start, added: '' });
   const [over, setOver] = useState(false);
   const add = (files: FileList | null) => {
     if (files?.length) void uploader.add([...files], library.id, pathOf(to));
@@ -64,23 +77,55 @@ function Chooser({ library, all, onLibrary }: { library: Library; all: Library[]
           ))}
         </select>
       </div>
-      <LibraryFolders libraryID={library.id} value={to} onChange={setTo} />
-      <div className={over ? 'drop over' : 'drop'} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrag}>
-        <FileUp aria-hidden />
-        <label className="button primary">
-          Choose files
-          <input
-            type="file"
-            multiple
-            onChange={(e) => {
-              add(e.target.files);
-              e.target.value = '';
-            }}
-          />
-        </label>
-        <p>or drop them here. Subtitles can come along with films.</p>
-      </div>
+      {library.writable ? (
+        <>
+          <LibraryFolders libraryID={library.id} value={to} onChange={setTo} />
+          <div className={over ? 'drop over' : 'drop'} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrag}>
+            <FileUp aria-hidden />
+            <label className="button primary">
+              Choose files
+              <input
+                type="file"
+                multiple
+                onChange={(e) => {
+                  add(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            <p>or drop them here. Subtitles can come along with films.</p>
+          </div>
+        </>
+      ) : (
+        <ReadOnly library={library} />
+      )}
     </div>
+  );
+}
+
+/** Libraries are read-only until an admin says otherwise. This is where they can. */
+function ReadOnly({ library }: { library: Library }) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <>
+      <p>{library.name} is read-only, so nothing can be uploaded to it yet.</p>
+      <div className="actions">
+        <button type="button" className="primary" onClick={() => setAsking(true)}>
+          Allow uploads
+        </button>
+      </div>
+      {asking && (
+        <Confirm
+          title={`Allow uploads to ${library.name}?`}
+          action="Allow"
+          run={() => call('PATCH', `/libraries/${library.id}`, { writable: true })}
+          onDone={() => void client.invalidateQueries({ queryKey: librariesQuery.queryKey })}
+          onClose={() => setAsking(false)}
+        >
+          <p>Admins can then also rename, move and delete the files in it. Deleted files wait in a trash folder. You can turn this off again in Settings.</p>
+        </Confirm>
+      )}
+    </>
   );
 }
 

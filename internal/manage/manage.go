@@ -22,6 +22,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/user"
 	"path"
 	"path/filepath"
 	"slices"
@@ -254,6 +255,9 @@ func (m *Manager) SetWritable(ctx context.Context, libraryID int64, writable boo
 				m.Log.Warn("can't make a library writable", "library", lib.Name, "error", err)
 				if e, ok := errors.AsType[*Error](err); ok {
 					return e
+				}
+				if me, unknown := user.Current(); unknown == nil && errors.Is(err, fs.ErrPermission) {
+					return refuse(Unavailable, "The server isn't allowed to write to that folder. It runs as the user %s, who has to be allowed to.", me.Username)
 				}
 				return refuse(Unavailable, "The server can't write to that folder: %v.", cause(err))
 			}

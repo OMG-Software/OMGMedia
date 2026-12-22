@@ -334,7 +334,9 @@ This is apart from sharing a library with TVs, which never log in. A library can
 
 Titles, tags and pictures can be edited at once, and your files aren't touched by that.
 
-To upload, rename, move or delete files, an admin has to edit the library under **Settings → Libraries** and turn on **Let admins change the files**. Try that on a copy first. Deleted files wait in the library's trash until an admin deletes them for good.
+To upload files, open the library, or a folder in it, and press **Upload**. Only admins can. New libraries are read-only, so the first time you're asked whether to allow it.
+
+That also lets admins rename, move and delete files. It's the same as **Let admins change the files** when you edit the library under **Settings → Libraries**, where you can turn it off again. Try it on a copy first. Deleted files wait in the library's trash until an admin deletes them for good.
 
 ### Posters and album covers from the internet
 

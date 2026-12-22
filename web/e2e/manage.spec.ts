@@ -122,6 +122,40 @@ test('a film is uploaded, edited, renamed, deleted and restored while a TV brows
   await tv.stop();
 });
 
+test('files are uploaded from the library that they go to', async ({ page, server, folder }) => {
+  await server.prepare(page.request);
+  const library = await addWritable(page.request, server, 'videos', folder);
+  const readOnly = (writable: boolean) => page.request.patch(`${server.url}/api/v1/libraries/${library.id}`, { data: { writable } });
+  expect((await readOnly(false)).status()).toBe(200);
+  const before = files(library.root);
+  const [film, episode] = [join(folder, 'Brought Along (2021).mp4'), join(folder, 'Harbour S09E09.mp4')];
+  copyFileSync(join(library.root, 'Harbour/Harbour S01E01.mp4'), film);
+  copyFileSync(film, episode);
+
+  // The library is read-only, as every new one is.
+  await page.goto(`${server.url}/library/${library.id}`);
+  await page.getByRole('link', { name: 'Upload' }).click();
+  await expect(page.getByLabel('Library', { exact: true })).toHaveValue(String(library.id));
+  await expect(page.getByText('is read-only')).toBeVisible();
+  await expect(page.getByLabel('Choose files')).toHaveCount(0);
+  await checkAccessibility(page);
+  await page.getByRole('button', { name: 'Allow uploads' }).click();
+  await checkAccessibility(page);
+  await answer(page, 'Allow');
+  await choose(page, film);
+  await expect(jobs(page).filter({ hasText: 'Done' })).toHaveCount(1, patient);
+
+  // From a folder, they go to that folder.
+  await page.goto(`${server.url}/library/${library.id}/folders`);
+  await page.getByRole('main').getByRole('link', { name: 'Harbour Folder' }).click();
+  await expect(page.getByRole('heading', { name: 'Harbour', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Upload' }).click();
+  await expect(page.getByText('Folder: Harbour')).toBeVisible();
+  await choose(page, episode);
+  await expect(jobs(page).filter({ hasText: 'Done' })).toHaveCount(1, patient);
+  expect(files(library.root)).toEqual([...before, 'Brought Along (2021).mp4', 'Harbour/Harbour S09E09.mp4'].sort());
+});
+
 test('an upload goes on after a reload and a restart', async ({ page, server, folder }) => {
   await server.prepare(page.request);
   const library = await addWritable(page.request, server, 'videos', folder);

@@ -7,6 +7,7 @@ import { PlayList } from '../manage/PlayList';
 import { EntryList, type Layout } from '../parts/EntryList';
 import { Message, NotFound, Problem } from '../parts/Message';
 import { useTitle } from '../parts/useTitle';
+import { uploadTo } from '../upload/address';
 
 interface View {
   name: string; // in the address
@@ -53,15 +54,15 @@ export function LibraryPage() {
         <h1>{library.name}</h1>
         <div className="actions">
           {library.kind !== 'photos' && library.items > 0 && <PlayList path={`/libraries/${library.id}/items`} inOrder={false} />}
+          {admin && (
+            <Link className="button" to={uploadTo(library.id)}>
+              <Upload aria-hidden /> Upload
+            </Link>
+          )}
           {admin && library.writable && (
-            <>
-              <Link className="button" to={`/upload?library=${library.id}`}>
-                <Upload aria-hidden /> Upload
-              </Link>
-              <Link className="button" to="/trash">
-                <Trash2 aria-hidden /> Trash
-              </Link>
-            </>
+            <Link className="button" to="/trash">
+              <Trash2 aria-hidden /> Trash
+            </Link>
           )}
         </div>
       </div>
