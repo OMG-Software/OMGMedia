@@ -1,0 +1,211 @@
+# OMGMedia
+
+OMGMedia is a media server for your home. It takes the films, music and photos on one computer and makes them available to everything else on your network:
+
+- **In a web browser**, on any computer, phone or tablet. This is also where you manage your media.
+- **On TVs, consoles and media players**, which find the server by themselves and browse it with their own menus. It's DLNA-compatible.
+- **Sent from the browser to a TV, speaker or Chromecast.** The web page becomes the remote control, and playing goes on when you close it.
+
+What a device can't play is converted as it plays, with your graphics card if it can help. Your media stays on your network, there's no subscription, and it's all one program.
+
+> [!IMPORTANT]
+> **OMGMedia is new, and hasn't been tried on a real TV, console, speaker or Chromecast yet.** It has only been tested with browsers, other software and pretend devices. [Tell us](https://github.com/OMG-Software/OMGMedia/issues) how it goes with yours.
+
+**Contents:** [What it does](#what-it-does) · [Set it up](#set-it-up) · [Use it on your devices](#use-it-on-your-devices) · [Privacy and safety](#privacy-and-safety) · [Settings](#settings) · [When something doesn't work](#when-something-doesnt-work) · [Development](#development)
+
+## What it does
+
+- Plays films, series, music and photos, and remembers where each person stopped.
+- Moves a film from the browser to a TV and back, at the same place.
+- Shows subtitles, from files beside a film or from inside it, and lets you choose the sound track.
+- Keeps itself up to date when files are added, renamed or removed.
+- Lets you edit titles and pictures, upload, rename, move, delete and restore, if you allow that.
+- Has playlists, search, and accounts for the people at home.
+
+It doesn't do live TV, copy-protected media or access from outside your home, and it doesn't fetch posters or descriptions from the internet.
+
+## Set it up
+
+### What you need
+
+- A computer that stays on while you're watching. OMGMedia is developed and tested on **Linux**. Other systems haven't been tried.
+- **ffmpeg** with `ffprobe`. It's tested with versions 8 and 9.
+- To build it: **Go 1.27.5** or newer, **Node.js 24**, `git` and `make`. There are no ready-made downloads yet.
+
+On Fedora, ffmpeg from [RPM Fusion](https://rpmfusion.org/) plays more formats than Fedora's own. On Debian and Ubuntu, use `sudo apt install ffmpeg`.
+
+### Install it
+
+```bash
+git clone https://github.com/OMG-Software/OMGMedia.git
+cd OMGMedia
+make build
+```
+
+That makes one program, `bin/omgmedia`, which has everything in it. You can copy it anywhere.
+
+### Start it
+
+```bash
+./bin/omgmedia
+```
+
+Starting it tells the devices on your network that it's there. They only see libraries that you choose to share.
+
+1. On the same computer, open **<http://localhost:8080>**.
+2. Choose a name and a password. This first account is an admin.
+3. Choose **Add your first library**. Say whether it holds videos, music or photos, pick the folder, and decide whether TVs may see it.
+
+Things appear while the folder is being read. You can add more libraries under **Settings**, and accounts for other people under **Settings → People**.
+
+To set it up from another computer, you also need the `setup_code` that the server writes to its log. That stops somebody else on your network from getting there first.
+
+### Let other devices reach it
+
+If the computer has a firewall, open these ports to your home network:
+
+| Port | For |
+|---|---|
+| TCP 8080 | The web page |
+| TCP 8200 | TVs, speakers, consoles and Chromecasts |
+| UDP 1900 | Being found by TVs, and finding them |
+| UDP 5353 | Finding Chromecasts |
+
+With `firewalld` (Fedora):
+
+```bash
+sudo firewall-cmd --permanent --add-port={8080/tcp,8200/tcp,1900/udp,5353/udp} && sudo firewall-cmd --reload
+```
+
+With `ufw` (Ubuntu), putting in your own network's address:
+
+```bash
+sudo ufw allow from 192.168.1.0/24
+```
+
+**Never forward these ports on your router.** Port 8200 has no login. To watch from elsewhere, use a VPN to your home.
+
+## Use it on your devices
+
+Find the server's address first. On the server, `hostname -I` shows it, for example `192.168.1.20`. Devices have to be on the same network, and not on a guest Wi-Fi.
+
+| Device | How |
+|---|---|
+| Computer, phone or tablet | [Web browser](#computers-phones-and-tablets) |
+| Smart TV | [Its own media player](#tvs-consoles-and-media-players), or [send to it from the browser](#send-it-to-a-tv-speaker-or-chromecast) |
+| Chromecast, Google TV | [Send to it from the browser](#send-it-to-a-tv-speaker-or-chromecast) |
+| Games console, streaming stick or box | [An app that supports DLNA](#tvs-consoles-and-media-players) |
+| Network speaker or receiver | [Send to it from the browser](#send-it-to-a-tv-speaker-or-chromecast), if it supports DLNA or Google Cast |
+| Apple TV | [An app that supports DLNA](#tvs-consoles-and-media-players), such as VLC. AirPlay [isn't supported](docs/airplay.md) |
+
+### Computers, phones and tablets
+
+Open `http://` followed by the server's address and `:8080`, such as `http://192.168.1.20:8080`, and log in. There's nothing to install. On a phone, add the page to the home screen to find it again easily.
+
+In the player, choose the quality, subtitles and sound track with the buttons at the bottom. With a keyboard:
+
+| Key | Does |
+|---|---|
+| Space or `k` | Play or pause |
+| ← → | Back or forward 10 seconds |
+| ↑ ↓ | Volume |
+| `m` | Sound off or on |
+| `f` | Full screen |
+| `c` | Subtitles off or on |
+| `n`, `p` | Next, previous |
+| Esc | Leave the player |
+
+### TVs, consoles and media players
+
+These need a library that you chose to share. You can change that at any time by editing it under **Settings → Libraries**.
+
+1. On the device, open its media player, or the list of inputs or sources. The name differs: look for "Media Player", "Media Servers", "Connected devices" or "DLNA".
+2. Choose **OMGMedia**, followed by the name of the computer.
+3. Browse to something, and play it.
+
+If the device has no such thing, install an app that supports DLNA or UPnP. **VLC** and **Kodi** are free and exist for most systems:
+
+- **VLC on a computer:** View → Playlist → Local Network → Universal Plug'n'Play.
+- **VLC on a phone or TV:** look for the local network under Browse or Network.
+- **Kodi:** Videos → Files → Add videos → Browse → UPnP devices.
+
+### Send it to a TV, speaker or Chromecast
+
+1. In the browser, open a film, song or playlist, and choose **Play on…**. You can also use the cast button in the player while something is playing.
+2. Choose the device. It has to be on, and can take a few seconds to appear.
+3. Use the bar at the bottom of the page to pause, move, change the volume, or choose subtitles and sound. **Play here instead** brings it back to the browser.
+
+You can close the browser, and it plays on. Anyone who's logged in can control it. This works for libraries that aren't shared too: only the thing you play is made available to the device, for a limited time.
+
+Chromecasts need an internet connection to start, because they load their player from Google. The media itself stays on your network. Photos can't be sent to a device yet.
+
+### Manage your media
+
+Titles, tags and pictures can be edited at once, and your files aren't touched by that.
+
+To upload, rename, move or delete files, an admin has to edit the library under **Settings → Libraries** and turn on **Let admins change the files**. Try that on a copy first. Deleted files wait in the library's trash until an admin deletes them for good.
+
+### Devices that misbehave
+
+**Settings → Devices** lists what has connected. For each device, an admin can limit the quality, draw subtitles onto the picture, choose another profile, or block it. [Device profiles](docs/device-profiles.md) are small text files that say how to treat a device, and you can write your own.
+
+## Privacy and safety
+
+- **Everyone on your network can open what you share with devices**, because TVs can't log in. Keep a library private if that's not what you want. It then only shows to people who log in.
+- **The web page uses plain HTTP** unless you give it a certificate, so passwords could be read by others on the network. Set `web.tls_cert` and `web.tls_key` to use HTTPS.
+- **Libraries are read-only** until an admin says otherwise.
+- **Backups:** the accounts, edits, playlists and history are in the data directory. Stop the server before you copy it. Your media isn't in there.
+
+## Settings
+
+The defaults suit most homes. Settings can go in `~/.config/omgmedia/config.toml`:
+
+```toml
+data_dir = "/srv/omgmedia"   # default: ~/.local/share/omgmedia
+
+[web]
+listen = ":8080"
+
+[dlna]
+name = "Living room server"  # what TVs show
+# enabled = false            # not found by devices, and can't play on them
+
+[transcode]
+max_jobs = 2                 # how much is converted at once
+```
+
+Each one is also a flag and an environment variable: `web.listen` is `-web-listen` and `OMGMEDIA_WEB_LISTEN`. To see them all:
+
+```bash
+./bin/omgmedia -help
+```
+
+## When something doesn't work
+
+| Problem | Try |
+|---|---|
+| Another device can't open the web page | Check the address and the firewall. Use `http://`, not `https://` |
+| "This server doesn't go by that name" | Use the IP address, or add the name to `web.allowed_hosts` |
+| The TV doesn't list the server | Is a library shared? Is the TV on the same network, not guest Wi-Fi? Is UDP 1900 open? Then turn the TV off and on |
+| The TV finds the server but can't open it | Open TCP 8200 |
+| A TV or Chromecast isn't under **Play on…** | Turn it on and wait two minutes. A strict firewall can also block its answers, as they come to a port that changes, so allow your whole home network |
+| It worked in a container or virtual machine, but no devices are found | Use the host's network, or a bridged one. Devices are found with multicast, which others don't pass on |
+| `dlna.listen: address already in use` | Another media server is running. Stop it, or choose another port with `-dlna-listen :8201` |
+| A film won't play, or stutters | Choose a lower quality. **Settings → Converting** shows what's being converted, and why |
+| No subtitles on the TV | Turn on **Draw them onto the picture**, in the subtitle choices |
+
+If that doesn't help, start the server with `-log-level debug`, or make a recording of the device under **Settings → Devices**. It leaves out private details, but look through it before you add it to an [issue](https://github.com/OMG-Software/OMGMedia/issues).
+
+## Development
+
+```bash
+make check   # formatting, linters and tests
+make dev     # run it, with its data in .dev/
+```
+
+- [AGENTS.md](AGENTS.md) has the commands, rules and protocol details.
+- [The implementation plan](docs/implementation-plan.md) has the design, what's built and what comes next.
+
+## Licence
+
+[GPLv3](LICENSE). OMGMedia isn't certified by, or connected with, the DLNA organisation, Google or Apple.
