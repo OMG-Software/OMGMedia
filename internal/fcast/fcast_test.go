@@ -352,11 +352,15 @@ func TestUselessReceivers(t *testing.T) {
 					_ = WritePacket(c, 3, OpPong, nil)
 					tt.do(c)
 				})
+				before := time.Now()
 				c, err := dial(t, n, "", func(any) {})
 				if err != nil {
-					t.Fatal(err)
+					// It can be over before Dial has returned, which then says why.
+					if !strings.Contains(err.Error(), tt.want) {
+						t.Errorf("no connection: %v", err)
+					}
+					return
 				}
-				before := time.Now()
 				<-c.Done()
 				if err := c.Err(); err == nil || !strings.Contains(err.Error(), tt.want) {
 					t.Errorf("it ended with %v", err)
