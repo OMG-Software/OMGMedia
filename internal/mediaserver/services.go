@@ -89,7 +89,7 @@ var formats = sync.OnceValue(func() string {
 	for _, p := range upnp.Profiles {
 		all = append(all, "http-get:*:"+p.MIMEType+":DLNA.ORG_PN="+p.Name)
 	}
-	return strings.Join(all, ",")
+	return strings.Join(append(all, "http-get:*:"+upnp.CaptionType+":*"), ",")
 })
 
 // connectionManager says which formats there are. We don't keep track of

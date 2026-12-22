@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
 )
@@ -96,7 +98,7 @@ func writeSources(ctx context.Context, work string) error {
 	if err := os.WriteFile(filepath.Join(work, "text.srt"), []byte(subtitleText), 0o600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(work, "image.sup"), pgsSubtitle(), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(work, "image.sup"), PGS(image.Pt(320, 180), image.Rect(80, 140, 240, 164), 200*time.Millisecond, 1800*time.Millisecond), 0o600); err != nil {
 		return err
 	}
 	args := join([]string{"-f", "lavfi", "-i", picture}, h264...)

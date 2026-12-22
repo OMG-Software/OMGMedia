@@ -24,6 +24,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
+	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 )
 
 const (
@@ -74,7 +75,9 @@ type Config struct {
 	// Encoder is what may convert pictures: Auto, Software, or one kind of
 	// hardware.
 	Encoder string
-	Log     *slog.Logger
+	// Subtitles reads those that are to be drawn onto a film.
+	Subtitles *subtitle.Cache
+	Log       *slog.Logger
 }
 
 // Manager runs the conversions.
@@ -93,7 +96,8 @@ type Manager struct {
 	stopped  map[string]time.Time // the IDs of jobs that an admin stopped
 	encoders []*encoder           // best first
 	toneMap  bool                 // whether ffmpeg can
-	proved   bool                 // whether the last two are known
+	cantDraw bool                 // whether ffmpeg can't draw text
+	proved   bool                 // whether the last three are known
 }
 
 // New makes a manager, and clears away anything that a crash left behind.
@@ -208,6 +212,11 @@ func (m *Manager) Open(ctx context.Context, r Request) (*Job, error) {
 	file.Close()
 	plan := r.Plan
 	plan.Reasons = nil // they don't change the result
+	if drawn := plan.Drawn(); drawn != nil {
+		plan.Subtitle = &playback.Subtitle{Track: *drawn, How: playback.Draw}
+	} else {
+		plan.Subtitle = nil // what goes beside a film doesn't either
+	}
 	key, err := json.Marshal([]any{r.Source.Root, r.Source.Path, stat.Size(), stat.ModTime().UnixNano(), plan, r.Start})
 	if err != nil {
 		return nil, err

@@ -78,6 +78,7 @@ func TestDecideOnSamples(t *testing.T) {
 		"subs-text.mkv":    {"remux hls h264 aac: MKV files", "direct", "direct"},
 		"subs-pgs.mkv":     {"remux hls h264 aac: MKV files", "direct", "direct"},
 		"subs-vobsub.mkv":  {"remux hls h264 aac: MKV files", "direct", "direct"},
+		"subs-dvb.ts":      {"remux hls h264 aac: MPEGTS files", "remux hls h264 aac: MPEGTS files", "direct"},
 		"rotated.mp4":      {"direct", "direct", "direct"},
 		"vfr.mp4":          {"direct", "direct", "direct"},
 		"truncated.mkv":    {"transcode hls h264 aac*: MKV files; DTS sound", "transcode hls h264 aac*: DTS sound", "transcode mpegts h264 aac*: DTS sound"},

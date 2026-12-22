@@ -36,6 +36,7 @@ type Config struct {
 	FFmpeg    string
 	Library   Library
 	Artwork   Artwork
+	Subtitles Subtitles
 	Transcode Transcode
 	Web       Web
 	DLNA      DLNA
@@ -44,6 +45,11 @@ type Config struct {
 
 // Artwork controls the thumbnail cache.
 type Artwork struct {
+	CacheSize int64 // bytes
+}
+
+// Subtitles controls the cache of text that was taken out of films.
+type Subtitles struct {
 	CacheSize int64 // bytes
 }
 
@@ -110,6 +116,7 @@ var settings = []setting{
 	{"ffprobe_path", "the ffprobe program (default ffprobe)", setString(func(c *Config) *string { return &c.FFprobe })},
 	{"ffmpeg_path", "the ffmpeg program (default ffmpeg)", setString(func(c *Config) *string { return &c.FFmpeg })},
 	{"artwork.cache_mb", "most space for cached thumbnails, in MB (default 512)", setCacheSize},
+	{"subtitles.cache_mb", "most space for subtitles taken out of films, in MB (default 128)", setSubtitleSize},
 	{"transcode.max_jobs", "how many films or songs can be converted at once, or 0 for none (default 3)", setMaxJobs},
 	{"transcode.cache_mb", "most space for what's being converted, in MB (default 4096)", setTranscodeSize},
 	{"transcode.encoder", "what may convert pictures: auto, software, nvenc, qsv or vaapi (default auto, which uses the first hardware that works)", setEncoder},
@@ -159,6 +166,7 @@ func (l *Loader) Load(lookupEnv func(string) (string, bool)) (Config, error) {
 		FFprobe:   "ffprobe",
 		FFmpeg:    "ffmpeg",
 		Artwork:   Artwork{CacheSize: 512 << 20},
+		Subtitles: Subtitles{CacheSize: 128 << 20},
 		Transcode: Transcode{MaxJobs: 3, CacheSize: 4 << 30, Encoder: transcode.Auto},
 		Web:       Web{Listen: ":8080"},
 		DLNA:      DLNA{Enabled: true, Listen: ":8200"},
@@ -319,6 +327,12 @@ func whole(v string, least, most int) (int, error) {
 func setCacheSize(c *Config, v string) error {
 	mb, err := whole(v, 10, 1<<20)
 	c.Artwork.CacheSize = int64(mb) << 20
+	return err
+}
+
+func setSubtitleSize(c *Config, v string) error {
+	mb, err := whole(v, 10, 1<<20)
+	c.Subtitles.CacheSize = int64(mb) << 20
 	return err
 }
 

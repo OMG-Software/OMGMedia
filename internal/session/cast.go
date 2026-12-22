@@ -16,6 +16,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
+	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 	"github.com/OMG-Software/OMGMedia/internal/transcode"
 )
 
@@ -44,6 +45,7 @@ const (
 	tokenSlack = time.Hour
 
 	convertTime  = 30 * time.Second // for the first few seconds of something
+	subtitleTime = 3 * time.Second  // for text that has to be taken out of a film
 	goodbyeTime  = 10 * time.Second // for the last things to do
 	shutdownTime = 3 * time.Second
 	// drift is how far the position can be from where it was expected before
@@ -70,8 +72,12 @@ type cast struct {
 	told   Session // what others were last told
 	loaded loaded
 	skips  int // since anything last played
-	saved  time.Time
-	quiet  time.Time // since when it hasn't been playing or paused
+	// subtitle is what someone chose for this item, as in Request, and choice
+	// is what to look for in others.
+	subtitle string
+	choice   media.SubtitleChoice
+	saved    time.Time
+	quiet    time.Time // since when it hasn't been playing or paused
 }
 
 // loaded is about what the device has now.
@@ -87,7 +93,8 @@ type loaded struct {
 	converted bool          // it isn't the original
 	start     time.Duration // the place in the item where what the device has starts
 	failed    bool          // it wouldn't play the original
-	again     bool          // it has to be loaded again before it goes on, at seek.to
+	plan      playback.Decision
+	again     bool // it has to be loaded again before it goes on, at seek.to
 
 	position time.Duration // the last that the device gave while playing
 	when     time.Time     // it did; zero if it isn't moving
@@ -142,7 +149,7 @@ func (c *cast) explain(err error) error {
 		return ErrReplaced
 	case cause != nil:
 		return ErrNotFound
-	case errors.Is(err, ErrNoNeighbour), errors.Is(err, store.ErrNotFound), errors.Is(err, ErrList),
+	case errors.Is(err, ErrNoNeighbour), errors.Is(err, store.ErrNotFound), errors.Is(err, ErrList), errors.Is(err, ErrNoSubtitle),
 		errors.Is(err, transcode.ErrBusy), errors.Is(err, transcode.ErrStopped), errors.Is(err, transcode.ErrStopping), errors.Is(err, stream.ErrGone):
 		return err
 	}
@@ -235,8 +242,8 @@ func (c *cast) load(t track, at time.Duration, auto bool) error { return c.loadA
 
 // loadAs is load for something that the device may already have failed to play.
 func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
-	quality, _ := playback.QualityNamed(c.snapshot().Quality)
-	f, info, plan, err := c.m.playable(c.ctx, t.item, c.caps, quality, failed)
+	want := c.wish(t.item.ID, failed)
+	f, info, plan, err := c.m.playable(c.ctx, t.item, c.caps, want)
 	if err != nil {
 		return err
 	}
@@ -244,10 +251,18 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 	if err != nil {
 		return err
 	}
+	if track := plan.Subtitle; track != nil && !c.readable(subtitle.Film{Root: lib.Root, Path: f.Path, Info: info}, track) {
+		// The film matters more.
+		want.subtitle = media.NoSubtitles
+		if f, info, plan, err = c.m.playable(c.ctx, t.item, c.caps, want); err != nil {
+			return err
+		}
+		plan.Subtitle = &playback.Subtitle{Track: track.Track, How: playback.Hidden, Reason: "these subtitles can't be read"}
+	}
 	if t.item.Duration > 0 && at >= t.item.Duration {
 		at = 0
 	}
-	sent := mediaserver.Cast{ID: c.id(), Device: c.snapshot().Renderer.Name, Item: t.item, Library: lib, File: f, Info: info}
+	sent := mediaserver.Cast{ID: c.id(), Device: c.snapshot().Renderer.Name, Item: t.item, Library: lib, File: f, Info: info, Subtitle: plan.Beside()}
 	if plan.Method != playback.Direct {
 		sent.Plan, sent.Start = &plan, at
 		// Start now, so that the device doesn't have to wait. From here on it
@@ -256,7 +271,7 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 		sent.Start, err = c.m.Convert(ctx, sent.Request())
 		cancel()
 		if err != nil {
-			err = explainConversion(t.item.Title, err)
+			err = explainConversion(t.item.Title, plan, err)
 			if c.loaded.converted {
 				c.giveUp(err.Error())
 			}
@@ -265,9 +280,13 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 		at = sent.Start
 	}
 	token := c.m.Signer.Sign(t.item.ID, time.Now().Add(t.item.Duration+tokenSlack))
-	file, picture, err := c.m.Address(c.r.Info().Addr, token, sent.Name())
+	folder, err := c.m.Address(c.r.Info().Addr, token)
 	if err != nil {
 		return err
+	}
+	file, picture, text := folder+sent.Name(), folder+mediaserver.CastPicture, ""
+	if sent.Subtitle != nil {
+		text = folder + mediaserver.CastSubtitles
 	}
 	if _, cover := info.CoverStream(); t.item.Kind != media.Video && !cover && f.Sidecar == "" {
 		picture = ""
@@ -278,13 +297,16 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 		c.m.Release(sent.Owner())
 	}
 
-	c.loaded = loaded{id: rand.Text(), at: time.Now(), auto: auto, converted: sent.Plan != nil, start: sent.Start, failed: failed}
+	c.loaded = loaded{id: rand.Text(), at: time.Now(), auto: auto, converted: sent.Plan != nil, start: sent.Start, failed: failed, plan: plan}
 	if at > 0 && sent.Plan == nil {
 		c.loaded.seek = &seek{to: at}
 	}
+	if t.item.ID != c.snapshot().Item.ID {
+		c.subtitle = ""
+	}
 	c.change(func(s *Session) {
 		c.token, c.sent = token, sent
-		s.Method, s.Reasons = plan.Method, strings.Join(plan.Reasons, "\n")
+		s.describe(plan)
 		s.Item, s.Queue, s.Previous, s.Next = t.item, t.place, false, false
 		s.Status, s.Position, s.At, s.Duration, s.Problem = renderer.Loading, at, time.Now(), t.item.Duration, ""
 	})
@@ -293,7 +315,7 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 	err = c.r.Load(c.ctx, renderer.Playable{
 		ID: c.loaded.id, URL: file, Picture: picture, Kind: t.item.Kind, Name: f.Path, Size: f.Size, Info: info, Duration: t.item.Duration,
 		Title: t.item.Title, Artist: t.item.Artist, AlbumArtist: t.item.AlbumArtist, Album: t.item.Album, Track: t.item.Track,
-		Plan: sent.Plan, Start: sent.Start,
+		Plan: sent.Plan, Start: sent.Start, Subtitles: text,
 	})
 	if err == nil {
 		err = c.r.Play(c.ctx)
@@ -312,12 +334,51 @@ func (c *cast) loadAs(t track, at time.Duration, auto, failed bool) error {
 	return nil
 }
 
+// describe puts what's sent in words.
+func (s *Session) describe(plan playback.Decision) {
+	s.Method, s.Reasons, s.Subtitle = plan.Method, strings.Join(plan.Reasons, "\n"), Subtitle{}
+	if t := plan.Subtitle; t != nil {
+		s.Subtitle = Subtitle{t.Track.ID, t.How, t.Reason, t.Unsure}
+	}
+}
+
+// wish returns how to play an item.
+func (c *cast) wish(item int64, failed bool) wish {
+	s := c.snapshot()
+	quality, _ := playback.QualityNamed(s.Quality)
+	w := wish{quality: quality, failed: failed, choice: c.choice, draw: s.DrawSubtitles}
+	if s.Item.ID == item {
+		w.subtitle = c.subtitle
+	}
+	return w
+}
+
+// readable reports whether subtitles are text that can be read, or something
+// else. What has to be taken out of a film gets a head start here. If that takes
+// long, the device waits for the rest.
+func (c *cast) readable(f subtitle.Film, s *playback.Subtitle) bool {
+	if c.m.ReadSubtitles == nil || !s.Track.Text() || s.How == playback.Hidden {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, subtitleTime)
+	defer cancel()
+	err := c.m.ReadSubtitles(ctx, f, s.Track)
+	if err == nil || ctx.Err() != nil {
+		return true
+	}
+	c.m.Log.Warn("can't read subtitles", "path", f.Path, "track", s.Track.ID, "error", err)
+	return false
+}
+
 // explainConversion says why something can't be converted.
-func explainConversion(title string, err error) error {
+func explainConversion(title string, plan playback.Decision, err error) error {
 	if _, ok := errors.AsType[*transcode.FailedError](err); ok {
 		return &UnsupportedError{title, []string{"it has to be converted, and that failed"}}
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
+		if s := plan.Drawn(); s != nil && s.Text() && !s.Beside() {
+			return &UnsupportedError{title, []string{"its subtitles are still being read, so try again in a few minutes"}}
+		}
 		return &UnsupportedError{title, []string{"it has to be converted, and that takes too long"}}
 	}
 	return err
@@ -337,34 +398,67 @@ func (c *cast) reload(at time.Duration, failed bool) error {
 	return err
 }
 
-// setQuality changes the most to send, now and later.
-func (c *cast) setQuality(q playback.Quality) error {
-	was, now := c.snapshot(), Session{}
-	c.change(func(s *Session) { s.Quality = q.Name; now = *s })
-	if was.Quality == now.Quality || c.loaded.given {
+// setDevice takes what users have chosen for the device.
+func (c *cast) setDevice(d store.Device) error {
+	if s := c.snapshot(); s.Quality == d.Quality && s.DrawSubtitles == d.DrawSubtitles {
 		return nil
 	}
-	_, _, plan, err := c.m.playable(c.ctx, now.Item, c.caps, q, c.loaded.failed)
+	return c.adjust(func(s *Session) { s.Quality, s.DrawSubtitles = d.Quality, d.DrawSubtitles })
+}
+
+// setSubtitle changes the subtitles, now and for what follows.
+func (c *cast) setSubtitle(track string) error {
+	f, info, err := c.m.Store.ItemFile(c.ctx, c.snapshot().Item.ID)
 	if err != nil {
 		return err
 	}
-	before := playback.Decision{Method: playback.Direct}
-	c.mu.Lock()
-	if c.sent.Plan != nil {
-		before = *c.sent.Plan
+	choice, err := choose(f, info, track, c.choice)
+	if err != nil {
+		return err
 	}
-	c.mu.Unlock()
-	after := plan
-	before.Reasons, after.Reasons = nil, nil
+	c.subtitle, c.choice = track, choice
+	return c.adjust(func(*Session) {})
+}
+
+// adjust changes how things are sent. The item is only loaded again if that
+// makes a difference to it.
+func (c *cast) adjust(change func(*Session)) error {
+	was := c.snapshot()
+	c.change(change)
+	if c.loaded.given {
+		return nil
+	}
+	_, _, plan, err := c.m.playable(c.ctx, was.Item, c.caps, c.wish(was.Item.ID, c.loaded.failed))
+	if err != nil {
+		return err
+	}
 	switch {
-	case reflect.DeepEqual(before, after):
-		c.change(func(s *Session) { s.Reasons = strings.Join(plan.Reasons, "\n") })
+	case sameResult(c.loaded.plan, plan):
+		c.loaded.again = c.loaded.again && c.loaded.converted
+		c.change(func(s *Session) { s.describe(plan) })
 		return nil
 	case was.Status == renderer.Paused:
 		c.loaded.seek, c.loaded.again = &seek{to: was.Now()}, true
+		c.change(func(s *Session) { s.describe(plan) })
 		return nil
 	}
 	return c.reload(was.Now(), c.loaded.failed)
+}
+
+// sameResult reports whether two decisions lead to the same, whatever the
+// reasons.
+func sameResult(a, b playback.Decision) bool {
+	bare := func(d playback.Decision) playback.Decision {
+		d.Reasons = nil
+		if d.Subtitle != nil {
+			d.Subtitle = &playback.Subtitle{Track: d.Subtitle.Track, How: d.Subtitle.How}
+			if d.Subtitle.How == playback.Hidden {
+				d.Subtitle = nil
+			}
+		}
+		return d
+	}
+	return reflect.DeepEqual(bare(a), bare(b))
 }
 
 // look finds out what comes before and after.

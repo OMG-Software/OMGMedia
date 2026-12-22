@@ -49,7 +49,7 @@ func start(t *testing.T, ctx context.Context, script string) *Process {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	p, err := Start(ctx, program, f, "-x")
+	p, err := Start(ctx, program, f, nil, "-x")
 	if err != nil {
 		t.Fatal(err)
 	}

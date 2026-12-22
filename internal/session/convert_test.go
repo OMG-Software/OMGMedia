@@ -165,7 +165,7 @@ func TestConverting(t *testing.T) {
 		choose := func(name string) {
 			f.Helper()
 			q, _ := playback.QualityNamed(name)
-			if err := f.SetQuality(f.Context(), tvID, q); err != nil {
+			if err := f.SetDevice(f.Context(), tvID, Choices{Quality: &q}); err != nil {
 				f.Error(err)
 			}
 		}
@@ -200,7 +200,7 @@ func TestConverting(t *testing.T) {
 		if s = f.start(film, Place{}); s.Quality != "480p" || s.Method != playback.Transcode {
 			f.Errorf("session is %+v", s)
 		}
-		if err := f.SetQuality(f.Context(), "dlna:other", playback.Quality{}); !errors.Is(err, ErrNoRenderer) {
+		if err := f.SetDevice(f.Context(), "dlna:other", Choices{}); !errors.Is(err, ErrNoRenderer) {
 			f.Errorf("another device: %v", err)
 		}
 	})

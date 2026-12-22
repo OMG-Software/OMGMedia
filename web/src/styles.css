@@ -718,6 +718,10 @@ main {
   height: 100%;
   object-fit: contain;
 }
+.film video::cue {
+  font-family: system-ui, sans-serif;
+  background: rgb(0 0 0 / 60%);
+}
 .film-top,
 .film-controls {
   position: absolute;

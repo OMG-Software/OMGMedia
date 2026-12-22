@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,18 +22,66 @@ type File struct {
 	Size        int64
 	ModTime     int64 // Unix nanoseconds
 	Fingerprint string
-	Sidecar     string // relative path of an artwork file, or ""
-	Error       string // why it can't be played, or ""
+	Sidecar     string           // relative path of an artwork file, or ""
+	Subtitles   []media.Subtitle // in files of their own
+	Error       string           // why it can't be played, or ""
 	ScanVersion int
 	Missing     bool
 }
 
 const fileColumns = `id, library_id, coalesce(item_id, 0), path, size, mtime_ns, fingerprint, sidecar, error,
-	scan_version, missing_since IS NOT NULL`
+	scan_version, missing_since IS NOT NULL, ` + subtitlesOf + `files.id)`
+
+// subtitlesOf starts an expression that finds the subtitles beside a file.
+// Paths needn't be valid text, which JSON has to be.
+const subtitlesOf = `(SELECT json_group_array(json_array(id, hex(path), size, mtime_ns, codec, language, title, is_default, forced, hearing_impaired)
+	ORDER BY id) FROM subtitles WHERE file_id = `
+
+// subtitleList reads what subtitlesOf finds.
+type subtitleList struct{ to *[]media.Subtitle }
+
+func (l subtitleList) Scan(value any) error {
+	text, ok := value.(string)
+	if !ok {
+		return fmt.Errorf("subtitles are a %T", value)
+	}
+	if text == "[]" {
+		*l.to = nil
+		return nil
+	}
+	var rows [][]json.RawMessage
+	if err := json.Unmarshal([]byte(text), &rows); err != nil {
+		return err
+	}
+	list := make([]media.Subtitle, len(rows))
+	for i, row := range rows {
+		s := &list[i]
+		var id int64
+		var path string
+		var isDefault, forced, impaired int
+		dest := []any{&id, &path, &s.Size, &s.ModTime, &s.Codec, &s.Language, &s.Title, &isDefault, &forced, &impaired}
+		if len(row) != len(dest) {
+			return fmt.Errorf("subtitles have %d fields", len(row))
+		}
+		for n, d := range dest {
+			if err := json.Unmarshal(row[n], d); err != nil {
+				return err
+			}
+		}
+		raw, err := hex.DecodeString(path)
+		if err != nil {
+			return err
+		}
+		s.ID, s.Path = "s"+strconv.FormatInt(id, 10), string(raw)
+		s.Default, s.Forced, s.HearingImpaired = isDefault != 0, forced != 0, impaired != 0
+	}
+	*l.to = list
+	return nil
+}
 
 func scanFile(rows *sql.Rows, f *File) error {
 	return rows.Scan(&f.ID, &f.LibraryID, &f.ItemID, &f.Path, &f.Size, &f.ModTime, &f.Fingerprint, &f.Sidecar, &f.Error,
-		&f.ScanVersion, &f.Missing)
+		&f.ScanVersion, &f.Missing, subtitleList{&f.Subtitles})
 }
 
 // Files returns every file known in a library, including missing ones.
@@ -153,19 +203,44 @@ func saveFile(ctx context.Context, tx *sql.Tx, libraryID int64, f ScannedFile, n
 
 	var err error
 	if f.ID == 0 {
-		_, err = tx.ExecContext(ctx, `INSERT INTO files
+		err = tx.QueryRowContext(ctx, `INSERT INTO files
 			(library_id, item_id, path, size, mtime_ns, fingerprint, sidecar, info, error, scan_version)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			libraryID, item, f.Path, f.Size, f.ModTime, f.Fingerprint, f.Sidecar, info, f.Error, f.ScanVersion)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			libraryID, item, f.Path, f.Size, f.ModTime, f.Fingerprint, f.Sidecar, info, f.Error, f.ScanVersion).Scan(&f.ID)
 	} else {
 		_, err = tx.ExecContext(ctx, `UPDATE files SET item_id = ?, path = ?, size = ?, mtime_ns = ?, fingerprint = ?,
 			sidecar = ?, info = coalesce(?, info), error = ?, scan_version = ?, missing_since = NULL WHERE id = ?`,
 			item, f.Path, f.Size, f.ModTime, f.Fingerprint, f.Sidecar, info, f.Error, f.ScanVersion, f.ID)
 	}
+	if err == nil {
+		err = saveSubtitles(ctx, tx, f.ID, f.Subtitles)
+	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", f.Path, err)
 	}
 	return nil
+}
+
+// saveSubtitles records the files with subtitles that a film has now. One
+// that's still there keeps its ID.
+func saveSubtitles(ctx context.Context, tx *sql.Tx, fileID int64, list []media.Subtitle) error {
+	keep := []any{fileID}
+	for _, s := range list {
+		var id int64
+		err := tx.QueryRowContext(ctx, `INSERT INTO subtitles
+			(file_id, path, size, mtime_ns, codec, language, title, is_default, forced, hearing_impaired) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (file_id, path) DO UPDATE SET size = excluded.size, mtime_ns = excluded.mtime_ns, codec = excluded.codec,
+				language = excluded.language, title = excluded.title, is_default = excluded.is_default, forced = excluded.forced,
+				hearing_impaired = excluded.hearing_impaired
+			RETURNING id`,
+			fileID, s.Path, s.Size, s.ModTime, s.Codec, s.Language, s.Title, s.Default, s.Forced, s.HearingImpaired).Scan(&id)
+		if err != nil {
+			return err
+		}
+		keep = append(keep, id)
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM subtitles WHERE file_id = ? AND id NOT IN (0`+strings.Repeat(`, ?`, len(list))+`)`, keep...)
+	return err
 }
 
 func saveItem(ctx context.Context, tx *sql.Tx, libraryID, id int64, d *Description, now time.Time) (int64, error) {

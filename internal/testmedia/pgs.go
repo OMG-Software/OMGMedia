@@ -1,6 +1,10 @@
 package testmedia
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"image"
+	"time"
+)
 
 // Segment types in a PGS (Blu-ray) subtitle stream.
 const (
@@ -11,14 +15,12 @@ const (
 	pgsEnd         = 0x80
 )
 
-// pgsSubtitle returns a .sup file showing a white box from 0.2 s to 1.8 s.
-// It is written by hand because ffmpeg can't make image subtitles from text.
-func pgsSubtitle() []byte {
-	const (
-		screenW, screenH = 320, 180
-		x, y, w, h       = 80, 140, 160, 24
-		show, hide       = 18000, 162000 // 90 kHz clock
-	)
+// PGS returns a .sup file with subtitles for a screen of some size. They are a
+// white box, which shows from the first time until the second, and so on. It's
+// written by hand because ffmpeg can't make image subtitles from text.
+func PGS(screen image.Point, box image.Rectangle, times ...time.Duration) []byte {
+	screenW, screenH := uint16(screen.X), uint16(screen.Y)
+	x, y, w, h := uint16(box.Min.X), uint16(box.Min.Y), uint16(box.Dx()), uint16(box.Dy())
 	be := binary.BigEndian
 	u16 := func(values ...uint16) []byte {
 		var b []byte
@@ -50,16 +52,25 @@ func pgsSubtitle() []byte {
 	window := append([]byte{1, 0}, u16(x, y, w, h)...)
 	size := len(pixels) + 4 // includes the width and height
 
-	// Show: new epoch, one object at x, y.
-	segment(show, pgsComposition, u16(screenW, screenH), []byte{0x10}, u16(0), []byte{0x80, 0, 0, 1}, u16(0), []byte{0, 0}, u16(x, y))
-	segment(show, pgsWindow, window)
-	segment(show, pgsPalette, []byte{0, 0, 1, 235, 128, 128, 255}) // colour 1: opaque white
-	segment(show, pgsObject, u16(0), []byte{0, 0xC0, byte(size >> 16), byte(size >> 8), byte(size)}, u16(w, h), pixels)
-	segment(show, pgsEnd)
+	if len(times) > 0 && times[0] > 0 {
+		// ffmpeg takes the first for the start of the film.
+		segment(0, pgsComposition, u16(screenW, screenH), []byte{0x10}, u16(0), []byte{0x80, 0, 0, 0})
+		segment(0, pgsEnd)
+	}
+	for i := 0; i+1 < len(times); i += 2 {
+		clock := func(d time.Duration) uint32 { return uint32(d * 90 / time.Millisecond) } // 90 kHz
+		show, hide := clock(times[i]), clock(times[i+1])
+		// Show: new epoch, one object at x, y.
+		segment(show, pgsComposition, u16(screenW, screenH), []byte{0x10}, u16(uint16(i+1)), []byte{0x80, 0, 0, 1}, u16(0), []byte{0, 0}, u16(x, y))
+		segment(show, pgsWindow, window)
+		segment(show, pgsPalette, []byte{0, 0, 1, 235, 128, 128, 255}) // colour 1: opaque white
+		segment(show, pgsObject, u16(0), []byte{0, 0xC0, byte(size >> 16), byte(size >> 8), byte(size)}, u16(w, h), pixels)
+		segment(show, pgsEnd)
 
-	// Hide: a composition with no objects.
-	segment(hide, pgsComposition, u16(screenW, screenH), []byte{0x10}, u16(1), []byte{0x00, 0, 0, 0})
-	segment(hide, pgsWindow, window)
-	segment(hide, pgsEnd)
+		// Hide: a composition with no objects.
+		segment(hide, pgsComposition, u16(screenW, screenH), []byte{0x10}, u16(uint16(i+2)), []byte{0x00, 0, 0, 0})
+		segment(hide, pgsWindow, window)
+		segment(hide, pgsEnd)
+	}
 	return out
 }

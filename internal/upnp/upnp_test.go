@@ -78,6 +78,42 @@ func TestDIDL(t *testing.T) {
 	}
 }
 
+// Devices disagree about subtitles, so what they get depends on what they ask
+// for and on what's known about them.
+func TestCaptions(t *testing.T) {
+	film := func(forms CaptionForms) []Object {
+		return []Object{{
+			ID: "i7", ParentID: "c9", Title: "Film", Class: "object.item.videoItem",
+			Resources:    []Resource{{URL: "http://192.0.2.1:8200/media/7.mkv", Size: 5, ProtocolInfo: ProtocolInfo{MIMEType: "video/x-matroska", Seek: SeekBytes}}},
+			Captions:     []Caption{{"http://192.0.2.1:8200/subtitles/i7/s1.srt?a&b"}, {"http://192.0.2.1:8200/subtitles/i7/s2.srt"}},
+			CaptionForms: forms,
+		}}
+	}
+	usual := CaptionForms{Resource: true}
+	for _, tt := range []struct {
+		name, filter string
+		forms        CaptionForms
+	}{
+		{"captions-usual.xml", "*", usual},
+		{"captions-all.xml", "*", AnyCaption},
+		{"captions-samsung-asked.xml", "dc:title,sec:CaptionInfoEx", usual},
+		{"captions-pv-asked.xml", "res,res@pv:subtitleFileUri,res@pv:subtitleFileType", usual},
+		{"captions-dot.xml", "", CaptionForms{Dot: true}},
+	} {
+		got := DIDL(film(tt.forms), ParseFilter(tt.filter))
+		wellFormed(t, got)
+		golden(t, tt.name, strings.ReplaceAll(got, "><", ">\n<"))
+	}
+	if got := DIDL(film(AnyCaption), ParseFilter("dc:title,upnp:class")); strings.Contains(got, "<res") || strings.Contains(got, "xmlns:pv") {
+		t.Errorf("sent what wasn't asked for: %s", got)
+	}
+	none := film(AnyCaption)
+	none[0].Captions = nil
+	if got := DIDL(none, ParseFilter("*")); strings.Contains(got, "sec:") || strings.Contains(got, "pv:") {
+		t.Errorf("without subtitles: %s", got)
+	}
+}
+
 func TestProtocolInfo(t *testing.T) {
 	for want, p := range map[string]ProtocolInfo{
 		"http-get:*:video/mp4:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000":                      {MIMEType: "video/mp4", Seek: SeekBytes},

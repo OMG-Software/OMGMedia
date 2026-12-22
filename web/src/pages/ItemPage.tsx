@@ -5,7 +5,7 @@ import { APIError, call, type Progress } from '../api';
 import { castTo } from '../cast/cast';
 import { CastButton } from '../cast/CastButton';
 import { itemQuery, setProgress } from '../data';
-import { clock, describeStream, episodeNumber, fileSize, length, takenOn } from '../format';
+import { clock, describeStream, episodeNumber, fileSize, length, subtitleNames, takenOn } from '../format';
 import { ProgressBar } from '../parts/Entry';
 import { NotFound, Problem } from '../parts/Message';
 import { Picture } from '../parts/Picture';
@@ -66,18 +66,29 @@ export function ItemPage() {
           <dd>
             {item.file.container.toUpperCase()}, {fileSize(item.file.size)}
           </dd>
-          {(['video', 'audio', 'subtitle'] as const).map((type) => {
+          {(['video', 'audio'] as const).map((type) => {
             const some = streams.filter((s) => s.type === type);
             if (!some.length || item.kind === 'photo') return null;
             return (
               <div key={type}>
-                <dt>{{ video: 'Video', audio: 'Sound', subtitle: 'Subtitles' }[type]}</dt>
+                <dt>{{ video: 'Video', audio: 'Sound' }[type]}</dt>
                 {some.map((s) => (
                   <dd key={s.index}>{describeStream(s)}</dd>
                 ))}
               </div>
             );
           })}
+          {item.subtitles.length > 0 && (
+            <div>
+              <dt>Subtitles</dt>
+              {subtitleNames(item.subtitles).map((name, i) => (
+                <dd key={item.subtitles[i]?.id}>
+                  {name}
+                  {item.subtitles[i]?.file && ', in a separate file'}
+                </dd>
+              ))}
+            </div>
+          )}
           {item.file.path && (
             <>
               <dt>Path</dt>

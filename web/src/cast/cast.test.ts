@@ -11,7 +11,7 @@ const cast: KnownCast = {
   previous: false,
   next: false,
   status: 'playing',
-  quality: '',
+  subtitle: null, draw_subtitles: false, quality: '',
   method: 'direct',
   reasons: [],
   position: 10,

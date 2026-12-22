@@ -19,6 +19,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
+	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 )
 
 const (
@@ -64,6 +65,7 @@ type Job struct {
 	ended   bool  // there's no more to come
 	err     error // why there's nothing to play
 	readers int
+	waiting int // how many wait for the first piece
 	used    time.Time
 	encoder *encoder // nil for software, or if the picture isn't converted
 
@@ -152,6 +154,15 @@ func (j *Job) over() error {
 
 // ready waits until there's something to play.
 func (j *Job) ready(ctx context.Context) error {
+	j.mu.Lock()
+	j.waiting++
+	j.mu.Unlock()
+	defer func() {
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		j.waiting--
+		j.used = time.Now()
+	}()
 	return j.await(ctx, 0, func() bool { return len(j.pieces) > 0 && (j.pieces[0].whole || j.plan.Container != media.HLS) })
 }
 
@@ -225,7 +236,7 @@ func (j *Job) idle(now time.Time) bool {
 		limit = guestIdleAfter
 	}
 	j.mu.Lock()
-	if j.readers > 0 {
+	if j.readers+j.waiting > 0 {
 		limit = stalledAfter
 	}
 	j.mu.Unlock()
@@ -265,6 +276,9 @@ func (j *Job) run(before []*Job) {
 
 // convert runs ffmpeg. If some hardware lets us down, it carries on without.
 func (j *Job) convert() error {
+	if err := j.prepareText(); err != nil {
+		return err
+	}
 	var failed []*encoder
 	for {
 		e := j.m.choose(j.plan, failed)
@@ -298,6 +312,22 @@ func (j *Job) convert() error {
 	}
 }
 
+const drawnFile = "subtitles"
+
+// prepareText puts the text to draw onto the picture, if any, in a file. The
+// first time, that can take as long as reading the whole film.
+func (j *Job) prepareText() error {
+	track := j.plan.Drawn()
+	if track == nil || !track.Text() {
+		return nil
+	}
+	text, err := j.m.Subtitles.Drawable(j.ctx, subtitle.Film{Root: j.source.Root, Path: j.source.Path, Info: j.source.Info}, *track)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(j.dir, drawnFile), []byte(text), 0o600)
+}
+
 // canJoin reports whether what two processes made can be played as one.
 func canJoin(container string) bool {
 	switch container {
@@ -328,7 +358,14 @@ func (j *Job) once(e *encoder, from time.Duration) error {
 	defer file.Close()
 	ctx, cancel := context.WithCancel(j.ctx)
 	defer cancel()
-	p, err := ffmpeg.Start(ctx, j.m.FFmpeg, file, arguments(j.source.Info, j.plan, j.Start+from, from, e, j.m.canToneMap())...)
+	var text *os.File
+	if track := j.plan.Drawn(); track != nil && track.Text() {
+		if text, err = os.Open(filepath.Join(j.dir, drawnFile)); err != nil {
+			return err
+		}
+		defer text.Close()
+	}
+	p, err := ffmpeg.Start(ctx, j.m.FFmpeg, file, text, arguments(j.source.Info, j.plan, j.Start+from, from, e, j.m.canToneMap())...)
 	if err != nil {
 		return err
 	}

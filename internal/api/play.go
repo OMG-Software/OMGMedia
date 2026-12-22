@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -44,6 +46,11 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 		// Player is a name that a page makes up. Something new for the same
 		// player ends what was being converted for it.
 		Player string `json:"player"`
+		// Subtitle is the ID of the track to show, or "off". Left out, it's
+		// whatever suits what the user chose last.
+		Subtitle string `json:"subtitle"`
+		// Draw means to draw text onto the picture, as when its look matters.
+		Draw bool `json:"draw"`
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
@@ -64,8 +71,23 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 	if in.Capabilities != nil {
 		caps = *in.Capabilities
 	}
-	d := playback.Decide(playback.Media{Kind: media.KindOf(f.Path), Container: media.Container(f.Path, info), Info: info}, caps,
-		playback.Preferences{Outputs: s.Convert.Outputs(true), Quality: quality, Failed: in.Failed})
+	what := playback.Media{Kind: media.KindOf(f.Path), Container: media.Container(f.Path, info), Info: info}
+	prefs := playback.Preferences{Outputs: s.Convert.Outputs(true), Quality: quality, Failed: in.Failed, Draw: in.Draw, CantDraw: s.Convert.CantDraw()}
+	tracks := media.Subtitles(info, f.Subtitles)
+	if in.Subtitle != media.NoSubtitles && len(tracks) > 0 {
+		track, ok := media.SubtitleNamed(tracks, in.Subtitle)
+		if !ok { // or its file has gone since the page asked
+			choice, err := s.Store.SubtitleChoice(r.Context(), session.User.ID)
+			if err != nil {
+				return err
+			}
+			track, ok = media.Choose(tracks, playback.SpokenLanguage(info), choice)
+		}
+		if ok {
+			prefs.Subtitle = &track
+		}
+	}
+	d := playback.Decide(what, caps, prefs)
 
 	progress, err := s.Store.Progress(r.Context(), session.User.ID, []int64{f.ItemID})
 	if err != nil {
@@ -82,7 +104,11 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 		Offset float64    `json:"offset"`
 		Video  *trackJSON `json:"video,omitempty"` // if it's converted
 		Audio  *trackJSON `json:"audio,omitempty"`
-	}{Method: d.Method, Reasons: convert(d.Reasons, same), Position: progress[f.ItemID].Position.Seconds()}
+		// Subtitle is the track that's shown, or null. Subtitles are all that
+		// there are.
+		Subtitle  *shownJSON   `json:"subtitle"`
+		Subtitles []optionJSON `json:"subtitles"`
+	}{Subtitle: toShown(d.Subtitle), Subtitles: options(what, caps, prefs, tracks), Method: d.Method, Reasons: convert(d.Reasons, same), Position: progress[f.ItemID].Position.Seconds()}
 	switch d.Method {
 	case playback.Direct:
 		out.URL = fmt.Sprintf("/api/v1/items/%d/stream", f.ItemID)
@@ -101,6 +127,9 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 			at = min(at, max(0, info.Duration-2*time.Second)) // there's nothing to convert at the end
 		}
 		job, err := s.prepare(r.Context(), player, lib, f, info, d, at)
+		if drawn := d.Drawn(); errors.Is(err, context.DeadlineExceeded) && drawn != nil && drawn.Text() && !drawn.Beside() {
+			return &requestError{http.StatusServiceUnavailable, "too_slow", "The subtitles in this film are still being read. Try again in a few minutes, or don't have them drawn onto the picture."}
+		}
 		if err != nil {
 			return err
 		}

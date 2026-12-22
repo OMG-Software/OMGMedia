@@ -76,6 +76,10 @@ type Playable struct {
 	Plan  *playback.Decision
 	Start time.Duration
 
+	// Subtitles is the URL of a file with the text to show, as SRT, or "". Its
+	// times count from Start.
+	Subtitles string
+
 	Title       string
 	Artist      string
 	AlbumArtist string

@@ -254,6 +254,23 @@ func TestLoading(t *testing.T) {
 		if s := h.tv.Status(); s.URI != item.URL || s.Metadata != want {
 			t.Errorf("the TV was given %s\nand     %s\nwant    %s", s.URI, s.Metadata, want)
 		}
+
+		// Every device looks for subtitles somewhere else.
+		item = h.Item(time.Hour)
+		item.Subtitles = "http://192.168.1.5:8200/cast/token-2/subtitles.srt"
+		if err := r.Load(t.Context(), item); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			` xmlns:sec="http://www.sec.co.kr/dlna" xmlns:pv="http://www.pv.com/pvns/">`,
+			` pv:subtitleFileType="SRT" pv:subtitleFileUri="` + item.Subtitles + `">` + item.URL + `</res>` +
+				`<res protocolInfo="http-get:*:text/srt:*">` + item.Subtitles + `</res>` +
+				`<sec:CaptionInfoEx sec:type="srt">` + item.Subtitles + `</sec:CaptionInfoEx></item>`,
+		} {
+			if got := h.tv.Status().Metadata; !strings.Contains(got, want) {
+				t.Errorf("%s\nisn't in %s", want, got)
+			}
+		}
 	})
 }
 
@@ -439,6 +456,14 @@ func TestCapabilities(t *testing.T) {
 		}
 		if got := strings.Join(plays, " "); got != tt.plays {
 			t.Errorf("%s: plays %q, want %q", name, got, tt.plays)
+		}
+		if caps.Subtitles != playback.TextMaybe {
+			t.Errorf("%s: it says nothing about subtitles, so why %q?", name, caps.Subtitles)
+		}
+	}
+	for _, list := range []string{get + "video/mp4:*," + get + "text/srt:*", get + "application/x-subrip:*"} {
+		if caps := capabilities(upnp.ParseFormats(list)); caps.Subtitles != playback.TextShown {
+			t.Errorf("%s: %q", list, caps.Subtitles)
 		}
 	}
 }

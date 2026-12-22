@@ -9,6 +9,7 @@ export interface Capabilities {
   audio: Record<string, { channels?: number }>;
   hdr: string[];
   photos: string[];
+  subtitles: 'shown'; // text, which every browser does, with our help
 }
 
 /** The parts of a browser that know. Tests supply their own. */
@@ -158,6 +159,7 @@ export async function detect(browser: Browser): Promise<Capabilities> {
     audio: {},
     hdr: [...hdr].sort(),
     photos,
+    subtitles: 'shown',
   };
 }
 

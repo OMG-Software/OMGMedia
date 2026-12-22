@@ -7,9 +7,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/OMG-Software/OMGMedia/internal/media"
+	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 )
 
 // entry is a media file found on disk.
@@ -18,6 +20,8 @@ type entry struct {
 	size    int64
 	modTime int64 // Unix nanoseconds
 	sidecar string
+	// subtitles are the files with those for a film. They have no IDs.
+	subtitles []media.Subtitle
 }
 
 // listing is everything found in a library.
@@ -54,6 +58,7 @@ func ignored(name string) bool {
 // in circles. It fails only if root itself can't be read.
 func walk(ctx context.Context, root string, kind media.LibraryKind, enter func(dir string)) (*listing, error) {
 	l := &listing{}
+	texts := map[string][]media.Subtitle{} // what could be subtitles, by folder
 	var visit func(dir string) error
 	visit = func(dir string) error {
 		if err := ctx.Err(); err != nil {
@@ -68,6 +73,8 @@ func walk(ctx context.Context, root string, kind media.LibraryKind, enter func(d
 
 		first := len(l.files)
 		pictures := map[string]string{} // names by stem
+		indexes := map[string]bool{}    // of DVD subtitles, by stem
+		var folders []string            // that hold subtitles
 		for _, e := range entries {
 			name := e.Name()
 			if ignored(name) {
@@ -81,11 +88,16 @@ func walk(ctx context.Context, root string, kind media.LibraryKind, enter func(d
 					return ctx.Err()
 				case err != nil && !errors.Is(err, fs.ErrNotExist): // else deleted meanwhile
 					l.unread = append(l.unread, file)
+				case subtitle.IsFolder(name):
+					folders = append(folders, file)
 				}
 				continue
 			}
 			if !e.Type().IsRegular() {
 				continue
+			}
+			if strings.EqualFold(path.Ext(name), ".idx") {
+				indexes[stem(name)] = true
 			}
 			k := media.KindOf(name)
 			if k == media.Photo {
@@ -93,10 +105,17 @@ func walk(ctx context.Context, root string, kind media.LibraryKind, enter func(d
 					pictures[s] = name
 				}
 			}
-			if !kind.Accepts(k) {
+			text := kind.Accepts(media.Video) && subtitle.IsFile(name)
+			if !kind.Accepts(k) && !text {
 				continue
 			}
 			info, err := e.Info()
+			if text {
+				if err == nil {
+					texts[dir] = append(texts[dir], media.Subtitle{Path: file, Size: info.Size(), ModTime: info.ModTime().UnixNano()})
+				}
+				continue
+			}
 			if err != nil {
 				if !errors.Is(err, fs.ErrNotExist) {
 					l.unread = append(l.unread, file)
@@ -115,9 +134,68 @@ func walk(ctx context.Context, root string, kind media.LibraryKind, enter func(d
 				}
 			}
 		}
+		// With an index beside it, a .sub file holds pictures and not text.
+		texts[dir] = slices.DeleteFunc(texts[dir], func(s media.Subtitle) bool {
+			return strings.EqualFold(path.Ext(s.Path), ".sub") && indexes[stem(path.Base(s.Path))]
+		})
+		if kind.Accepts(media.Video) {
+			var films []*entry
+			for i := first; i < len(l.files); i++ {
+				if f := &l.files[i]; path.Dir(f.path) == path.Clean(dir) && media.KindOf(f.path) == media.Video {
+					films = append(films, f)
+				}
+			}
+			assign(films, dir, folders, texts)
+		}
 		return nil
 	}
 	return l, visit("")
+}
+
+// maxSubtitles is the most that a film can have.
+const maxSubtitles = 100
+
+// assign gives the films in dir their subtitles, from beside them and from
+// folders for those. texts holds what was found, by folder.
+func assign(films []*entry, dir string, folders []string, texts map[string][]media.Subtitle) {
+	found := map[string]media.Subtitle{} // by path
+	collect := func(in, relativeTo string) (names []string) {
+		for _, s := range texts[in] {
+			found[s.Path] = s
+			names = append(names, strings.TrimPrefix(strings.TrimPrefix(s.Path, relativeTo), "/"))
+		}
+		return names
+	}
+	complete := func(list []media.Subtitle, in string) (all []media.Subtitle) {
+		for _, s := range list {
+			s.Path = path.Join(in, s.Path)
+			s.Size, s.ModTime = found[s.Path].Size, found[s.Path].ModTime
+			all = append(all, s)
+		}
+		return all
+	}
+	files := subtitle.Files{Beside: collect(dir, dir)}
+	for _, film := range films {
+		film.subtitles, _ = files.For(path.Base(film.path), false)
+		film.subtitles = complete(film.subtitles, dir)
+	}
+	for _, folder := range folders {
+		files := subtitle.Files{Folder: collect(folder, folder)}
+		for _, film := range films {
+			// One more folder may be named after the film.
+			stem := strings.TrimSuffix(path.Base(film.path), path.Ext(film.path))
+			for in := range texts {
+				if path.Dir(in) == folder && strings.EqualFold(path.Base(in), stem) {
+					files.Folder = append(files.Folder, collect(in, folder)...)
+				}
+			}
+			_, inside := files.For(path.Base(film.path), len(films) == 1)
+			film.subtitles = append(film.subtitles, complete(inside, folder)...)
+		}
+	}
+	for _, film := range films {
+		film.subtitles = film.subtitles[:min(len(film.subtitles), maxSubtitles)]
+	}
 }
 
 // findSidecar picks the artwork for a file from the pictures beside it. One

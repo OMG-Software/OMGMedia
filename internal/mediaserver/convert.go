@@ -161,10 +161,13 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request, q transcode.Reques
 func busy(w http.ResponseWriter, err error) bool {
 	_, failed := errors.AsType[*transcode.FailedError](err)
 	switch {
-	case errors.Is(err, transcode.ErrBusy), errors.Is(err, transcode.ErrStopped), errors.Is(err, transcode.ErrStopping):
+	case errors.Is(err, transcode.ErrBusy), errors.Is(err, transcode.ErrStopped), errors.Is(err, transcode.ErrStopping),
+		// It was there a moment ago, but the device has asked for others since.
+		// A device may remember that something wasn't found, so don't say that.
+		errors.Is(err, transcode.ErrNotFound):
 		w.Header().Set("Retry-After", "60")
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-	case errors.Is(err, transcode.ErrOff), errors.Is(err, transcode.ErrNotFound), errors.Is(err, stream.ErrGone):
+	case errors.Is(err, transcode.ErrOff), errors.Is(err, stream.ErrGone):
 		http.Error(w, "not found", http.StatusNotFound)
 	case failed:
 		http.Error(w, "it can't be converted", http.StatusInternalServerError)

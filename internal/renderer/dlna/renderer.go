@@ -205,6 +205,10 @@ func metadata(item renderer.Playable) string {
 		Artist: item.Artist, AlbumArtist: item.AlbumArtist, Album: item.Album, Track: item.Track,
 		Resources: []upnp.Resource{resource},
 	}
+	if item.Subtitles != "" {
+		// Nobody knows which way this device understands.
+		o.Captions, o.CaptionForms = []upnp.Caption{{URL: item.Subtitles}}, upnp.AnyCaption
+	}
 	if item.Picture != "" {
 		o.Art = []upnp.Art{{URL: item.Picture, Profile: "JPEG_SM"}}
 	}

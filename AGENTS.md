@@ -2,7 +2,7 @@
 
 A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs.
 
-**Status: M0 (foundations), M1 (library), M2 (API and streaming), M3 (web UI), M4 (DLNA server), M5 (Play to) and M6 (transcoding) are built.** You can set up the server, browse libraries, play nearly any film or song in the browser, find and play shared libraries from DLNA software, and send films and music to renderers. Whatever a browser or device can't play is converted. No real TV has been tried. The next steps are M7 (subtitles) and M8 (media management) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
+**Status: M0 (foundations), M1 (library), M2 (API and streaming), M3 (web UI), M4 (DLNA server), M5 (Play to), M6 (transcoding) and M7 (subtitles) are built.** You can set up the server, browse libraries, play nearly any film or song in the browser, find and play shared libraries from DLNA software, and send films and music to renderers. Whatever a browser or device can't play is converted. Subtitles are sent as text, or drawn onto the picture. No real TV has been tried. The next step is M8 (media management) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
 
 ## Before you start work
 
@@ -52,12 +52,13 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - **Every API route needs a login** unless `api.Handler` lists it as public. Changes need the admin role, apart from a user's own password and progress. Add new routes to `TestWhoMayDoWhat`.
 - **Devices only see `store.Shared`.** `internal/mediaserver` must never be given a `*store.Store`. Every query in `Shared` goes through the `shared_items` and `shared_containers` views, so guessing an ID finds nothing.
 - **Say when shared things change.** A write that alters what devices can see must call `sharedChanged` in the same transaction. It raises `SystemUpdateID`.
-- **One decision point.** Only `playback.Decide` chooses between direct play, remux and transcode. It does no I/O. Don't add format checks elsewhere. Its reasons are shown to people, so they must match what happens.
+- **One decision point.** Only `playback.Decide` chooses between direct play, remux and transcode, and how subtitles are shown. It does no I/O. Don't add format checks elsewhere. Its reasons are shown to people, so they must match what happens.
 - **One place that converts.** Only `internal/transcode` runs ffmpeg for playback. It limits how many run at once, shares them, holds them back and cleans up. Always give it an `Owner`, and never start a conversion for a `HEAD` request.
 - **Workarounds are data.** Device-specific behaviour goes in a device profile, never `if samsung` in a handler.
 - **Protocol stays at the edge.** Sessions and the API use the `renderer.Renderer` interface and never see SOAP or DIDL-Lite.
 - **The server owns cast sessions and queues.** They must continue when every browser is closed. Every user sees and controls every session (D21).
 - **`internal/mediaserver` never gets the full store.** It reads shared libraries through `store.Shared`. Cast files come from `Config.Cast`, which needs a valid token.
+- **Subtitles are read in one place.** `subtitle.Cache` reads files and takes tracks out of films. Only its `Cue`s are written out again, so nothing in a file reaches a browser or TV as it was. Never pass on the bytes of a file.
 - **Object IDs are database keys, never paths.** TVs cache them, so they survive renames, rescans and restarts. Never change what a DLNA object ID means; `objectID` in `internal/mediaserver` lists them. The device UUID is persistent too.
 - **User metadata edits live in `metadata_overrides`.** A scan must never overwrite them.
 
@@ -67,7 +68,8 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - A missing file or an empty library root may be an unmounted drive. Mark items missing; don't delete their records.
 - Never run tests or experiments against a real media library. Use generated samples in a temporary directory.
 - Run ffmpeg and ffprobe with an argument slice, never a shell. Open library files only with the arguments from `ffmpeg.Input`, or better, `stream.Open` and `ffmpeg.OpenInput`, which hand over the open file so that a link can't lead out of the library. Run them with `ffmpeg.Run`, `RunOn` or `Start`. They limit both the formats (never `concat`, `hls` or `image2`) and the protocols. A file named `.avi` can be a playlist that reads other files, and the protocol list alone doesn't stop it: the `disguised-playlist.avi` sample proves this. Always set a context and a limit on output.
-- Never place user filenames in an ffmpeg filter string. Link to a generated name in a temp directory instead.
+- Never place user filenames in an ffmpeg filter string. Give it a second open file with `ffmpeg.Start`, and name `ffmpeg.OtherFile` in the filter. Text to draw is always a file that we wrote.
+- Never let ffmpeg use fonts from a film or a subtitle file. Only installed ones.
 - Treat everything from the network as hostile, LAN included: SSDP packets, `LOCATION` URLs, SOAP bodies, device descriptions, event callbacks. Cap sizes, set timeouts, and only contact LAN addresses.
 - Accept a GENA callback only if it points back to the subscriber's own LAN address (CallStranger, CVE-2020-12695).
 - Media URLs for casting are signed and expire. Never log the full URL: a new secret in a path on the DLNA listener must go through `loggable`.
@@ -133,6 +135,18 @@ Response headers: `contentFeatures.dlna.org` (required when asked with `getconte
 
 Answer `406` to a transfer mode that doesn't suit the file, and to `TimeSeekRange.dlna.org` without `Range` on an original. §
 
+### Subtitles
+
+All of this is from the source of MiniDLNA or Gerbera §. No device has confirmed it.
+
+- As a resource of the film: `<res protocolInfo="http-get:*:text/srt:*">`.
+- Samsung, in DIDL-Lite: `<sec:CaptionInfoEx sec:type="srt">` with the address, where `sec` is `http://www.sec.co.kr/dlna`.
+- Samsung, when it fetches the film: answer `getCaptionInfo.sec: 1` with `CaptionInfo.sec: <address>`.
+- For devices that ask, said to be LG's among others: `pv:subtitleFileType="SRT"` and `pv:subtitleFileUri` on the film's own `res`, where `pv` is `http://www.pv.com/pvns/`.
+- Devices ask for these with `sec:CaptionInfoEx`, `res@pv:subtitleFileType` and `res@pv:subtitleFileUri` in `Filter`.
+- LG's older software (`LGE_DLNA_SDK`, but not `/1.6.0`) wants a dot in `dc:title`.
+- Declare the namespaces only when they're used. A browsing device gets what `captionRules` in `internal/mediaserver` says for its `User-Agent`, and whatever its `Filter` names. A cast gets every form.
+
 ### Controlling a renderer
 
 - `InstanceID` is `0` and `Speed` is `"1"`. Seek with unit `REL_TIME` and target `H:MM:SS`.
@@ -168,6 +182,11 @@ Answer `406` to a transfer mode that doesn't suit the file, and to `TimeSeekRang
 - A copied picture can only start at a keyframe. Use `Job.Start`, not the time that was asked for.
 - With a growing playlist, hls.js takes it for live television and starts at the end. Always set `startPosition`.
 - hls.js replaces the media source after some errors, even ones it doesn't call fatal. That pauses the media element without a `pause` event, so `hls.ts` presses play again.
+- The `ass` filter goes by the time in the film, but after `-ss` the clock starts at 0. Move it with `setpts` before and after, by a whole number of time base units, or the picture's times drift.
+- AAC from MPEG-TS needs `-bsf:a aac_adtstoasc` to be copied into MP4 or HLS.
+- ffmpeg needs `-fix_sub_duration` to see where VobSub and DVB subtitles end.
+- Answer `503` with `Retry-After`, never `404`, for something that will work later. A TV may remember a `404`.
+- A text track can't be taken away from a media element again. The player makes only one, and empties it.
 - `ffmpeg -encoders` lists what was compiled in, not what the hardware can do. Run a test encode.
 
 ## Testing

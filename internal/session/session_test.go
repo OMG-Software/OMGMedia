@@ -25,6 +25,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/renderer/dlna"
 	"github.com/OMG-Software/OMGMedia/internal/ssdp"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 	"github.com/OMG-Software/OMGMedia/internal/testnet"
 	"github.com/OMG-Software/OMGMedia/internal/transcode"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
@@ -92,15 +93,25 @@ func newFixture(t *testing.T) *fixture {
 	f.run(finder.Run)
 	f.Manager = &Manager{
 		Store: f.db, Renderers: registry, Signer: auth.NewSigner([]byte("key")), Log: log,
-		Address: func(_ netip.Addr, token, name string) (string, string, error) {
-			base := "http://" + ourAddress + ":8200" + mediaserver.CastPath + token + "/"
-			return base + name, base + mediaserver.CastPicture, nil
+		Address: func(_ netip.Addr, token string) (string, error) {
+			return "http://" + ourAddress + ":8200" + mediaserver.CastPath + token + "/", nil
 		},
 		Changed: func() { f.mu.Lock(); f.changes++; f.mu.Unlock() },
 		Ended:   func(_ Session, why Reason) { f.mu.Lock(); f.ended = append(f.ended, why); f.mu.Unlock() },
 	}
 	f.stop = f.run(f.Manager.Run)
-	server := mediaserver.New(mediaserver.Config{Library: f.db.Shared(), UUID: "x", Name: "x", Log: log, Cast: f.File, Notify: events}).Handler()
+	texts, err := subtitle.OpenCache(t.TempDir(), 1<<20, "none", log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.run(texts.Run)
+	f.ReadSubtitles = func(ctx context.Context, film subtitle.Film, track media.Subtitle) error {
+		_, err := texts.All(ctx, film, track)
+		return err
+	}
+	server := mediaserver.New(mediaserver.Config{
+		Library: f.db.Shared(), UUID: "x", Name: "x", Log: log, Cast: f.File, Notify: events, Subtitles: texts,
+	}).Handler()
 	f.network.Serve(t, ourAddress+":8200", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Real conversions need processes, which don't go with a pretend clock.
 		if parts := strings.Split(r.URL.Path, "/"); strings.HasPrefix(parts[len(parts)-1], "converted.") {
@@ -176,7 +187,7 @@ func (f *fixture) add(kind media.Kind, length time.Duration, names ...string) (i
 		}
 		d.Memberships = []store.Membership{{Path: []store.ContainerRef{{Kind: store.Folder, Key: group, Title: group}}, Position: len(files)}}
 		files = append(files, store.ScannedFile{
-			File: store.File{Path: path, Fingerprint: path, Size: 20}, Description: d,
+			File: store.File{Path: path, Fingerprint: path, Size: 20, Subtitles: f.beside(path)}, Description: d,
 			Info: &media.Info{Format: map[string]string{".avi": "avi", ".flac": "flac", ".mp4": "mov,mp4,m4a,3gp,3g2,mj2", ".mp3": "mp3", ".jpg": "jpeg_pipe"}[extension],
 				Duration: length, Streams: []media.Stream{{Type: stream, Codec: codec, Width: 1920, Height: 1080, Channels: 2, SampleRate: 48000}}},
 		})
@@ -193,6 +204,21 @@ func (f *fixture) add(kind media.Kind, length time.Duration, names ...string) (i
 		ids = append(ids, items[slices.IndexFunc(items, func(i store.Item) bool { return i.Title == title })].ID)
 	}
 	return ids
+}
+
+// beside returns the subtitles in the library whose name starts with that of a
+// film, and then a language.
+func (f *fixture) beside(film string) (all []media.Subtitle) {
+	base := strings.TrimSuffix(film, filepath.Ext(film))
+	found, err := filepath.Glob(filepath.Join(f.lib.Root, base+".*.srt"))
+	if err != nil {
+		f.Fatal(err)
+	}
+	for _, path := range found {
+		name := filepath.Base(path)
+		all = append(all, media.Subtitle{Path: name, Codec: "subrip", Language: strings.Split(name, ".")[1]})
+	}
+	return all
 }
 
 // folder returns the queue of a folder, starting at an item.

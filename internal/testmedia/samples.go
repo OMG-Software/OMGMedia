@@ -138,8 +138,13 @@ var Samples = []Sample{
 	},
 	{
 		Name: "subs-vobsub.mkv", Streams: []string{"video/h264", "audio/aac", "subtitle/dvd_subtitle"},
-		args: av(join([]string{"-i", "{work}/image.sup", "-map", "0", "-map", "1", "-map", "2"},
+		args: av(join([]string{"-fix_sub_duration", "-i", "{work}/image.sup", "-map", "0", "-map", "1", "-map", "2"},
 			join(h264, "-c:a", "aac", "-c:s", "dvdsub")...)...),
+	},
+	{
+		Name: "subs-dvb.ts", Streams: []string{"video/h264", "audio/aac", "subtitle/dvb_subtitle"},
+		args: av(join([]string{"-fix_sub_duration", "-i", "{work}/image.sup", "-map", "0", "-map", "1", "-map", "2"},
+			join(h264, "-c:a", "aac", "-c:s", "dvbsub")...)...),
 	},
 
 	// Awkward but valid.

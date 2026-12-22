@@ -12,7 +12,7 @@ import (
 
 // anything is assumed of a device that doesn't say what it can play. The worst
 // that can happen is that it shows an error.
-var anything = playback.Capabilities{Containers: anyContainer(), HDR: allHDR, Photos: []string{playback.Any}}
+var anything = playback.Capabilities{Containers: anyContainer(), HDR: allHDR, Photos: []string{playback.Any}, Subtitles: playback.TextMaybe}
 
 func anyContainer() (all []playback.ContainerSupport) {
 	// Which files are only sound, and which can hold both.
@@ -92,6 +92,9 @@ var codecs = []struct {
 	{"MP3", false, []string{"mp3"}},
 }
 
+// textTypes are the names that devices use for subtitles as SRT.
+var textTypes = []string{"text/srt", "application/x-subrip", "application/x-srt", "text/x-srt", "text/subrip", "smi/caption"}
+
 // capabilities works out what a device can play from its list of formats. That
 // names types of file, but says little about what may be inside. Something
 // that isn't known to be a problem is worth trying.
@@ -102,9 +105,13 @@ func capabilities(formats []upnp.Format) playback.Capabilities {
 	type support struct{ video, audio map[string]bool }
 	found := map[string]support{}
 	photos := map[string]bool{}
+	text := playback.TextMaybe // most of those that show it don't say so
 	for _, f := range formats {
 		if f.MIMEType == "*" {
 			return anything
+		}
+		if slices.Contains(textTypes, f.MIMEType) {
+			text = playback.TextShown
 		}
 		family, isFamily := strings.CutSuffix(f.MIMEType, "*") // such as audio/
 		for mimeType, picture := range pictures {
@@ -144,7 +151,7 @@ func capabilities(formats []upnp.Format) playback.Capabilities {
 			}
 		}
 	}
-	caps := playback.Capabilities{HDR: allHDR, Photos: slices.Sorted(maps.Keys(photos))}
+	caps := playback.Capabilities{HDR: allHDR, Photos: slices.Sorted(maps.Keys(photos)), Subtitles: text}
 	for _, name := range slices.Sorted(maps.Keys(found)) {
 		caps.Containers = append(caps.Containers, playback.ContainerSupport{
 			Name: name, Video: slices.Sorted(maps.Keys(found[name].video)), Audio: slices.Sorted(maps.Keys(found[name].audio)),

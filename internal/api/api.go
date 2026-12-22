@@ -24,6 +24,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/session"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
+	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 	"github.com/OMG-Software/OMGMedia/internal/transcode"
 )
 
@@ -48,7 +49,9 @@ type Server struct {
 	// Convert is for what a browser can't play as it is. It's nil if that's
 	// not done.
 	Convert *transcode.Manager
-	Log     *slog.Logger
+	// Subtitles reads the text in and beside films.
+	Subtitles *subtitle.Cache
+	Log       *slog.Logger
 	// UI serves everything that isn't the API. It may be nil.
 	UI http.Handler
 	// Hosts are extra names the server may be reached by.
@@ -97,6 +100,7 @@ func (s *Server) Handler() http.Handler {
 	route(store.Viewer, "POST "+v1+"/logout", s.logout)
 	route(store.Viewer, "GET "+v1+"/me", s.me)
 	route(store.Viewer, "PUT "+v1+"/me/password", s.changePassword)
+	route(store.Viewer, "PUT "+v1+"/me/subtitles", s.setSubtitles)
 	route(store.Admin, "GET "+v1+"/users", s.users)
 	route(store.Admin, "POST "+v1+"/users", s.addUser)
 	route(store.Admin, "PATCH "+v1+"/users/{id}", s.updateUser)
@@ -118,6 +122,7 @@ func (s *Server) Handler() http.Handler {
 	route(store.Viewer, "GET "+v1+"/items/{id}", s.item)
 	route(store.Viewer, "GET "+v1+"/items/{id}/artwork", s.itemArtwork)
 	route(store.Viewer, "GET "+v1+"/items/{id}/stream", s.itemStream)
+	route(store.Viewer, "GET "+v1+"/items/{id}/subtitles/{track}", s.subtitles)
 	route(store.Viewer, "POST "+v1+"/items/{id}/playback", s.playback)
 	route(store.Viewer, "PUT "+v1+"/items/{id}/progress", s.setProgress)
 
@@ -219,7 +224,11 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		status, code, message = http.StatusConflict, "no_more", "There's nothing more to play."
 	case errors.Is(err, session.ErrReplaced):
 		status, code, message = http.StatusConflict, "replaced", "Something else was started on that device."
-	case errors.Is(err, session.ErrStopping), errors.Is(err, transcode.ErrStopping):
+	case errors.Is(err, session.ErrNoSubtitle):
+		status, code, message = http.StatusConflict, "no_subtitles", "Those subtitles aren't there any more."
+	case errors.Is(err, subtitle.ErrNothing):
+		status, code, message = http.StatusConflict, "no_subtitles", "Those subtitles can't be read."
+	case errors.Is(err, session.ErrStopping), errors.Is(err, transcode.ErrStopping), errors.Is(err, subtitle.ErrStopping):
 		status, code, message = http.StatusServiceUnavailable, "starting", "The server is starting or stopping. Try again in a moment."
 	case errors.Is(err, session.ErrList):
 		status, code, message = http.StatusBadRequest, "invalid", "That isn't a list to play from."

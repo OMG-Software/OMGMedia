@@ -1,0 +1,7 @@
+<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:dlna="urn:schemas-dlna-org:metadata-1-0/" xmlns:sec="http://www.sec.co.kr/dlna">
+<item id="i7" parentID="c9" restricted="1">
+<dc:title>Film</dc:title>
+<upnp:class>object.item.videoItem</upnp:class>
+<sec:CaptionInfoEx sec:type="srt">http://192.0.2.1:8200/subtitles/i7/s1.srt?a&amp;b</sec:CaptionInfoEx>
+</item>
+</DIDL-Lite>

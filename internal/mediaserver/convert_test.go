@@ -3,14 +3,17 @@ package mediaserver
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/OMG-Software/OMGMedia/internal/testmedia"
@@ -50,7 +53,7 @@ func TestConverted(t *testing.T) {
 	films := f.children(objectID{'l', f.videos.ID, everything}.String())
 
 	// The best comes first: the original if nearly any device can play it.
-	for title, want := range map[string]string{"Film & \"Friends\"": "/media/ /converted/", "Long": "/converted/ /media/", "Pilot": "/media/ /converted/"} {
+	for title, want := range map[string]string{"Film & \"Friends\"": "/media/ /converted/", "Long": "/converted/ /media/", "Pilot": "/media/ /converted/ /subtitles/ /subtitles/ /subtitles/"} {
 		var got []string
 		for _, r := range films.get(t, title).Res {
 			u, err := url.Parse(r.URL)
@@ -175,5 +178,58 @@ func TestStoppingWhatADeviceDoesNotRead(t *testing.T) {
 	}
 	if resp, _ := f.do("GET", u.String(), ""); resp.StatusCode != 503 || resp.Header.Get("Retry-After") == "" {
 		t.Errorf("asking again: status %d", resp.StatusCode)
+	}
+}
+
+// A device may only have so many conversions, and whatever it asked for first
+// makes way. That can be before the answer to it begins. It must not hear that
+// the film isn't there, as it may remember that.
+func TestAskingForTooMuchAtOnce(t *testing.T) {
+	f := newFixture(t)
+	const films = 12
+	testmedia.Clock(t, filepath.Join(f.videos.Root, "Many 0.mkv"), 4, "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", "-c:a", "aac")
+	for i := 1; i < films; i++ {
+		copyFile(t, filepath.Join(f.videos.Root, "Many 0.mkv"), filepath.Join(f.videos.Root, fmt.Sprintf("Many %d.mkv", i)))
+	}
+	f.scan(f.videos)
+	var urls []string
+	for _, o := range f.children(objectID{'l', f.videos.ID, everything}.String()).objects {
+		if strings.HasPrefix(o.Title, "Many") {
+			urls = append(urls, o.Res[0].URL)
+		}
+	}
+	if len(urls) != films {
+		t.Fatalf("found %v", urls)
+	}
+	var wg sync.WaitGroup
+	begin := make(chan struct{})
+	answers := make([]*http.Response, films)
+	for i, u := range urls {
+		wg.Go(func() {
+			<-begin
+			resp, err := http.Get(u)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer resp.Body.Close()
+			_, _ = io.Copy(io.Discard, resp.Body) // some are cut off
+			answers[i] = resp
+		})
+	}
+	close(begin)
+	wg.Wait()
+	refused := 0
+	for i, resp := range answers {
+		switch {
+		case resp == nil || resp.StatusCode == 200:
+		case resp.StatusCode == 503 && resp.Header.Get("Retry-After") != "":
+			refused++
+		default:
+			t.Errorf("%s: status %d, %v", urls[i], resp.StatusCode, resp.Header)
+		}
+	}
+	if refused == 0 {
+		t.Error("every one was sent, so this tests nothing")
 	}
 }

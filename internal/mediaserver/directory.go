@@ -95,7 +95,7 @@ func (s *Server) browse(r *http.Request, in map[string]string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	ctx, urls := r.Context(), urlsFor(r)
+	ctx, urls := r.Context(), s.urlsFor(r)
 	return s.answer(r, in, func(p store.Page) (listing, error) {
 		if in["BrowseFlag"] == browseMetadata {
 			o, err := s.object(ctx, in["ObjectID"], urls)

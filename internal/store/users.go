@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/OMG-Software/OMGMedia/internal/media"
 )
 
 // Role says what a user may do.
@@ -158,6 +160,21 @@ func (s *Store) ExtendSession(ctx context.Context, tokenHash []byte, expires tim
 // DeleteSession logs out.
 func (s *Store) DeleteSession(ctx context.Context, tokenHash []byte) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM web_sessions WHERE token_hash = ?`, tokenHash)
+	return err
+}
+
+// SubtitleChoice returns the subtitles that a user chose last.
+func (s *Store) SubtitleChoice(ctx context.Context, userID int64) (c media.SubtitleChoice, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT subtitles, subtitles_hearing_impaired FROM users WHERE id = ?`, userID).Scan(&c.Language, &c.HearingImpaired)
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, ErrNotFound
+	}
+	return c, err
+}
+
+// SetSubtitleChoice remembers the subtitles that a user chose.
+func (s *Store) SetSubtitleChoice(ctx context.Context, userID int64, c media.SubtitleChoice) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET subtitles = ?, subtitles_hearing_impaired = ? WHERE id = ?`, c.Language, c.HearingImpaired, userID)
 	return err
 }
 

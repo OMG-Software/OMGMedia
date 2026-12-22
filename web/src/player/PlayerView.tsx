@@ -9,6 +9,7 @@ import { Picture } from '../parts/Picture';
 import { Slider } from '../parts/Slider';
 import { ConversionButton, isConverted } from './Conversion';
 import { player, type State } from './player';
+import { SubtitleButton } from './SubtitleChoice';
 import { pageState, usePlayer } from './usePlayer';
 
 const hideAfter = 3000;
@@ -101,6 +102,7 @@ function Film({ state }: { state: State }) {
         ArrowDown: () => player.setVolume(Math.max(0, player.media.volume - 0.1)),
         m: () => player.toggleMute(),
         f: toggleFull,
+        c: () => player.toggleSubtitles(),
         n: () => player.next(),
         p: () => player.previous(),
         Escape: () => void navigate(-1), // in full screen, the browser takes this first
@@ -122,8 +124,10 @@ function Film({ state }: { state: State }) {
     else wake();
   };
 
-  if (!item) return null;
   const showControls = visible || state.paused || state.problems.length > 0;
+  useEffect(() => player.raiseSubtitles(showControls), [showControls]);
+
+  if (!item) return null;
   return (
     <div
       ref={box}
@@ -155,10 +159,11 @@ function Film({ state }: { state: State }) {
           <Transport state={state} skips />
           <span className="spacer" />
           <Volume state={state} />
+          <SubtitleButton state={state} />
           <ConversionButton item={item} decision={state.decision} quality={state.quality} />
           <CastButton
             start={async (id) => {
-              await player.handOver((position) => castTo(id, item, position, state.queue));
+              await player.handOver((position) => castTo(id, item, position, state.queue, player.chosenSubtitle()));
               if (player.current().item === item) void navigate(-1); // which closes it here
             }}
           />

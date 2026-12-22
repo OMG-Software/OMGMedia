@@ -256,6 +256,7 @@ func TestResults(t *testing.T) {
 	testmedia.Clock(t, filepath.Join(f.library, "dts.mkv"), 14, "-c:v", "libx264", "-preset", "veryfast", "-c:a", "dca", "-strict", "-2", "-ac", "6")
 	testmedia.Clock(t, filepath.Join(f.library, "hevc.mkv"), 14, "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", "-c:a", "ac3", "-ac", "2")
 	testmedia.Clock(t, filepath.Join(f.library, "aac.mkv"), 14, "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-ac", "2")
+	run(t, "ffmpeg", "-v", "error", "-i", filepath.Join(f.library, "aac.mkv"), "-c", "copy", filepath.Join(f.library, "aac.ts"))
 	testmedia.Clock(t, filepath.Join(f.library, "old.avi"), 14, "-c:v", "mpeg4", "-c:a", "libmp3lame", "-ac", "2")
 
 	hevc := playback.Capabilities{Containers: []playback.ContainerSupport{{Name: media.HLS, Video: []string{"hevc"}, Audio: []string{"ac3"}}}}
@@ -273,6 +274,8 @@ func TestResults(t *testing.T) {
 		{"dts.mkv", playback.Browser, hls, 0, 0, "h264 aac"},
 		{"dts.mkv", playback.Browser, hls, 7 * time.Second, 4 * time.Second, "h264 aac"},
 		{"aac.mkv", playback.Browser, hls, 9 * time.Second, 8 * time.Second, "h264 aac"},
+		{"aac.ts", playback.Browser, hls, 0, 0, "h264 aac"},                                      // AAC is kept in another way there
+		{"aac.ts", playback.TV, device(media.MP4), 5 * time.Second, 8 * time.Second, "h264 aac"}, // without an index, the next is easier to find
 		{"hevc.mkv", playback.Browser, hls, 0, 0, "h264 aac"},
 		{"hevc.mkv", playback.Browser, hls, 6500 * time.Millisecond, 6500 * time.Millisecond, "h264 aac"},
 		{"hevc.mkv", hevc, hls, 5 * time.Second, 4 * time.Second, "hevc ac3"},

@@ -42,21 +42,27 @@ func (s *Server) renderers(w http.ResponseWriter, _ *http.Request, _ auth.Sessio
 func (s *Server) updateRenderer(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
 	var in struct {
 		Quality *string `json:"quality"` // the most to send, or "" for no limit
+		// DrawSubtitles is for a device that doesn't show them itself.
+		DrawSubtitles *bool `json:"draw_subtitles"`
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
 	}
-	if in.Quality == nil {
-		return invalid("Give a quality.")
+	if in.Quality == nil && in.DrawSubtitles == nil {
+		return invalid("Give a quality, draw_subtitles, or both.")
 	}
-	q, ok := playback.QualityNamed(*in.Quality)
-	if !ok {
-		return invalid("There's no such quality.")
+	choices := session.Choices{DrawSubtitles: in.DrawSubtitles}
+	if in.Quality != nil {
+		q, ok := playback.QualityNamed(*in.Quality)
+		if !ok {
+			return invalid("There's no such quality.")
+		}
+		choices.Quality = &q
 	}
 	if s.Casts == nil {
 		return session.ErrNoRenderer
 	}
-	if err := s.Casts.SetQuality(r.Context(), r.PathValue("id"), q); err != nil {
+	if err := s.Casts.SetDevice(r.Context(), r.PathValue("id"), choices); err != nil {
 		return err
 	}
 	return done(w)
@@ -85,7 +91,12 @@ type castJSON struct {
 	Quality  string          `json:"quality"` // the most to send to the device, or "" for no limit
 	Method   playback.Method `json:"method"`
 	Reasons  []string        `json:"reasons"` // why the file isn't sent as it is
-	Problem  string          `json:"problem,omitempty"`
+	// Subtitle is the track that's shown, or null.
+	Subtitle *shownJSON `json:"subtitle"`
+	// DrawSubtitles means that they're always drawn onto the picture for this
+	// device.
+	DrawSubtitles bool   `json:"draw_subtitles"`
+	Problem       string `json:"problem,omitempty"`
 	// Revision goes up with every change. An answer and an event can arrive in
 	// either order, and this tells which is newer.
 	Revision int `json:"revision"`
@@ -95,7 +106,10 @@ func toCast(c session.Session) castJSON {
 	out := castJSON{
 		ID: c.ID, User: c.UserName, Renderer: toRenderer(c.Renderer), Item: toItem(c.Item), Previous: c.Previous, Next: c.Next,
 		Status: c.Status, Position: c.Now().Seconds(), Duration: c.Duration.Seconds(), Muted: c.Muted, Problem: c.Problem, Revision: c.Revision,
-		Quality: c.Quality, Method: c.Method, Reasons: []string{},
+		Quality: c.Quality, Method: c.Method, Reasons: []string{}, DrawSubtitles: c.DrawSubtitles,
+	}
+	if t := c.Subtitle; t.ID != "" {
+		out.Subtitle = &shownJSON{t.ID, t.How, t.Reason, t.Unsure}
 	}
 	if c.Reasons != "" {
 		out.Reasons = strings.Split(c.Reasons, "\n")
@@ -149,6 +163,9 @@ func (s *Server) startCast(w http.ResponseWriter, r *http.Request, who auth.Sess
 		Position *float64 `json:"position"`
 		// Queue is the list that the item was in, to carry on with.
 		Queue *queueJSON `json:"queue"`
+		// Subtitle is the ID of the track to show, or "off". Left out, it's
+		// whatever suits what the user chose last.
+		Subtitle string `json:"subtitle"`
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
@@ -156,7 +173,7 @@ func (s *Server) startCast(w http.ResponseWriter, r *http.Request, who auth.Sess
 	if s.Casts == nil {
 		return &requestError{http.StatusConflict, "off", "Playing on other devices is turned off, along with everything else for DLNA."}
 	}
-	q := session.Request{User: who.User, Renderer: in.RendererID, ItemID: in.ItemID}
+	q := session.Request{User: who.User, Renderer: in.RendererID, ItemID: in.ItemID, Subtitle: in.Subtitle}
 	if in.Position != nil {
 		at, err := seconds(*in.Position)
 		if err != nil {
@@ -180,6 +197,7 @@ func (s *Server) commandCast(w http.ResponseWriter, r *http.Request, _ auth.Sess
 		Position *float64 `json:"position"` // seconds, for seek
 		Volume   *int     `json:"volume"`   // percent, for volume
 		Muted    *bool    `json:"muted"`    // for mute
+		Subtitle *string  `json:"subtitle"` // the ID of a track, or "off", for subtitle
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
@@ -220,8 +238,13 @@ func (s *Server) commandCast(w http.ResponseWriter, r *http.Request, _ auth.Sess
 			return invalid("Say whether it should be muted.")
 		}
 		c, err = s.Casts.SetMute(ctx, id, *in.Muted)
+	case "subtitle":
+		if in.Subtitle == nil || *in.Subtitle == "" {
+			return invalid("Say which subtitles, or off.")
+		}
+		c, err = s.Casts.SetSubtitle(ctx, id, *in.Subtitle)
 	default:
-		return invalid("The command must be play, pause, stop, seek, next, previous, volume or mute.")
+		return invalid("The command must be play, pause, stop, seek, next, previous, volume, mute or subtitle.")
 	}
 	if err != nil {
 		return err

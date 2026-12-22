@@ -32,12 +32,17 @@ type Process struct {
 	reading sync.WaitGroup
 }
 
+// OtherFile is what the arguments of a program call the second file that Start
+// was given. It can go in a filter, as no name of ours or of a user is in it.
+const OtherFile = "/dev/fd/5"
+
 // Start starts an ffmpeg that reads file, which its arguments refer to with
-// OpenInput, and writes to pipe:1. Cancelling ctx stops it at once. The caller
-// must call Wait, after reading all it wants of the output.
+// OpenInput, and writes to pipe:1. It may be given other, which they call
+// OtherFile, or nil. Cancelling ctx stops it at once. The caller must call
+// Wait, after reading all it wants of the output.
 //
 // If we're killed, its next write fails, and so it ends as well.
-func Start(ctx context.Context, program string, file *os.File, args ...string) (*Process, error) {
+func Start(ctx context.Context, program string, file, other *os.File, args ...string) (*Process, error) {
 	output, stdout, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -53,6 +58,9 @@ func Start(ctx context.Context, program string, file *os.File, args ...string) (
 	p := &Process{Output: output, ctx: ctx, program: program, output: output}
 	p.cmd = lifecycle.Command(ctx, program, append([]string{"-nostdin", "-v", "error", "-progress", "pipe:4"}, args...)...)
 	p.cmd.Stdout, p.cmd.Stderr, p.cmd.ExtraFiles = stdout, &p.errors, []*os.File{file, report}
+	if other != nil {
+		p.cmd.ExtraFiles = append(p.cmd.ExtraFiles, other)
+	}
 	if err := p.cmd.Start(); err != nil {
 		output.Close()
 		progress.Close()

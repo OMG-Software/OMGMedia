@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { Item } from './api';
-import { clock, describeConversion, fileSize, length, subtitle } from './format';
+import type { Subtitle } from './api';
+import { clock, describeConversion, fileSize, length, subtitle, subtitleNames } from './format';
 
 test('clock', () => {
   expect([0, 5, 65, 3725, -1, NaN, Infinity].map(clock)).toEqual(['0:00', '0:05', '1:05', '1:02:05', '0:00', '0:00', '0:00']);
@@ -33,4 +34,29 @@ test('describeConversion says what changed', () => {
     'The picture and sound are the original, in another kind of file.',
   );
   expect(describeConversion({ audio: { codec: 'flac', converted: false } })).toBe('The sound is the original, in another kind of file.');
+});
+
+test('subtitleNames tells tracks apart', () => {
+  const track = (more: Partial<Subtitle>): Subtitle => ({ id: 'x', language: '', forced: false, hearing_impaired: false, pictures: false, styled: false, file: false, ...more });
+  expect(
+    subtitleNames([
+      track({ language: 'en', title: 'English' }),
+      track({ language: 'en', hearing_impaired: true, title: 'SDH' }),
+      track({ language: 'pt-BR', forced: true }),
+      track({ language: 'en', title: 'Commentary', pictures: true }),
+      track({}),
+      track({ title: 'Mystery' }),
+      track({ language: 'en' }),
+      track({ language: 'not a tag' }),
+    ]),
+  ).toEqual([
+    'English',
+    'English (for the hard of hearing)',
+    'Brazilian Portuguese (only foreign parts)',
+    'English (Commentary, pictures)',
+    'Unknown language',
+    'Mystery',
+    'English 2',
+    'not a tag',
+  ]);
 });

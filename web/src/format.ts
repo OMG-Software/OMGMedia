@@ -1,6 +1,6 @@
 // Turning data into words.
 
-import type { Container, Item, Quality, Stream, Track } from './api';
+import type { Container, Item, Quality, Stream, Subtitle, Track } from './api';
 
 /** 65 → "1:05", 3725 → "1:02:05" */
 export function clock(seconds: number): string {
@@ -92,6 +92,34 @@ export function describeStream(s: Stream): string {
   ]
     .filter(Boolean)
     .join(', ');
+}
+
+function languageName(tag: string): string {
+  try {
+    return new Intl.DisplayNames('en', { type: 'language' }).of(tag) ?? tag;
+  } catch {
+    return tag;
+  }
+}
+
+/** What to call each track, so that they can be told apart. */
+export function subtitleNames(tracks: Subtitle[]): string[] {
+  const names = tracks.map((track) => {
+    const language = track.language && languageName(track.language);
+    // Many titles only repeat the rest.
+    const title = track.title && !/^(full|forced|sdh|cc|subtitles?|signs( & songs)?)$/i.test(track.title) ? track.title : '';
+    const details = [
+      language && title && title.toLowerCase() !== language.toLowerCase() && title,
+      track.forced && 'only foreign parts',
+      track.hearing_impaired && 'for the hard of hearing',
+      track.pictures && 'pictures',
+    ].filter(Boolean);
+    return (language || title || 'Unknown language') + (details.length ? ` (${details.join(', ')})` : '');
+  });
+  return names.map((name, i) => {
+    const before = names.slice(0, i).filter((n) => n === name).length;
+    return before ? `${name} ${before + 1}` : name;
+  });
 }
 
 const codecNames: Record<string, string> = { h264: 'H.264', ac3: 'Dolby Digital' };

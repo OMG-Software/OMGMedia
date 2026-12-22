@@ -21,6 +21,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/httpserver"
 	"github.com/OMG-Software/OMGMedia/internal/lan"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 	"github.com/OMG-Software/OMGMedia/internal/transcode"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
 )
@@ -65,6 +66,10 @@ type Config struct {
 	// Convert makes files that a device can play from those that it can't. Nil
 	// means that's not done.
 	Convert *transcode.Manager
+
+	// Subtitles reads the files beside films, and the tracks inside those that
+	// users play. Nil means that there are no subtitles.
+	Subtitles *subtitle.Cache
 
 	// Cast finds what a signed token is for, and fails with
 	// store.ErrNotFound if it isn't valid. A user can cast from a library that
@@ -152,6 +157,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /media/{name}", s.media)
 	mux.HandleFunc("GET /converted/{name}", s.converted)
 	mux.HandleFunc("GET /art/{size}/{name}", s.art)
+	if s.Subtitles != nil {
+		mux.HandleFunc("GET "+subtitlePath+"{item}/{name}", s.subtitles)
+	}
 	if s.Cast != nil {
 		mux.HandleFunc("GET "+CastPath+"{token}/{name}", s.cast)
 	}

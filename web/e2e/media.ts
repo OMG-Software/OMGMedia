@@ -2,7 +2,7 @@
 // testdata, some are long enough to seek in.
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, utimesSync } from 'node:fs';
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 function ffmpeg(root: string, name: string, ...args: string[]) {
@@ -16,6 +16,14 @@ function ffmpeg(root: string, name: string, ...args: string[]) {
 const picture = (seconds: number) => ['-f', 'lavfi', '-i', `testsrc2=size=320x180:rate=12:duration=${seconds}`];
 const tone = (seconds: number, pitch = 440) => ['-f', 'lavfi', '-i', `sine=${pitch}:duration=${seconds}`];
 const h264 = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '12', '-c:a', 'aac'];
+
+/** Writes subtitles that say what time it is, every five seconds. */
+function subtitles(root: string, name: string, seconds: number, say: string, charset: BufferEncoding = 'utf8') {
+  const time = (s: number) => `00:0${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')},000`;
+  let text = '';
+  for (let s = 0; s < seconds; s += 5) text += `${s / 5 + 1}\n${time(s)} --> ${time(s + 5)}\n${say} ${s}\n\n`;
+  writeFileSync(join(root, name), Buffer.from(text, charset));
+}
 
 export function makeVideos(root: string) {
   ffmpeg(root, 'Long Film (2020).mp4', ...picture(90), ...tone(90), ...h264, '-movflags', '+faststart');
@@ -31,6 +39,9 @@ export function makeVideos(root: string) {
     ...h264,
     ...['-g', '60', '-c:a', 'dca', '-strict', '-2', '-ar', '48000', '-ac', '2'],
   );
+  subtitles(root, 'Long Film (2020).en.srt', 90, 'The <i>time</i> is');
+  subtitles(root, 'Long Film (2020).de.srt', 90, 'Es ist spät, schöne Grüße:', 'latin1');
+  subtitles(root, 'Disc Film (2003).en.srt', 100, 'The time is');
   for (const episode of [1, 2]) {
     ffmpeg(root, `Harbour/Harbour S01E0${episode}.mp4`, ...picture(3), ...tone(3), ...h264);
   }

@@ -13,15 +13,16 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { Quality } from '../api';
-import { meQuery } from '../data';
+import { rememberSubtitles, type Quality } from '../api';
+import { itemQuery, meQuery } from '../data';
 import { clock, subtitle } from '../format';
 import { Dialog } from '../parts/Dialog';
 import { Picture } from '../parts/Picture';
 import { Slider, useSlow } from '../parts/Slider';
 import { useOpen } from '../player/usePlayer';
 import { Explanation, QualityChoice } from '../player/Conversion';
-import { castsQuery, command, positionAt, setQuality, type Command, type KnownCast } from './cast';
+import { DrawChoice, SubtitleNote, SubtitleSelect } from '../player/SubtitleChoice';
+import { castsQuery, command, positionAt, setDrawSubtitles, setQuality, type Command, type KnownCast } from './cast';
 
 const skip = 10; // seconds
 
@@ -118,6 +119,7 @@ function Remote({ cast, control, problem, close }: { cast: KnownCast; control: C
             hint={`Less suits a slow connection. It's remembered for ${cast.renderer.name}.`}
           />
         )}
+        {cast.item.kind === 'video' && <CastSubtitles cast={cast} />}
         <Explanation of={cast} />
         <div className="actions">
           <button type="button" className="primary" disabled={bring.isPending} onClick={() => bring.mutate()}>
@@ -132,6 +134,41 @@ function Remote({ cast, control, problem, close }: { cast: KnownCast; control: C
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/** Chooses the subtitles on a device, and how it gets them. */
+function CastSubtitles({ cast }: { cast: KnownCast }) {
+  const tracks = useQuery(itemQuery(cast.item.id)).data?.subtitles ?? [];
+  const choose = useMutation({
+    mutationFn: async (id: string) => {
+      await command(cast.id, { command: 'subtitle', subtitle: id });
+      await rememberSubtitles(tracks.find((t) => t.id === id));
+    },
+  });
+  const draw = useMutation({ mutationFn: (on: boolean) => setDrawSubtitles(cast.renderer.id, on) });
+  if (!tracks.length) return null;
+  const { subtitle: shown, renderer } = cast;
+  const drawing = draw.isPending ? draw.variables : cast.draw_subtitles;
+  const isText = tracks.some((t) => t.id === shown?.id && !t.pictures);
+  const error = choose.error ?? draw.error;
+  return (
+    <>
+      <SubtitleSelect tracks={tracks} value={choose.isPending ? choose.variables : (shown?.id ?? 'off')} onChange={(id) => choose.mutate(id)} />
+      {(isText || cast.draw_subtitles) && (
+        <DrawChoice
+          checked={drawing}
+          onChange={(on) => draw.mutate(on)}
+          hint={
+            shown?.unsure
+              ? `${renderer.name} doesn't say whether it shows subtitles. If you don't see them, turn this on. The server then has to convert the film. It's remembered for this device.`
+              : `The server has to convert the film for this. It's remembered for ${renderer.name}.`
+          }
+        />
+      )}
+      {!(isText && shown?.method === 'draw') && <SubtitleNote of={shown} />}
+      {error && <p role="alert">{error.message}</p>}
+    </>
   );
 }
 

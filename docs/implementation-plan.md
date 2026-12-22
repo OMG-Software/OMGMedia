@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 to M6 are built, though M4, M5 and M6 haven't been tried on a real TV; M7 and M8 are next**. Last updated 2026-12-22.
+Status: **M0 to M7 are built, though M4 to M7 haven't been tried on a real TV; M8 is next**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -60,6 +60,11 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D25 | What we convert to | H.264, 8-bit, at most 1080p60 and 10 Mbit/s, with AAC in stereo, or Dolby Digital 5.1 where the device plays it | Everything plays it, and most machines can make it in time | Settled |
 | D26 | Devices that say little about themselves | One that browses gets the converted version first if few TVs would play the original, as `playback.TV` has it. In "Play to", unknown sound formats are converted, but the picture is sent as it is, and converted only if the device refuses it or doesn't play it | A film with no sound looks as if it works, but one that doesn't start is noticed and tried again | M9 |
 | D27 | Moving about in a converted film on a TV | The TV gets a new address that starts there | It works on any device. `TimeSeekRange.dlna.org` is offered too, for those that browse | Settled |
+| D28 | Subtitles on a renderer that doesn't say if it shows them | Sent as text, in every known form. The remote control says it isn't sure, and offers to draw them onto the picture instead, which is remembered for the device | Drawing means converting the whole film, which is a lot to do on a guess. No TV has been tried | M9 |
+| D29 | Subtitles that are pictures, and styled ones | Pictures are drawn onto the film, as nothing else shows them. ASS is sent as text with simple styles, and drawn if someone asks | A film should play as it is where possible | Settled |
+| D30 | Fonts inside films | Never used. ffmpeg gets only fonts that are installed | They're data from strangers, for a font parser with a history of holes | Settled |
+| D31 | Which subtitles to show at first | Each user's last choice of language, or none. Forced text in the language of the sound is shown even without a choice | People choose the same nearly every time | Settled |
+| D32 | Character sets | `golang.org/x/text` (BSD-3) for the tables, and our own detection | Go has no tables of its own. Detectors for web pages expect a page | Settled |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -158,7 +163,7 @@ type Decision struct {
 }
 ```
 
-Subtitles join it in M7.
+`Preferences` also has the track of subtitles that someone wants, whether they want it drawn onto the picture, and whether this server can do that. `Decision.Subtitle` says how the track gets to be seen (`text`, `draw` or `hidden`), why, and whether that's a guess.
 
 **Renderer.** Hides the casting protocol from sessions and the API:
 
@@ -186,14 +191,15 @@ type Renderer interface {
 | `libraries` | Root path, media kind, `writable`, `dlna_visible` |
 | `items` | One playable thing: kind, title, dates, duration |
 | `files` | Path relative to the library, size, mtime, fingerprint, artwork beside it, probe result with its tracks (JSON), `missing_since` |
+| `subtitles` | Files with subtitles beside a film: path, size, mtime, language and flags. A film's own tracks are in `files` |
 | `visible_items` | View of the items that can be played now. Anything shown to users must use it |
 | `shared_items`, `shared_containers` | Views of what devices may see: the same, but only in libraries with `dlna_visible` set. Read through `store.Shared` |
 | `containers`, `container_items` | Folders, albums, artists, series, photo albums |
 | `playlists`, `playlist_items` | User playlists, ordered |
 | `metadata_overrides` | User edits, kept apart so a rescan can't overwrite them |
-| `users`, `web_sessions` | Accounts and logins |
+| `users`, `web_sessions` | Accounts, with the subtitles each user chose last, and logins |
 | `watch_state` | Position and completion, per user and item |
-| `devices` | What users have chosen for a renderer: so far, the most to send to it. M9 adds seen clients, profiles and access |
+| `devices` | What users have chosen for a renderer: so far, the most to send to it, and whether to draw subtitles onto the picture. M9 adds seen clients, profiles and access |
 | `server_state` | Device UUID, `SystemUpdateID`, URL signing key |
 | `items_fts` | FTS5 search index |
 
@@ -205,12 +211,12 @@ All under `/api/v1`, on the web listener.
 
 | Area | Endpoints |
 |---|---|
-| Auth | `/setup`, `POST /login`, `POST /logout`, `GET /me`, `PUT /me/password`, `/users` |
+| Auth | `/setup`, `POST /login`, `POST /logout`, `GET /me`, `PUT /me/password`, `PUT /me/subtitles` (language for the next film), `/users` |
 | Libraries | `/libraries`, `POST /libraries/{id}/scan`, `GET /folders` |
 | Browse | `GET /libraries/{id}/items`, `GET /libraries/{id}/containers?kind=`, `GET /containers/{id}`, `GET /containers/{id}/children`, `GET /containers/{id}/artwork`, `GET /items/{id}`, `GET /items/{id}/artwork`, `GET /search` |
 | Manage | `PATCH /items/{id}`, `POST /items/{id}/move`, `DELETE /items/{id}`, `/uploads`, `/trash`, `/playlists` |
-| Play | `POST /items/{id}/playback` (browser sends capabilities, quality and position, gets a decision and URL), `GET /items/{id}/stream`, `GET /streams/{id}/{name}` (HLS), `DELETE /players/{player}` (done with it), `PUT /items/{id}/progress` |
-| Cast | `GET /renderers`, `PATCH /renderers/{id}` (quality), `GET /cast/sessions`, `POST /cast/sessions`, `GET /cast/sessions/{id}`, `POST /cast/sessions/{id}/commands` |
+| Play | `POST /items/{id}/playback` (browser sends capabilities, quality, subtitles and position, gets a decision and URL), `GET /items/{id}/stream`, `GET /items/{id}/subtitles/{track}` (lines as JSON, and whether there'll be more), `GET /streams/{id}/{name}` (HLS), `DELETE /players/{player}` (done with it), `PUT /items/{id}/progress` |
+| Cast | `GET /renderers`, `PATCH /renderers/{id}` (quality, drawing subtitles), `GET /cast/sessions`, `POST /cast/sessions`, `GET /cast/sessions/{id}`, `POST /cast/sessions/{id}/commands` |
 | Live | `GET /events` (SSE: scans, renderers, cast state) |
 | Admin | `/devices`, `GET /transcodes`, `DELETE /transcodes/{id}`, `/settings`, `GET /healthz` |
 
@@ -394,7 +400,6 @@ Known limits:
 - Photos can't be cast yet.
 - Sessions end when the server stops. The position is saved.
 - After a session ends, its address keeps working until the token expires.
-- Films are sent without subtitles until M7.
 
 ### M6: Remuxing and transcoding (built)
 
@@ -447,9 +452,9 @@ Known limits:
 - MP3 sound in a film is converted again for browsers, as hls.js doesn't recognise it in this kind of file.
 - Tone mapping leaves films a little darker than their normal versions. Dolby Vision without an HDR10 layer (profile 5) comes out in the wrong colours.
 - If hardware fails part-way through MKV or MP4 for a TV, the film stops there, as two results can't be joined. MPEG-TS, which is offered first, and HLS carry on.
-- Only the first or default sound track can be played until M7.
+- Only the first or default sound track can be played. No milestone has a task for choosing another yet.
 
-### M7: Subtitles
+### M7: Subtitles (built)
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
@@ -459,7 +464,33 @@ Known limits:
 | M7.4 | DLNA delivery: extra `res`, Samsung and LG extensions | M7.2, M4.5 | Text subtitles show on supported TVs |
 | M7.5 | Burn-in for PGS, VobSub and complex ASS | M6.2 | Used only when the device can't show the track |
 
-**Exit check:** text and image subtitles both work in a browser and on a TV.
+Notes:
+
+- Files are found beside a film and in a folder called `Subs`, `Sub`, `Subtitles` or `Subtitle`, directly or in a folder there with the film's name. A change to one is noticed by a scan or the watcher, without probing the film again.
+- SRT, WebVTT, ASS, SSA and MicroDVD files are read, of up to 16 MB. The character set comes from a byte order mark, then from whether it's valid UTF-8, then from a score for each likely set, with the language as a hint.
+- Text goes to the browser as a list of lines in JSON, not as a file. The page makes `VTTCue`s of them, moved by `offset`, in one text track. So they can be shown while the rest is still being read from the film, and switching never touches the film.
+- To get at a track inside a film, ffmpeg has to read all of it. That happens once, when someone first wants one, for all its text tracks, one film at a time. The result is kept in `<data_dir>/subtitles`, limited by `subtitles.cache_mb` (128 MB). A cast waits up to 3 s for them before it starts, and the TV's own request waits for the rest.
+- A converted cast that starts part-way through gets subtitles moved to match, at a new address.
+- For drawing, ffmpeg gets text as a file that we wrote, through a descriptor, so that no name is in the filter. It uses only fonts that are installed. Pictures are laid over the film by `overlay`. The server tries drawing text at the start, and logs a warning if ffmpeg lacks libass or there's no font. Then text is only sent beside a film.
+- Forced tracks in the language of the sound are shown to everyone who hasn't chosen others, if they're text. Forced pictures aren't, as the whole film would have to be converted for a few lines.
+- Browsing devices get `/subtitles/i{item}/{track}.srt` for shared libraries, and casts `/cast/<token>/subtitles.srt`. `captionRules` in `internal/mediaserver` says which devices get which extensions.
+
+**Exit check:** text and image subtitles both work in a browser and on a TV. *Passed for a browser on 2026-12-22, as automated tests in Chromium, on a desktop and a phone-sized screen. There's no test TV, so that part is only tested with a pretend one.*
+
+- In the browser: text from files beside a film, one of them in Windows-1252, and from inside an MKV. The line shown is checked against the time, after seeking and in a converted film that starts part-way. Switching asks the server for nothing but the lines. Drawn text and PGS are checked by the brightness of the picture where they should be.
+- ffmpeg's results are checked by pixels for SRT, ASS, PGS, VobSub and DVB, with and without an offset: there when they should be, and gone when they shouldn't.
+- The pretend TV fetches the subtitles sent with a film, gets another track, and gets a film with them drawn on. Golden files hold each form of DIDL-Lite.
+- The samples have PGS that we write ourselves, as ffmpeg can't, and VobSub and DVB from ffmpeg.
+- **Not tested:** any TV or console, so whether one shows text subtitles, and in which of the three forms, is unknown. Nor have VLC, Kodi, real Safari with its own HLS player, a real phone, films longer than two minutes, or files of subtitles from the wild been tried.
+
+Known limits:
+
+- Taking tracks out of a big film on a slow disk takes minutes. In the browser, lines appear as they're found, so after moving far ahead there's a wait. A TV may give up on its first request; choosing the track again later works.
+- ASS shown as text keeps only bold, italic, underline and top or bottom. Fonts inside a film are never used, so drawn ASS may look different too.
+- VobSub (`.idx` and `.sub`) and PGS (`.sup`) files beside a film aren't supported.
+- A device that browses hears only of text files beside a film. It gets the original, with the tracks inside it, but a converted film has none.
+- LG's need for a dot in the title is met when browsing, where the device names itself, but not in "Play to". That's for M9.
+- Drawing takes as much work as converting the picture, even if everything else could stay as it is.
 
 ### M8: Media management
 

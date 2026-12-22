@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -124,8 +125,8 @@ func (s *Scanner) Scan(ctx context.Context, lib store.Library, enter func(dir st
 			} else {
 				sum.Unchanged++
 			}
-			if f.Missing || f.Sidecar != e.sidecar {
-				f.Sidecar = e.sidecar
+			if f.Missing || f.Sidecar != e.sidecar || !sameSubtitles(f.Subtitles, e.subtitles) {
+				f.Sidecar, f.Subtitles = e.sidecar, e.subtitles
 				rec.Present = append(rec.Present, store.ScannedFile{File: *f})
 			}
 			continue
@@ -166,7 +167,7 @@ func (s *Scanner) Scan(ctx context.Context, lib store.Library, enter func(dir st
 			file = *f
 		}
 		sameContent := f != nil && f.Fingerprint == prints[e.path] && f.ScanVersion == scanVersion
-		file.Path, file.Size, file.ModTime, file.Sidecar = e.path, e.size, e.modTime, e.sidecar
+		file.Path, file.Size, file.ModTime, file.Sidecar, file.Subtitles = e.path, e.size, e.modTime, e.sidecar, e.subtitles
 		file.Fingerprint, file.ScanVersion = prints[e.path], scanVersion
 		if !sameContent {
 			toRead = append(toRead, job{file: file, isNew: f == nil})
@@ -210,6 +211,19 @@ func (s *Scanner) Scan(ctx context.Context, lib store.Library, enter func(dir st
 		err = s.Store.Prune(ctx, lib.ID)
 	}
 	return sum, err
+}
+
+// sameSubtitles compares what's known, which has IDs, with what was found.
+func sameSubtitles(known, found []media.Subtitle) bool {
+	if len(known) != len(found) {
+		return false
+	}
+	byPath := map[string]media.Subtitle{}
+	for _, s := range known {
+		s.ID = ""
+		byPath[s.Path] = s
+	}
+	return !slices.ContainsFunc(found, func(s media.Subtitle) bool { return byPath[s.Path] != s })
 }
 
 func (s *Scanner) settle() time.Duration {

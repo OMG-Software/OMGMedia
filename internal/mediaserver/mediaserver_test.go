@@ -28,6 +28,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 	"github.com/OMG-Software/OMGMedia/internal/testmedia"
 	"github.com/OMG-Software/OMGMedia/internal/transcode"
 )
@@ -68,6 +69,7 @@ type fixture struct {
 	db     *store.Store
 	server *Server
 	http   *httptest.Server
+	agent  string // the User-Agent, if not Go's
 
 	videos, music, photos store.Library
 }
@@ -128,6 +130,15 @@ func newFixture(t *testing.T) *fixture {
 	} {
 		copyFile(t, filepath.Join(source, from), filepath.Join(root, to))
 	}
+	for name, text := range map[string]string{
+		"Show S01E01 Pilot.fr.forced.srt": "1\n00:00:00,500 --> 00:00:01,000\n\xc9t\xe9 forc\xe9\n", // in Windows-1252
+		"Show S01E01 Pilot.en.srt":        "1\n00:00:00,500 --> 00:00:01,000\nHello\n\n2\n00:00:01,500 --> 00:00:02,000\nA < b\n",
+		"Show S01E01 Pilot.de.ass":        "[Events]\nFormat: Start, End, Text\nDialogue: 0:00:00.50,0:00:01.00,{\\i1}Hallo\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, "videos/Show/Season 1", name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +160,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.server = New(Config{
-		Library: db.Shared(), Artwork: cache, Convert: converter(t), UUID: testUUID, Name: "Test & server", Log: slog.New(slog.DiscardHandler),
+		Library: db.Shared(), Artwork: cache, Convert: converter(t), Subtitles: subtitles(t), UUID: testUUID, Name: "Test & server", Log: slog.New(slog.DiscardHandler),
 	})
 	f.http = httptest.NewServer(f.server.Handler())
 	t.Cleanup(f.http.Close)
@@ -180,6 +191,9 @@ func (f *fixture) do(method, address, body string, header ...string) (*http.Resp
 	r, err := http.NewRequest(method, address, strings.NewReader(body))
 	if err != nil {
 		f.Fatal(err)
+	}
+	if f.agent != "" {
+		r.Header.Set("User-Agent", f.agent)
 	}
 	for i := 0; i < len(header); i += 2 {
 		if header[i] == "Host" {
@@ -253,8 +267,10 @@ type object struct {
 	Class    string   `xml:"class"`
 	Album    string   `xml:"album"`
 	Art      []string `xml:"albumArtURI"`
+	Caption  []string `xml:"CaptionInfoEx"` // Samsung's
 	Res      []struct {
 		URL          string `xml:",chardata"`
+		CaptionURL   string `xml:"subtitleFileUri,attr"` // PacketVideo's
 		ProtocolInfo string `xml:"protocolInfo,attr"`
 		Size         int64  `xml:"size,attr"`
 		Resolution   string `xml:"resolution,attr"`
@@ -356,6 +372,20 @@ func (f *fixture) walk(id string, visit func(object)) {
 			f.walk(o.ID, visit)
 		}
 	}
+}
+
+// subtitles returns a cache that's running.
+func subtitles(t *testing.T) *subtitle.Cache {
+	t.Helper()
+	c, err := subtitle.OpenCache(t.TempDir(), 1<<20, "ffmpeg", slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = c.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return c
 }
 
 func TestDescriptions(t *testing.T) {
@@ -622,6 +652,13 @@ func TestProtocolInfoIsHonest(t *testing.T) {
 		}
 		for _, res := range o.Res {
 			parts := strings.SplitN(res.ProtocolInfo, ":", 4)
+			if strings.Contains(res.URL, subtitlePath) {
+				resp, body := f.do("GET", res.URL, "")
+				if res.ProtocolInfo != "http-get:*:text/srt:*" || !slices.Contains(formats, res.ProtocolInfo) || resp.Header.Get("Content-Type") != parts[2] || !strings.Contains(body, " --> ") {
+					t.Errorf("%s is listed as %s and sent as %v: %q", res.URL, res.ProtocolInfo, resp.Header, body)
+				}
+				continue
+			}
 			resp, body := f.do("GET", res.URL, "", "getcontentFeatures.dlna.org", "1")
 			if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != parts[2] || resp.Header.Get("Contentfeatures.dlna.org") != parts[3] {
 				t.Errorf("%s: status %d, headers %v, but it was listed as %s", res.URL, resp.StatusCode, resp.Header, res.ProtocolInfo)
@@ -846,7 +883,7 @@ func TestCasting(t *testing.T) {
 	paths := map[string]string{film: "videos/Film", song: "music/a/tone.mp3", converted: "videos/Film"}
 	server := New(Config{
 		Library: f.db.Shared(), Artwork: f.server.Artwork, UUID: testUUID, Name: "x", Log: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		Convert: f.server.Convert,
+		Convert: f.server.Convert, Subtitles: f.server.Subtitles,
 		Cast: func(ctx context.Context, token string) (Cast, error) {
 			for _, lib := range []store.Library{f.videos, f.music} {
 				items, _, err := f.db.Items(ctx, lib.ID, store.Page{})

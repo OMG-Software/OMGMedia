@@ -76,6 +76,47 @@ export interface Stream {
 
 export interface ItemDetails extends Item {
   file: { container: string; size: number; path?: string; streams: Stream[] };
+  subtitles: Subtitle[];
+}
+
+/** A track of subtitles, in a film or in a file beside it. */
+export interface Subtitle {
+  id: string; // unique within the item
+  language: string; // a tag such as pt-BR, or '' if it isn't known
+  title?: string;
+  forced: boolean; // only what isn't in the film's own language
+  hearing_impaired: boolean;
+  pictures: boolean; // rather than text
+  styled: boolean; // it loses its look unless it's drawn onto the picture
+  file: boolean; // beside the film
+}
+
+/** Whether the player shows a track, or it's made part of the picture, or neither. */
+export type SubtitleMethod = 'text' | 'draw' | 'hidden';
+
+export interface SubtitleOption extends Subtitle {
+  method: SubtitleMethod; // unless someone wants it drawn
+  reason?: string;
+  drawable: boolean;
+}
+
+export interface ShownSubtitle {
+  id: string;
+  method: SubtitleMethod;
+  reason?: string;
+  unsure?: boolean; // the device doesn't say whether it shows text
+}
+
+export interface Cue {
+  start: number; // seconds, in the film
+  end: number;
+  text: string; // as WebVTT has it
+  top?: boolean;
+}
+
+export interface Cues {
+  complete: boolean; // if not, there'll be more
+  cues: Cue[];
 }
 
 export interface List {
@@ -105,6 +146,15 @@ export interface Decision {
   offset: number; // where in the item what's at the URL starts
   video?: Track; // if it's converted
   audio?: Track;
+  subtitle: ShownSubtitle | null;
+  subtitles: SubtitleOption[]; // all there are
+}
+
+/** Remembers the subtitles that someone chose, for what they play next. */
+export function rememberSubtitles(track: Subtitle | undefined): Promise<void> {
+  // Those that are forced are shown to everyone who doesn't want more.
+  const language = !track ? 'off' : track.forced ? '' : track.language || 'und';
+  return call('PUT', '/me/subtitles', { language, hearing_impaired: track?.hearing_impaired ?? false });
 }
 
 /** Something that the server is converting. */
@@ -176,6 +226,8 @@ export interface Cast {
   quality: Quality; // the most to send to the device
   method: Method;
   reasons: string[]; // why it isn't sent as it is
+  subtitle: ShownSubtitle | null;
+  draw_subtitles: boolean; // always, for this device
   revision: number; // goes up with every change
 }
 

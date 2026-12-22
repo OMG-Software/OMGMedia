@@ -19,17 +19,22 @@ func (f *fixture) converting() {
 	f.Helper()
 	m, err := transcode.New(transcode.Config{
 		FFmpeg: "ffmpeg", FFprobe: "ffprobe", Dir: filepath.Join(f.TempDir(), "transcode"), DiskLimit: 100 << 20, MaxJobs: 2,
-		Encoder: transcode.Software, Log: f.server.Log,
+		Encoder: transcode.Software, Subtitles: f.server.Subtitles, Log: f.server.Log,
 	})
 	if err != nil {
 		f.Fatal(err)
 	}
+	f.run(m.Run)
+	f.server.Convert = m
+}
+
+// run runs part of the server until the end of the test.
+func (f *fixture) run(task func(context.Context) error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	started, done := make(chan struct{}), make(chan struct{})
-	go func() { close(started); _ = m.Run(ctx); close(done) }()
+	go func() { close(started); _ = task(ctx); close(done) }()
 	<-started
 	f.Cleanup(func() { cancel(); <-done })
-	f.server.Convert = m
 }
 
 type decision struct {
@@ -39,6 +44,8 @@ type decision struct {
 	Reasons          []string
 	Position, Offset float64
 	Video, Audio     *trackJSON
+	Subtitle         *shownJSON
+	Subtitles        []optionJSON
 }
 
 func TestConvertingForBrowsers(t *testing.T) {
@@ -171,6 +178,12 @@ func TestQualityOfADevice(t *testing.T) {
 		t.Errorf("remembered %+v, %v", got, err)
 	}
 	c.want(204, "PATCH", path, `{"quality":""}`, nil)
+	// One choice doesn't undo another.
+	c.want(204, "PATCH", path, `{"draw_subtitles":true}`, nil)
+	c.want(204, "PATCH", path, `{"quality":"480p"}`, nil)
+	if got, err := f.server.Store.Device(t.Context(), d.ID); err != nil || got.Quality != "480p" || !got.DrawSubtitles {
+		t.Errorf("remembered %+v, %v", got, err)
+	}
 	c.want(400, "PATCH", path, `{"quality":"huge"}`, nil)
 	c.want(400, "PATCH", path, `{}`, nil)
 	c.want(404, "PATCH", "/api/v1/renderers/unknown", `{"quality":"720p"}`, nil)

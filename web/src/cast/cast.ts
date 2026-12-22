@@ -49,15 +49,16 @@ export function positionAt(cast: KnownCast, now: number): number {
 }
 
 /** Plays an item on a device. Without a position, it carries on from where the user got to. */
-export function castTo(rendererID: string, item: Item, position?: number, queue?: Queue): Promise<Cast> {
-  return call<Cast>('POST', '/cast/sessions', { renderer_id: rendererID, item_id: item.id, position, queue });
+export function castTo(rendererID: string, item: Item, position?: number, queue?: Queue, subtitle?: string): Promise<Cast> {
+  return call<Cast>('POST', '/cast/sessions', { renderer_id: rendererID, item_id: item.id, position, queue, subtitle });
 }
 
 export type Command =
   | { command: 'play' | 'pause' | 'stop' | 'next' | 'previous' }
   | { command: 'seek'; position: number }
   | { command: 'volume'; volume: number }
-  | { command: 'mute'; muted: boolean };
+  | { command: 'mute'; muted: boolean }
+  | { command: 'subtitle'; subtitle: string };
 
 /** Sends a command, and returns how things are afterwards. */
 export async function command(id: string, what: Command): Promise<Cast> {
@@ -71,6 +72,11 @@ export async function command(id: string, what: Command): Promise<Cast> {
 /** Chooses the most to send to a device. The server remembers it, for everyone. */
 export function setQuality(rendererID: string, quality: Quality): Promise<void> {
   return call('PATCH', `/renderers/${rendererID}`, { quality });
+}
+
+/** Chooses whether subtitles are always drawn onto the picture for a device. */
+export function setDrawSubtitles(rendererID: string, draw: boolean): Promise<void> {
+  return call('PATCH', `/renderers/${rendererID}`, { draw_subtitles: draw });
 }
 
 /** Why something is no longer playing, if that isn't obvious. */

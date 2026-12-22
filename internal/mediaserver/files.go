@@ -13,21 +13,31 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
+	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 	"github.com/OMG-Software/OMGMedia/internal/transcode"
 	"github.com/OMG-Software/OMGMedia/internal/upnp"
 )
 
 // urls makes addresses that a device can use.
-type urls struct{ base string }
+type urls struct {
+	base string
+	// captions are the ways to mention subtitles to it, or nil for none.
+	captions *upnp.CaptionForms
+}
 
 // urlsFor uses the address that the device reached us by, which is sure to
 // work for it. The Host header can't be trusted for that.
-func urlsFor(r *http.Request) urls {
+func (s *Server) urlsFor(r *http.Request) urls {
 	addr, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 	if addr == nil {
 		return urls{}
 	}
-	return urls{"http://" + addr.String()}
+	u := urls{base: "http://" + addr.String()}
+	if s.Subtitles != nil {
+		forms := captionForms(r.UserAgent())
+		u.captions = &forms
+	}
+	return u
 }
 
 // The sizes of picture, by the DLNA profile they meet.
@@ -61,6 +71,12 @@ func itemObject(i store.SharedItem, parent string, u urls, outputs []string) upn
 			// Many devices only try the first.
 			if o.Resources = append(o.Resources, other); first {
 				o.Resources[0], o.Resources[1] = o.Resources[1], o.Resources[0]
+			}
+		}
+		if u.captions != nil && i.Kind == media.Video {
+			o.CaptionForms = *u.captions
+			for _, track := range offered(i.Subtitles) {
+				o.Captions = append(o.Captions, upnp.Caption{URL: u.subtitle(i.ID, track)})
 			}
 		}
 		_, cover := i.Info.CoverStream()
@@ -142,6 +158,11 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 	if !negotiate(w, r, upnp.Original(f.Path, info)) {
 		return
 	}
+	if u := s.urlsFor(r); u.captions != nil {
+		if tracks := offered(f.Subtitles); len(tracks) > 0 {
+			mentionCaption(w, r, u.subtitle(id.key, tracks[0]))
+		}
+	}
 	if err := stream.File(w, r, lib.Root, f.Path); err != nil {
 		s.fail(w, r, err)
 	}
@@ -167,6 +188,8 @@ type Cast struct {
 	// sent as it is.
 	Plan  *playback.Decision
 	Start time.Duration
+	// Subtitle is the track of text that goes beside it, or nil.
+	Subtitle *media.Subtitle
 }
 
 // Owner identifies whoever plays it to the converter.
@@ -202,7 +225,11 @@ func (s *Server) cast(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	switch name := r.PathValue("name"); {
+	name := r.PathValue("name")
+	if name == c.Name() && c.Subtitle != nil && s.Subtitles != nil {
+		mentionCaption(w, r, s.urlsFor(r).base+CastPath+r.PathValue("token")+"/"+CastSubtitles)
+	}
+	switch {
 	case name == c.Name() && c.Plan != nil:
 		s.play(w, r, c.Request(), c.Item.Duration)
 	case name == c.Name():
@@ -215,6 +242,8 @@ func (s *Server) cast(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err = stream.Artwork(w, r, s.Artwork, c.Library.Root, c.File, c.Info, sizes[small])
+	case (name == CastSubtitles || name == CastWebVTT) && c.Subtitle != nil && s.Subtitles != nil:
+		err = s.castSubtitles(w, r, c, name == CastWebVTT)
 	default:
 		err = store.ErrNotFound
 	}
@@ -262,11 +291,15 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	delete(w.Header(), "transferMode.dlna.org")
 	delete(w.Header(), "contentFeatures.dlna.org")
 	delete(w.Header(), "TimeSeekRange.dlna.org")
+	delete(w.Header(), captionHeader)
 	switch {
 	case r.Context().Err() != nil: // the device has gone
 	case busy(w, err):
 		s.Log.Info("can't convert something for a device", "path", loggable(r), "error", err)
-	case errors.Is(err, store.ErrNotFound), errors.Is(err, stream.ErrGone), errors.Is(err, artwork.ErrNone):
+	case errors.Is(err, subtitle.ErrStopping):
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, stream.ErrGone), errors.Is(err, artwork.ErrNone), errors.Is(err, subtitle.ErrNothing):
 		s.Log.Debug("nothing to send to a device", "path", loggable(r), "error", err)
 		http.NotFound(w, r)
 	default:

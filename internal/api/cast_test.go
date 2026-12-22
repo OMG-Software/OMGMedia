@@ -103,7 +103,7 @@ func (f *fixture) casting() *tv {
 	f.server.Renderers = &renderer.Registry{Changed: f.server.PublishRenderers}
 	f.server.Casts = &session.Manager{
 		Store: f.server.Store, Renderers: f.server.Renderers, Signer: auth.NewSigner([]byte("key")), Log: f.server.Log,
-		Address: func(_ netip.Addr, token, _ string) (string, string, error) { return "http://secret/" + token, "", nil },
+		Address: func(_ netip.Addr, token string) (string, error) { return "http://secret/" + token + "/", nil },
 		Changed: f.server.PublishCasts, Ended: f.server.PublishCastEnded, Progress: f.server.PublishProgress,
 	}
 	ctx, cancel := context.WithCancel(context.Background())

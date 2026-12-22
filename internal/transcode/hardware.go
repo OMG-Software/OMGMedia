@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/ffmpeg"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/playback"
+	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 )
 
 // The encoders that the setting can name.
@@ -88,6 +90,13 @@ func (m *Manager) prove(ctx context.Context) {
 	if toneMap != nil {
 		m.Log.Warn("ffmpeg can't convert HDR colours, so such films will look pale", "error", toneMap)
 	}
+	draw := m.tryDraw(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	if draw != nil {
+		m.Log.Warn("ffmpeg can't draw text, which needs libass and a font, so subtitles only show on devices that can", "error", draw)
+	}
 	var good []*encoder
 	names := []string{}
 	for _, e := range m.candidates() {
@@ -102,10 +111,10 @@ func (m *Manager) prove(ctx context.Context) {
 		good = append(good, e)
 		names = append(names, e.name)
 	}
-	m.Log.Info("checked how pictures can be converted", "hardware", names, "hdr", toneMap == nil)
+	m.Log.Info("checked how pictures can be converted", "hardware", names, "hdr", toneMap == nil, "subtitles", draw == nil)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.encoders, m.toneMap, m.proved = good, toneMap == nil, true
+	m.encoders, m.toneMap, m.cantDraw, m.proved = good, toneMap == nil, draw != nil, true
 }
 
 // try converts a short test film, and checks that the result looks like it.
@@ -120,7 +129,7 @@ func (m *Manager) try(ctx context.Context, e *encoder) error {
 	if e != nil {
 		args = append(args, e.setup...)
 	}
-	args = append(append(args, film...), encodeVideo(media.Stream{Width: width, Height: height}, &playback.Track{Width: width, Height: height, BitRate: 2_000_000}, e, false)...)
+	args = append(append(args, film...), encodeVideo(media.Stream{Width: width, Height: height}, &playback.Track{Width: width, Height: height, BitRate: 2_000_000}, e, false, nil, 0)...)
 	made, err := ffmpeg.Run(ctx, 8<<20, m.FFmpeg, append(args, "-frames:v", fmt.Sprint(proofFrames), "-f", "mpegts", "pipe:1")...)
 	if err != nil {
 		return err
@@ -159,6 +168,44 @@ func (m *Manager) tryToneMap(ctx context.Context) error {
 	_, err := ffmpeg.Run(ctx, 1<<20, m.FFmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=gray:size=64x64",
 		"-vf", chain+",format=yuv420p", "-frames:v", "1", "-f", "rawvideo", "pipe:1")
 	return err
+}
+
+// tryDraw draws some text on black, and looks for it. Without a font, ffmpeg
+// draws nothing and says that all is well.
+func (m *Manager) tryDraw(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, proofTime)
+	defer cancel()
+	file, err := os.CreateTemp(m.Dir, jobPrefix+"proof-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if _, err := file.WriteString(subtitle.ASS([]subtitle.Cue{{End: time.Minute, Text: []subtitle.Span{{Text: "MMMM"}}}})); err != nil {
+		return err
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	picture, err := ffmpeg.RunOn(ctx, file, 1<<20, m.FFmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=black:size=320x180",
+		"-vf", "ass=filename=/dev/fd/3,format=gray", "-frames:v", "1", "-f", "rawvideo", "pipe:1")
+	if err != nil {
+		return err
+	}
+	if len(picture) == 0 || slices.Max(picture) < 128 {
+		return errors.New("the text can't be seen")
+	}
+	return nil
+}
+
+// CantDraw reports whether text can't be drawn onto a film.
+func (m *Manager) CantDraw() bool {
+	if m == nil {
+		return true
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cantDraw
 }
 
 // choose picks the encoder for a job, leaving out those that failed it. It

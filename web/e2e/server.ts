@@ -12,7 +12,7 @@ export const admin = { name: 'jo', password: 'password1' };
 
 type Kind = 'videos' | 'music' | 'photos' | 'samples' | 'talks';
 const libraryKinds: Partial<Record<Kind, Kind>> = { samples: 'videos', talks: 'music' }; // the rest are named after theirs
-const expected: Record<Kind, number> = { videos: 6, music: 3, photos: 230, samples: 14, talks: 1 };
+const expected: Record<Kind, number> = { videos: 6, music: 3, photos: 230, samples: 15, talks: 1 };
 
 /** Waits for a program to print something, and returns the part in brackets. */
 function said(child: ChildProcess, what: RegExp): Promise<string> {
@@ -44,6 +44,7 @@ interface Status {
   volume: number;
   muted: boolean;
   fetches: number[] | null;
+  subtitles: string; // the file it was given
 }
 
 /** A pretend TV, which only this machine can see. */

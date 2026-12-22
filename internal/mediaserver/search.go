@@ -60,7 +60,7 @@ func (s *Server) search(r *http.Request, in map[string]string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	ctx, urls := r.Context(), urlsFor(r)
+	ctx, urls := r.Context(), s.urlsFor(r)
 	return s.answer(r, in, func(p store.Page) (listing, error) {
 		q := store.Query{Where: where, Sort: sort, Page: p}
 		if id := in["ContainerID"]; id != rootID {

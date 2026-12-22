@@ -1,12 +1,13 @@
 // Plays things. It lives outside React, so that music carries on whatever is
 // on the screen.
 
-import { APIError, call, qualities, type Decision, type Item, type Progress, type Quality } from '../api';
+import { APIError, call, qualities, rememberSubtitles, type Decision, type Item, type Progress, type Quality } from '../api';
 import { setProgress } from '../data';
 import { subtitle } from '../format';
 import { capabilities } from './capabilities';
 import { playHLS, type HLS } from './hls';
 import { neighbours, type Neighbours, type Queue } from './queue';
+import { Subtitles } from './subtitles';
 
 export interface State {
   item?: Item | undefined;
@@ -18,6 +19,8 @@ export interface State {
   decision?: Decision | undefined;
   /** The most to be sent. It's remembered for this browser. */
   quality: Quality;
+  /** Why the subtitles that were chosen don't show. */
+  subtitleProblem?: string | undefined;
   loading: boolean;
   paused: boolean;
   time: number; // in the item, as are all times here unless they say otherwise
@@ -77,6 +80,11 @@ export class Player {
   private converting = false; // the server may be
   private failed = false; // the original didn't play
   private lostAt = -1;
+  private readonly text = new Subtitles(this.media, (subtitleProblem) => this.set({ subtitleProblem }));
+  // What was chosen for this item. Without a choice, the server makes one.
+  private track = ''; // the ID of a track, or 'off'
+  private draw = false;
+  private lastTrack = ''; // to turn on again
   // The server ends what it's converting for a player when that wants something
   // else, so each page needs a name.
   private readonly name = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -162,6 +170,8 @@ export class Player {
         failed: this.failed,
         position: at,
         player: this.name,
+        subtitle: this.track,
+        draw: this.draw,
       });
       const { method, url, reasons } = decision;
       this.converting = method === 'remux' || method === 'transcode';
@@ -181,6 +191,7 @@ export class Player {
       this.offset = decision.offset;
       this.startAt = Math.max(0, start - decision.offset);
       this.set({ decision, problems: [], duration: item.duration ?? 0 });
+      this.showText();
       if (method === 'direct') {
         this.media.src = url;
       } else {
@@ -304,6 +315,51 @@ export class Player {
     if (this.state.item && this.started) this.go(this.position());
   }
 
+  /**
+   * Shows the track with this ID, or none for 'off'. Only what's drawn onto the
+   * picture, or was, needs something new from the server.
+   */
+  setSubtitle(id: string, draw = false) {
+    const { item, decision } = this.state;
+    if (!item || !decision) return;
+    const track = decision.subtitles.find((s) => s.id === id);
+    const before = decision.subtitle;
+    this.track = track?.id ?? 'off';
+    this.draw = draw;
+    if (before) this.lastTrack = before.id;
+    rememberSubtitles(track).catch(() => undefined); // it's only for next time
+    const drawn = draw || track?.method === 'draw';
+    // The server's own answer follows if it has to do something.
+    const subtitle = track ? { id: track.id, method: drawn ? 'draw' : track.method, ...(track.reason && { reason: track.reason }) } as const : null;
+    this.set({ decision: { ...decision, subtitle }, subtitleProblem: undefined });
+    if (drawn || before?.method === 'draw') this.go(this.started ? this.position() : this.startAt + this.offset);
+    else this.showText();
+  }
+
+  /** Turns subtitles off, or on again. */
+  toggleSubtitles() {
+    const { subtitle, subtitles = [] } = this.state.decision ?? {};
+    const again = subtitles.find((s) => s.id === this.lastTrack) ?? subtitles.find((s) => s.method === 'text');
+    if (subtitle) this.setSubtitle('off');
+    else if (again) this.setSubtitle(again.id, this.draw);
+  }
+
+  /** What was chosen here, for playing the same thing elsewhere. */
+  chosenSubtitle(): string | undefined {
+    return this.track || undefined;
+  }
+
+  /** Keeps subtitles clear of the controls. */
+  raiseSubtitles(up: boolean) {
+    this.text.raise(up);
+  }
+
+  private showText() {
+    const { item, decision } = this.state;
+    if (item && decision?.subtitle?.method === 'text') this.text.show(item.id, decision.subtitle.id, this.offset);
+    else this.text.hide();
+  }
+
   next() {
     const { next } = this.state.neighbours;
     if (next) void this.play(next.item, next.queue);
@@ -346,8 +402,12 @@ export class Player {
     this.saved = -1;
     this.offset = 0;
     this.startAt = 0;
+    this.track = '';
+    this.draw = false;
+    this.lastTrack = '';
+    this.text.hide();
     this.detach();
-    this.set({ decision: undefined });
+    this.set({ decision: undefined, subtitleProblem: undefined });
   }
 
   /** Takes away what the media element is playing. */

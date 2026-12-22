@@ -20,6 +20,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/playback"
 	"github.com/OMG-Software/OMGMedia/internal/renderer"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 	"github.com/OMG-Software/OMGMedia/internal/transcode"
 )
 
@@ -47,10 +48,23 @@ type Session struct {
 	// one on each line.
 	Method  playback.Method
 	Reasons string
+	// Subtitle is the track that's shown, and is empty if there's none.
+	Subtitle Subtitle
+	// DrawSubtitles means that a user chose to have them drawn onto the
+	// picture for this device, as it doesn't show them itself.
+	DrawSubtitles bool
 	// Problem says, to a person, what went wrong last, or is "".
 	Problem string
 	// Revision goes up with every change, to tell which of two is newer.
 	Revision int
+}
+
+// Subtitle says how a track of subtitles is shown.
+type Subtitle struct {
+	ID     string // as in media.Subtitle
+	How    playback.SubtitleMethod
+	Reason string // see playback.Subtitle
+	Unsure bool   // it's up to the device, which doesn't say if it shows them
 }
 
 // Now returns the position now.
@@ -85,6 +99,7 @@ var (
 	ErrNoNeighbour = errors.New("there's nothing more to play")
 	ErrStopping    = errors.New("the server is starting or stopping")
 	ErrPhoto       = errors.New("photos can't be played on a device yet")
+	ErrNoSubtitle  = errors.New("those subtitles aren't there any more")
 	ErrReplaced    = errors.New("something else was started on that device")
 	errStop        = errors.New("stopped")
 )
@@ -119,9 +134,9 @@ type Manager struct {
 	Store     *store.Store
 	Renderers *renderer.Registry
 	Signer    *auth.Signer
-	// Address returns the addresses where a device can fetch a file, and its
-	// picture, with a token.
-	Address func(device netip.Addr, token, name string) (file, picture string, err error)
+	// Address returns where a device can fetch things with a token, ending with
+	// a slash. What's there is called Cast.Name, CastPicture and CastSubtitles.
+	Address func(device netip.Addr, token string) (string, error)
 	Log     *slog.Logger
 
 	// Outputs lists what an item can be converted to for a device, best first.
@@ -132,12 +147,20 @@ type Manager struct {
 	// play. Release ends what an owner has.
 	Convert func(context.Context, transcode.Request) (time.Duration, error)
 	Release func(owner string)
+	// ReadSubtitles fails if a track of text can't be read. If it's inside a
+	// film, that can take a while the first time. Nil means that all can.
+	ReadSubtitles func(context.Context, subtitle.Film, media.Subtitle) error
+	// CantDraw reports whether text can't be drawn onto a film. Nil means that
+	// it can.
+	CantDraw func() bool
 
 	// These say that something has happened, and must not block. Any may be
 	// nil.
 	Changed  func() // the list, or anything in it but the time
 	Ended    func(Session, Reason)
 	Progress func(userID, itemID int64, p store.Progress)
+
+	devices sync.Mutex // held while changing what's stored about one
 
 	mu    sync.Mutex
 	ctx   context.Context // nil unless running
@@ -165,6 +188,9 @@ type Request struct {
 	ItemID   int64
 	Position *time.Duration // nil to carry on from where the user got to
 	Queue    Place          // may be empty
+	// Subtitle is the ID of a track, media.NoSubtitles, or "" for whatever the
+	// user chose before.
+	Subtitle string
 }
 
 // Start plays something. It returns once the device has accepted it. If the
@@ -192,7 +218,16 @@ func (m *Manager) Start(ctx context.Context, q Request) (Session, error) {
 		return Session{}, err
 	}
 	quality, _ := playback.QualityNamed(device.Quality) // one that's gone means no limit
-	if _, _, _, err := m.playable(ctx, item, caps, quality, false); err != nil {
+	choice, err := m.Store.SubtitleChoice(ctx, q.User.ID)
+	if err != nil {
+		return Session{}, err
+	}
+	want := wish{quality: quality, subtitle: q.Subtitle, choice: choice, draw: device.DrawSubtitles}
+	f, info, _, err := m.playable(ctx, item, caps, want)
+	if err != nil {
+		return Session{}, err
+	}
+	if want.choice, err = choose(f, info, q.Subtitle, choice); err != nil {
 		return Session{}, err
 	}
 	at, err := m.resume(ctx, q.User.ID, item)
@@ -209,10 +244,11 @@ func (m *Manager) Start(ctx context.Context, q Request) (Session, error) {
 		return Session{}, ErrStopping
 	}
 	c := &cast{
-		m: m, r: r, caps: caps, commands: make(chan command), done: make(chan struct{}),
+		m: m, r: r, caps: caps, subtitle: q.Subtitle, choice: want.choice, commands: make(chan command), done: make(chan struct{}),
 		session: Session{
 			ID: uuid.NewV4().String(), UserID: q.User.ID, UserName: q.User.Name, Renderer: r.Info(), Started: time.Now(),
 			Item: item, Queue: q.Queue, Status: renderer.Loading, Position: at, At: time.Now(), Duration: item.Duration, Volume: -1, Quality: quality.Name, Method: playback.Direct,
+			DrawSubtitles: device.DrawSubtitles,
 		},
 	}
 	c.ctx, c.cancel = context.WithCancelCause(m.ctx)
@@ -328,18 +364,43 @@ func (m *Manager) SetMute(ctx context.Context, id string, muted bool) (Session, 
 	})
 }
 
-// SetQuality remembers the most to send to a device. If something's playing
+// SetSubtitle changes the subtitles to the track with this ID, or to none for
+// media.NoSubtitles. Whatever plays next gets the like.
+func (m *Manager) SetSubtitle(ctx context.Context, id, track string) (Session, error) {
+	return m.command(ctx, id, func(c *cast) error { return c.setSubtitle(track) })
+}
+
+// Choices are what a user changes about a device. Nil leaves something as it
+// is.
+type Choices struct {
+	Quality       *playback.Quality
+	DrawSubtitles *bool
+}
+
+// SetDevice remembers what users choose for a device. If something's playing
 // there, it changes at once.
-func (m *Manager) SetQuality(ctx context.Context, renderer string, q playback.Quality) error {
+func (m *Manager) SetDevice(ctx context.Context, renderer string, choices Choices) error {
 	if _, ok := m.Renderers.Get(renderer); !ok {
 		return ErrNoRenderer
 	}
-	if err := m.Store.SetDevice(ctx, renderer, store.Device{Quality: q.Name}); err != nil {
+	m.devices.Lock()
+	d, err := m.Store.Device(ctx, renderer)
+	if err == nil {
+		if choices.Quality != nil {
+			d.Quality = choices.Quality.Name
+		}
+		if choices.DrawSubtitles != nil {
+			d.DrawSubtitles = *choices.DrawSubtitles
+		}
+		err = m.Store.SetDevice(ctx, renderer, d)
+	}
+	m.devices.Unlock()
+	if err != nil {
 		return err
 	}
 	for _, c := range m.all() {
 		if s := c.snapshot(); s.Renderer.ID == renderer {
-			_, err := m.command(ctx, s.ID, func(c *cast) error { return c.setQuality(q) })
+			_, err := m.command(ctx, s.ID, func(c *cast) error { return c.setDevice(d) })
 			if !errors.Is(err, ErrNotFound) { // it has just ended
 				return err
 			}
@@ -401,10 +462,33 @@ func (m *Manager) File(ctx context.Context, token string) (mediaserver.Cast, err
 	return mediaserver.Cast{Library: lib, File: f, Info: info}, err
 }
 
+// wish is what matters besides the item and the device.
+type wish struct {
+	quality  playback.Quality
+	failed   bool   // the device has tried to play the original
+	subtitle string // as in Request
+	choice   media.SubtitleChoice
+	draw     bool
+}
+
+// choose returns what to remember of someone's choice of a track.
+func choose(f store.File, info *media.Info, track string, before media.SubtitleChoice) (media.SubtitleChoice, error) {
+	switch track {
+	case "":
+		return before, nil
+	case media.NoSubtitles:
+		return media.SubtitleChoice{Language: media.NoSubtitles}, nil
+	}
+	s, ok := media.SubtitleNamed(media.Subtitles(info, f.Subtitles), track)
+	if !ok {
+		return before, ErrNoSubtitle
+	}
+	return media.ChoiceOf(s), nil
+}
+
 // playable finds an item's file, and how to send it if the device can't play it
-// as it is. It fails if that's not possible either. failed means that the
-// device has tried.
-func (m *Manager) playable(ctx context.Context, item store.Item, caps playback.Capabilities, quality playback.Quality, failed bool) (store.File, *media.Info, playback.Decision, error) {
+// as it is. It fails if that's not possible either.
+func (m *Manager) playable(ctx context.Context, item store.Item, caps playback.Capabilities, w wish) (store.File, *media.Info, playback.Decision, error) {
 	if item.Kind == media.Photo {
 		return store.File{}, nil, playback.Decision{}, ErrPhoto
 	}
@@ -412,8 +496,18 @@ func (m *Manager) playable(ctx context.Context, item store.Item, caps playback.C
 	if err != nil {
 		return store.File{}, nil, playback.Decision{}, err
 	}
-	d := playback.Decide(playback.Media{Kind: media.KindOf(f.Path), Container: media.Container(f.Path, info), Info: info}, caps,
-		playback.Preferences{Outputs: m.Outputs, Quality: quality, Failed: failed})
+	prefs := playback.Preferences{Outputs: m.Outputs, Quality: w.quality, Failed: w.failed, Draw: w.draw, CantDraw: m.CantDraw != nil && m.CantDraw()}
+	if w.subtitle != media.NoSubtitles {
+		all := media.Subtitles(info, f.Subtitles)
+		s, ok := media.SubtitleNamed(all, w.subtitle)
+		if !ok { // or its file has gone since it was chosen
+			s, ok = media.Choose(all, playback.SpokenLanguage(info), w.choice)
+		}
+		if ok {
+			prefs.Subtitle = &s
+		}
+	}
+	d := playback.Decide(playback.Media{Kind: media.KindOf(f.Path), Container: media.Container(f.Path, info), Info: info}, caps, prefs)
 	if d.Method == playback.None {
 		return store.File{}, nil, d, &UnsupportedError{item.Title, d.Reasons}
 	}

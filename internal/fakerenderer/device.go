@@ -77,6 +77,8 @@ type Device struct {
 	state      string
 	uri        string
 	metadata   string
+	captions   string // where the subtitles are, or ""
+	text       string // what was there
 	loaded     time.Time
 	generation int // goes up when what's playing changes, so that old timers can tell
 	duration   time.Duration
@@ -186,6 +188,8 @@ type Status struct {
 	Muted    bool          `json:"muted"`
 	Calls    []string      `json:"calls"`   // the actions that would change something
 	Fetches  []int         `json:"fetches"` // the status of each request for something to play
+	// Subtitles is the file that it was given to show with it, or "".
+	Subtitles string `json:"subtitles"`
 }
 
 // Status returns what the device is doing.
@@ -194,7 +198,7 @@ func (d *Device) Status() Status {
 	defer d.mu.Unlock()
 	return Status{
 		State: d.state, URI: d.uri, Metadata: d.metadata, Position: d.now(), Volume: d.level, Muted: d.muted,
-		Calls: slices.Clone(d.calls), Fetches: slices.Clone(d.fetches),
+		Calls: slices.Clone(d.calls), Fetches: slices.Clone(d.fetches), Subtitles: d.text,
 	}
 }
 
@@ -303,20 +307,27 @@ func (d *Device) Fetch(ctx context.Context) int {
 }
 
 func (d *Device) fetch(ctx context.Context, uri string) int {
+	status, _ := d.get(ctx, uri)
+	return status
+}
+
+// get returns the status, and the start of what's there.
+func (d *Device) get(ctx context.Context, uri string) (int, string) {
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
 	if err != nil {
-		return 0
+		return 0, ""
 	}
 	r.Header.Set("Range", "bytes=0-65535")
 	resp, err := d.HTTP.Do(r)
 	if err != nil {
-		return 0
+		return 0, ""
 	}
 	defer resp.Body.Close()
-	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10)); err != nil {
-		return 0
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return 0, ""
 	}
-	return resp.StatusCode
+	return resp.StatusCode, string(data)
 }
 
 // do starts to handle an action. It returns the error to answer with if the
@@ -345,14 +356,24 @@ func (d *Device) load(uri, metadata string) error {
 		return errLocked
 	}
 	var didl struct {
-		Resource struct {
+		Resources []struct {
 			Duration string `xml:"duration,attr"`
+			Type     string `xml:"protocolInfo,attr"`
+			URI      string `xml:",chardata"`
 		} `xml:"item>res"`
 	}
 	if err := xml.Unmarshal([]byte(metadata), &didl); err != nil {
 		return &upnp.Error{Code: 714, Description: "Illegal MIME-Type"} // as TVs do if it's missing
 	}
-	d.duration, _ = upnp.ParseTime(didl.Resource.Duration)
+	d.duration, d.captions, d.text = 0, "", ""
+	for i, r := range didl.Resources {
+		switch {
+		case i == 0:
+			d.duration, _ = upnp.ParseTime(r.Duration)
+		case strings.Contains(r.Type, ":text/srt:") && d.captions == "":
+			d.captions = strings.TrimSpace(r.URI)
+		}
+	}
 	d.uri, d.metadata, d.loaded, d.started = uri, metadata, time.Now(), time.Time{}
 	if d.state == playing {
 		d.start()
@@ -383,17 +404,24 @@ func (d *Device) play() error {
 // held.
 func (d *Device) start() {
 	d.enter(loading, 0)
-	uri, ctx, generation := d.uri, d.ctx, d.generation
+	uri, captions, ctx, generation := d.uri, d.captions, d.ctx, d.generation
 	if ctx == nil {
 		return
 	}
 	d.wg.Go(func() {
 		status := d.fetch(ctx, uri)
+		found, text := 0, ""
+		if captions != "" {
+			found, text = d.get(ctx, captions)
+		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.fetches = append(d.fetches, status)
 		if d.generation != generation {
 			return
+		}
+		if d.text = ""; found == http.StatusOK || found == http.StatusPartialContent {
+			d.text = text
 		}
 		d.later(d.behaviour.StartDelay, func() {
 			if d.behaviour.CantPlay || !strings.HasSuffix(uri, d.behaviour.OnlyPlays) || (status != http.StatusOK && status != http.StatusPartialContent) {
