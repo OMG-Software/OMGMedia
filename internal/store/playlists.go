@@ -95,7 +95,7 @@ func (s *Store) DeletePlaylist(ctx context.Context, id int64) error {
 // playlist either before or after.
 func (s *Store) changePlaylist(ctx context.Context, id int64, change func(*sql.Tx) error) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		if err := errors.Join(playlistChanged(ctx, tx, `id = ?`, id), change(tx), playlistChanged(ctx, tx, `id = ?`, id)); err != nil {
+		if err := errors.Join(playlistChanged(ctx, tx, onePlaylist, id), change(tx), playlistChanged(ctx, tx, onePlaylist, id)); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE playlists SET changed_at = ? WHERE id = ?`, time.Now().Unix(), id)
@@ -103,17 +103,28 @@ func (s *Store) changePlaylist(ctx context.Context, id int64, change func(*sql.T
 	})
 }
 
-func playlistChanged(ctx context.Context, tx *sql.Tx, which string, arg any) error {
-	_, err := tx.ExecContext(ctx, `UPDATE server_state SET value = (CAST(value AS INTEGER) + 1) % 4294967296
-		WHERE key = 'system_update_id' AND EXISTS (SELECT 1 FROM shared_playlists WHERE `+which+`)`, arg)
+const (
+	playlistNews = `UPDATE server_state SET value = (CAST(value AS INTEGER) + 1) % 4294967296
+		WHERE key = 'system_update_id' AND EXISTS (SELECT 1 FROM shared_playlists WHERE `
+	onePlaylist   = playlistNews + `id = ?)`
+	usersPlaylist = playlistNews + `user_id = ?)`
+)
+
+// playlistChanged tells devices to look again if they can see the playlists that
+// change is about, which is one of the constants above.
+func playlistChanged(ctx context.Context, tx *sql.Tx, change string, id int64) error {
+	_, err := tx.ExecContext(ctx, change, id)
 	return err
 }
 
 // PlaylistItems returns a page of what can be played in a playlist. If seed
 // isn't nil, it's in the random but fixed order that belongs to that seed.
 func (s *Store) PlaylistItems(ctx context.Context, id int64, seed *int64, p Page) (l Listing, err error) {
-	const from = ` FROM playlist_items e JOIN visible_items i ON i.id = e.item_id WHERE e.playlist_id = ?`
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*)`+from, id).Scan(&l.Total); err != nil {
+	const (
+		from  = ` FROM playlist_items e JOIN visible_items i ON i.id = e.item_id WHERE e.playlist_id = ?`
+		count = `SELECT count(*)` + from
+	)
+	if err := s.db.QueryRowContext(ctx, count, id).Scan(&l.Total); err != nil {
 		return l, err
 	}
 	args, order := []any{id}, `e.position, e.id`

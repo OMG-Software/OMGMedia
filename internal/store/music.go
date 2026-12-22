@@ -409,19 +409,29 @@ func hasSong(container string) string {
 func (s *Store) SetStars(ctx context.Context, userID int64, items, containers []int64, on bool) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		for _, of := range []struct {
-			ids           []int64
-			name, visible string
-		}{{items, "item", "visible_items"}, {containers, "container", "containers"}} {
+			ids         []int64
+			remove, add string
+		}{
+			{
+				items, `DELETE FROM item_stars WHERE user_id = ? AND item_id = ?`,
+				// It keeps the date that it has, if it had one already.
+				`INSERT INTO item_stars (user_id, item_id, starred_at)
+					SELECT ?, id, ? FROM visible_items WHERE id = ? ON CONFLICT DO UPDATE SET starred_at = starred_at`,
+			},
+			{
+				containers, `DELETE FROM container_stars WHERE user_id = ? AND container_id = ?`,
+				`INSERT INTO container_stars (user_id, container_id, starred_at)
+					SELECT ?, id, ? FROM containers WHERE id = ? ON CONFLICT DO UPDATE SET starred_at = starred_at`,
+			},
+		} {
 			for _, id := range of.ids {
 				if !on {
-					if _, err := tx.ExecContext(ctx, `DELETE FROM `+of.name+`_stars WHERE user_id = ? AND `+of.name+`_id = ?`, userID, id); err != nil {
+					if _, err := tx.ExecContext(ctx, of.remove, userID, id); err != nil {
 						return err
 					}
 					continue
 				}
-				// It keeps the date that it has, if it had one already.
-				result, err := tx.ExecContext(ctx, `INSERT INTO `+of.name+`_stars (user_id, `+of.name+`_id, starred_at)
-					SELECT ?, id, ? FROM `+of.visible+` WHERE id = ? ON CONFLICT DO UPDATE SET starred_at = starred_at`, userID, time.Now().Unix(), id)
+				result, err := tx.ExecContext(ctx, of.add, userID, time.Now().Unix(), id)
 				if err != nil {
 					return err
 				}

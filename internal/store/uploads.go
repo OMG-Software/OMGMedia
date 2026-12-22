@@ -33,7 +33,8 @@ func scanUpload(rows *sql.Rows, u *Upload) error {
 // never a file that nobody knows about.
 func (s *Store) AddUpload(ctx context.Context, u Upload) error {
 	return s.writeDurably(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO uploads (`+uploadColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		const add = `INSERT INTO uploads (` + uploadColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		_, err := tx.ExecContext(ctx, add,
 			u.ID, u.LibraryID, u.Folder, u.Name, u.Size, u.Received, u.Checksum, u.Modified.UnixMilli(), u.User, u.Updated.Unix())
 		return err
 	})

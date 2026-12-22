@@ -231,11 +231,11 @@ func (s *Store) Containers(ctx context.Context, libraryID int64, kind ContainerK
 
 // CountContainers returns how many containers Containers would, without a page.
 func (s *Store) CountContainers(ctx context.Context, libraryID int64, kind ContainerKind) (n int, err error) {
-	err = s.db.QueryRowContext(ctx, `
-		WITH RECURSIVE used (id) AS (`+usedContainers+`)
+	const count = `
+		WITH RECURSIVE used (id) AS (` + usedContainers + `)
 		SELECT count(*) FROM containers
-		WHERE library_id = ? AND kind = ? AND id IN used AND (kind != 'folder' OR parent_id IS NULL)`,
-		libraryID, libraryID, kind).Scan(&n)
+		WHERE library_id = ? AND kind = ? AND id IN used AND (kind != 'folder' OR parent_id IS NULL)`
+	err = s.db.QueryRowContext(ctx, count, libraryID, libraryID, kind).Scan(&n)
 	return n, err
 }
 
@@ -302,11 +302,11 @@ func (s *Store) Browse(ctx context.Context, containerID int64, p Page) (Listing,
 		return Listing{}, err
 	}
 	var containers, items int
-	err = s.db.QueryRowContext(ctx, `
-		WITH RECURSIVE used (id) AS (`+usedContainers+`)
+	const count = `
+		WITH RECURSIVE used (id) AS (` + usedContainers + `)
 		SELECT (SELECT count(*) FROM containers WHERE parent_id = ? AND id IN used),
-			(SELECT count(*) FROM container_items ci JOIN visible_items i ON i.id = ci.item_id WHERE ci.container_id = ?)`,
-		c.LibraryID, c.ID, c.ID).Scan(&containers, &items)
+			(SELECT count(*) FROM container_items ci JOIN visible_items i ON i.id = ci.item_id WHERE ci.container_id = ?)`
+	err = s.db.QueryRowContext(ctx, count, c.LibraryID, c.ID, c.ID).Scan(&containers, &items)
 	if err != nil {
 		return Listing{}, err
 	}
@@ -369,7 +369,8 @@ func (s *Store) ItemsInside(ctx context.Context, containerID int64, most int) (i
 // ShuffledItems returns a library's playable items in the random but fixed
 // order that belongs to a seed.
 func (s *Store) ShuffledItems(ctx context.Context, libraryID, seed int64, p Page) (Listing, error) {
-	return s.shuffled(ctx, `i.library_id = ?`, libraryID, seed, p)
+	const where = `i.library_id = ?`
+	return s.shuffled(ctx, countItems+where, listItems+where+inShuffledOrder, libraryID, seed, p)
 }
 
 // ShuffledContainer returns the playable items in a container, at any depth,
@@ -378,19 +379,26 @@ func (s *Store) ShuffledContainer(ctx context.Context, containerID, seed int64, 
 	if _, err := s.Container(ctx, containerID); err != nil {
 		return Listing{}, err
 	}
-	return s.shuffled(ctx, `i.id IN (
+	const where = `i.id IN (
 		WITH RECURSIVE inside (inside_id) AS (
 			SELECT ? UNION ALL SELECT id FROM containers JOIN inside ON parent_id = inside_id)
-		SELECT item_id FROM container_items JOIN inside ON inside_id = container_id)`, containerID, seed, p)
+		SELECT item_id FROM container_items JOIN inside ON inside_id = container_id)`
+	return s.shuffled(ctx, countItems+where, listItems+where+inShuffledOrder, containerID, seed, p)
 }
 
-func (s *Store) shuffled(ctx context.Context, where string, id, seed int64, p Page) (l Listing, err error) {
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM visible_items i WHERE `+where, id).Scan(&l.Total); err != nil {
+const (
+	countItems      = `SELECT count(*) FROM visible_items i WHERE `
+	listItems       = `SELECT ` + itemColumns + ` FROM visible_items i WHERE `
+	inShuffledOrder = ` ORDER BY shuffle(?, i.id), i.id LIMIT ? OFFSET ?`
+)
+
+// shuffled runs two queries that belong together, which have to be constants.
+func (s *Store) shuffled(ctx context.Context, count, list string, id, seed int64, p Page) (l Listing, err error) {
+	if err := s.db.QueryRowContext(ctx, count, id).Scan(&l.Total); err != nil {
 		return l, err
 	}
 	limit, offset := p.args()
-	l.Items, err = query(ctx, s.db, scanItem, `SELECT `+itemColumns+` FROM visible_items i WHERE `+where+`
-		ORDER BY shuffle(?, i.id), i.id LIMIT ? OFFSET ?`, id, seed, limit, offset)
+	l.Items, err = query(ctx, s.db, scanItem, list, id, seed, limit, offset)
 	return l, err
 }
 

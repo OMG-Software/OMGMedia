@@ -30,7 +30,38 @@ func Handler() http.Handler {
 	return handler(files)
 }
 
+// page is a file that can be sent.
+type page struct {
+	data        []byte
+	kind, cache string
+}
+
+// pages reads every file there is, by its address.
+func pages(files fs.FS) map[string]page {
+	all := map[string]page{}
+	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") {
+			return err
+		}
+		data, err := fs.ReadFile(files, name)
+		cache := "no-cache"
+		if strings.HasPrefix(name, "assets/") {
+			// Vite puts a hash of the contents in these names.
+			cache = "public, max-age=31536000, immutable"
+		}
+		all["/"+name] = page{data, contentType(name), cache}
+		return err
+	})
+	if err != nil {
+		panic(err) // they're inside this program
+	}
+	return all
+}
+
+// handler reads the files once, at the start. A request can only pick one of
+// those, so its address never becomes the name of a file to open.
 func handler(files fs.FS) http.Handler {
+	all := pages(files)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", policy)
@@ -39,36 +70,22 @@ func handler(files fs.FS) http.Handler {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		stat, err := fs.Stat(files, name)
-		switch {
-		case err == nil && stat.Mode().IsRegular() && !strings.HasPrefix(path.Base(name), "."):
-			if strings.HasPrefix(name, "assets/") {
-				// Vite puts a hash of the contents in these names.
-				h.Set("Cache-Control", "public, max-age=31536000, immutable")
-			} else {
-				h.Set("Cache-Control", "no-cache")
+		address := path.Clean("/" + r.URL.Path)
+		p, ok := all[address]
+		if !ok {
+			if path.Ext(address) != "" || strings.HasPrefix(address, "/assets/") {
+				http.NotFound(w, r)
+				return
 			}
-		case path.Ext(name) != "" || strings.HasPrefix(name, "assets/"):
-			http.NotFound(w, r)
-			return
-		default:
 			// The address of a screen. The page works out which.
-			name = "index.html"
-			h.Set("Cache-Control", "no-cache")
-			if _, err := fs.Stat(files, name); err != nil {
+			if p, ok = all["/index.html"]; !ok {
 				http.Error(w, "The web interface isn't in this build. Run \"make web\" and build again.", http.StatusNotFound)
 				return
 			}
 		}
-		// http.ServeFileFS would redirect index.html to the folder.
-		data, err := fs.ReadFile(files, name)
-		if err != nil {
-			http.Error(w, "The page can't be read.", http.StatusInternalServerError)
-			return
-		}
-		h.Set("Content-Type", contentType(name))
-		_, _ = w.Write(data) // for HEAD, net/http leaves the body out
+		h.Set("Cache-Control", p.cache)
+		h.Set("Content-Type", p.kind)
+		_, _ = w.Write(p.data) // for HEAD, net/http leaves the body out
 	})
 }
 

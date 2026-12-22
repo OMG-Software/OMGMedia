@@ -331,19 +331,24 @@ func (s *Store) CopyNotWanted(ctx context.Context, id int64) error {
 		if err := copyChanged(ctx, tx, id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, notWanted+` WHERE id = ?`, id)
+		_, err := tx.ExecContext(ctx, notWantedCopy, id)
 		return err
 	})
 }
 
-const notWanted = `UPDATE prepared SET state = 'deleted', wanted = 0, attempts = 0, error = '',
-	folder = '', name = '', size = 0, info = NULL, made_at = 0, played_at = 0`
+const (
+	notWanted = `UPDATE prepared SET state = 'deleted', wanted = 0, attempts = 0, error = '',
+		folder = '', name = '', size = 0, info = NULL, made_at = 0, played_at = 0`
+	notWantedCopy    = notWanted + ` WHERE id = ?`
+	notWantedUnready = notWanted + ` WHERE id = ? AND state != 'ready'`
+	notWantedWaiting = notWanted + ` WHERE state = 'waiting'`
+)
 
 // CancelCopy is CopyNotWanted for one that isn't ready. It reports whether that
 // was so.
 func (s *Store) CancelCopy(ctx context.Context, id int64) (cancelled bool, err error) {
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, notWanted+` WHERE id = ? AND state != 'ready'`, id)
+		result, err := tx.ExecContext(ctx, notWantedUnready, id)
 		if err != nil {
 			return err
 		}
@@ -357,7 +362,7 @@ func (s *Store) CancelCopy(ctx context.Context, id int64) (cancelled bool, err e
 // CancelCopies is CopyNotWanted for all that are waiting.
 func (s *Store) CancelCopies(ctx context.Context) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, notWanted+` WHERE state = 'waiting'`)
+		_, err := tx.ExecContext(ctx, notWantedWaiting)
 		return err
 	})
 }

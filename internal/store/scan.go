@@ -242,7 +242,7 @@ func saveFile(ctx context.Context, tx *sql.Tx, libraryID int64, f ScannedFile, n
 // saveSubtitles records the files with subtitles that a film has now. One
 // that's still there keeps its ID.
 func saveSubtitles(ctx context.Context, tx *sql.Tx, fileID int64, list []media.Subtitle) error {
-	keep := []any{fileID}
+	keep := []int64{} // not nil, which would be null in JSON, and delete nothing
 	for _, s := range list {
 		var id int64
 		err := tx.QueryRowContext(ctx, `INSERT INTO subtitles
@@ -257,7 +257,11 @@ func saveSubtitles(ctx context.Context, tx *sql.Tx, fileID int64, list []media.S
 		}
 		keep = append(keep, id)
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM subtitles WHERE file_id = ? AND id NOT IN (0`+strings.Repeat(`, ?`, len(list))+`)`, keep...)
+	kept, err := json.Marshal(keep)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM subtitles WHERE file_id = ? AND id NOT IN (SELECT value FROM json_each(?))`, fileID, string(kept))
 	return err
 }
 
