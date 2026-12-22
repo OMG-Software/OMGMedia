@@ -1,10 +1,12 @@
 package library
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -32,28 +34,127 @@ const (
 type Manager struct {
 	Scanner  *Scanner
 	Interval time.Duration // between regular scans
+	// Changed is called when a library's status changes. It must not block.
+	Changed func(Status)
+
+	turn chan struct{} // held while scanning, one at a time, as scans compete for disks
+	wg   sync.WaitGroup
+
+	mu      sync.Mutex
+	ctx     context.Context // nil until Run
+	stopped bool
+	keepers map[int64]*keeper
 }
 
-// Run works until ctx is cancelled. It picks up libraries when it starts.
+// Status says what is happening with a library.
+type Status struct {
+	LibraryID   int64
+	Scanning    bool
+	LastScan    time.Time // when the last one finished, or zero
+	Failed      bool      // the last scan stopped with an error
+	Unavailable bool      // the library's folder couldn't be read
+}
+
+// keeper looks after one library.
+type keeper struct {
+	stop   context.CancelFunc
+	done   chan struct{}
+	rescan chan struct{} // holds one request
+	status Status
+}
+
+// Run works until ctx is cancelled.
 func (m *Manager) Run(ctx context.Context) error {
+	m.mu.Lock()
+	m.ctx, m.keepers, m.turn = ctx, map[int64]*keeper{}, make(chan struct{}, 1)
+	m.mu.Unlock()
+
 	libs, err := m.Scanner.Store.Libraries(ctx)
 	if err != nil {
 		return err
 	}
 	if len(libs) == 0 {
-		m.Scanner.Log.Info("no libraries yet; add one with: omgmedia library add")
+		m.Scanner.Log.Info("no libraries yet")
 	}
-	var wg sync.WaitGroup
-	turn := make(chan struct{}, 1) // one scan at a time, as they compete for disks
 	for _, lib := range libs {
-		wg.Go(func() { m.keep(ctx, lib, turn) })
+		m.Start(lib)
 	}
-	wg.Wait()
 	<-ctx.Done()
+	m.mu.Lock()
+	m.stopped = true // so nothing can start while waiting
+	m.mu.Unlock()
+	m.wg.Wait()
 	return nil
 }
 
-func (m *Manager) keep(ctx context.Context, lib store.Library, turn chan struct{}) {
+// Start begins looking after a library, if that isn't happening already.
+// Before Run it does nothing, as Run starts every library.
+func (m *Manager) Start(lib store.Library) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ctx == nil || m.stopped || m.keepers[lib.ID] != nil {
+		return
+	}
+	ctx, stop := context.WithCancel(m.ctx)
+	k := &keeper{stop: stop, done: make(chan struct{}), rescan: make(chan struct{}, 1), status: Status{LibraryID: lib.ID}}
+	m.keepers[lib.ID] = k
+	m.wg.Go(func() {
+		defer close(k.done)
+		m.keep(ctx, lib, k)
+	})
+}
+
+// Stop ends work on a library and waits for any scan of it to finish.
+func (m *Manager) Stop(id int64) {
+	m.mu.Lock()
+	k := m.keepers[id]
+	delete(m.keepers, id)
+	m.mu.Unlock()
+	if k != nil {
+		k.stop()
+		<-k.done
+	}
+}
+
+// Scan asks for a library to be scanned soon. It returns false if the library
+// isn't being looked after.
+func (m *Manager) Scan(id int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := m.keepers[id]
+	if k == nil {
+		return false
+	}
+	select {
+	case k.rescan <- struct{}{}:
+	default: // already asked
+	}
+	return true
+}
+
+// Status returns the status of every library, by ID.
+func (m *Manager) Status() []Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	all := make([]Status, 0, len(m.keepers))
+	for _, k := range m.keepers {
+		all = append(all, k.status)
+	}
+	slices.SortFunc(all, func(a, b Status) int { return cmp.Compare(a.LibraryID, b.LibraryID) })
+	return all
+}
+
+func (m *Manager) update(k *keeper, change func(*Status)) {
+	m.mu.Lock()
+	change(&k.status)
+	status := k.status
+	m.mu.Unlock()
+	if m.Changed != nil {
+		m.Changed(status)
+	}
+}
+
+func (m *Manager) keep(ctx context.Context, lib store.Library, k *keeper) {
 	log := m.Scanner.Log.With("library", lib.Name)
 	w := newWatch(log)
 	defer w.close()
@@ -61,22 +162,26 @@ func (m *Manager) keep(ctx context.Context, lib store.Library, turn chan struct{
 	unsettledRetry := settleTime
 	for {
 		select {
-		case turn <- struct{}{}:
+		case m.turn <- struct{}{}:
 		case <-ctx.Done():
 			return
 		}
 		start := time.Now()
+		m.update(k, func(s *Status) { s.Scanning = true })
 		sum, err := m.Scanner.Scan(ctx, lib, w.add)
-		<-turn
+		<-m.turn
+		if ctx.Err() != nil {
+			return
+		}
+		m.update(k, func(s *Status) {
+			s.Scanning, s.LastScan, s.Failed, s.Unavailable = false, time.Now(), err != nil, sum.Unavailable
+		})
 
 		delay := m.Interval
-		switch {
-		case ctx.Err() != nil:
-			return
-		case err != nil:
+		if err != nil {
 			// Such as a full disk. It may be fixed before the next scan.
 			log.Error("scan failed", "error", err)
-		default:
+		} else {
 			level := slog.LevelInfo
 			if sum == (Summary{Unchanged: sum.Unchanged}) {
 				level = slog.LevelDebug
@@ -93,7 +198,7 @@ func (m *Manager) keep(ctx context.Context, lib store.Library, turn chan struct{
 		if sum.empty() {
 			delay = min(delay, emptyRetry)
 		}
-		if wait(ctx, w.changed, delay) != nil {
+		if wait(ctx, w.changed, k.rescan, delay) != nil {
 			return
 		}
 	}
@@ -104,14 +209,17 @@ func (s Summary) empty() bool {
 	return s.Unchanged+s.Added+s.Updated+s.Moved+s.Restored+s.Unsettled == 0
 }
 
-// wait returns after delay, or once changed has fired and then gone quiet.
-func wait(ctx context.Context, changed <-chan struct{}, delay time.Duration) error {
+// wait returns after delay, when now fires, or once changed has fired and then
+// gone quiet.
+func wait(ctx context.Context, changed, now <-chan struct{}, delay time.Duration) error {
 	regular := time.NewTimer(delay)
 	defer regular.Stop()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-regular.C:
+		return nil
+	case <-now:
 		return nil
 	case <-changed:
 	}
@@ -125,6 +233,8 @@ func wait(ctx context.Context, changed <-chan struct{}, delay time.Duration) err
 		case <-quiet.C:
 			return nil
 		case <-limit.C:
+			return nil
+		case <-now:
 			return nil
 		case <-changed:
 			quiet.Reset(quietTime)

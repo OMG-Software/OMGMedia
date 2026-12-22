@@ -20,9 +20,9 @@ func TestLibraryCommands(t *testing.T) {
 	}
 	try(0, "No libraries", "list")
 	try(2, "-dlna must be", "add", "-kind", "music", folder) // sharing is never assumed
-	try(2, "-kind must be", "add", "-kind", "films", "-dlna", "no", folder)
+	try(2, "kind must be", "add", "-kind", "films", "-dlna", "no", folder)
 	try(2, "one folder", "add", "-kind", "music", "-dlna", "no")
-	try(1, "no such file", "add", "-kind", "music", "-dlna", "no", filepath.Join(folder, "nope"))
+	try(2, "no such file", "add", "-kind", "music", "-dlna", "no", filepath.Join(folder, "nope"))
 	try(0, `"Tunes"`, "add", "-kind", "music", "-dlna", "no", "-name", "Tunes", folder)
 	try(1, "already", "add", "-kind", "music", "-dlna", "no", folder)
 	try(0, "Tunes", "list")

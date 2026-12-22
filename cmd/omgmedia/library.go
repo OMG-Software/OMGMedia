@@ -6,14 +6,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/OMG-Software/OMGMedia/internal/config"
+	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/media"
-	"github.com/OMG-Software/OMGMedia/internal/store"
 )
 
 // errUsage means the command line was wrong, and that has been explained.
@@ -63,11 +62,6 @@ func libraryAdd(ctx context.Context, cfg config.Config, args []string, stdout, s
 		flags.Usage()
 		return errUsage
 	}
-	switch media.LibraryKind(*kind) {
-	case media.Videos, media.Music, media.Photos:
-	default:
-		return wrong("-kind must be videos, music or photos")
-	}
 	// Sharing has no default, because it can't be protected by a password.
 	if *dlna != "yes" && *dlna != "no" {
 		return wrong("-dlna must be yes or no")
@@ -80,23 +74,16 @@ func libraryAdd(ctx context.Context, cfg config.Config, args []string, stdout, s
 	if err != nil {
 		return err
 	}
-	if stat, err := os.Stat(root); err != nil {
-		return err
-	} else if !stat.IsDir() {
-		return fmt.Errorf("%s is not a folder", root)
-	}
-	if *name == "" {
-		*name = filepath.Base(root)
+	lib, err := library.New(*name, media.LibraryKind(*kind), root, *dlna == "yes")
+	if err != nil {
+		return wrong(err.Error())
 	}
 	db, err := openStore(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	lib, err := db.AddLibrary(ctx, store.Library{
-		Name: *name, Kind: media.LibraryKind(*kind), Root: root, DLNAVisible: *dlna == "yes",
-	})
-	if err != nil {
+	if lib, err = db.AddLibrary(ctx, lib); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "Added library %d, %q. It will be scanned when the server next starts.\n", lib.ID, lib.Name)

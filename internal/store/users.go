@@ -1,0 +1,214 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+)
+
+// Role says what a user may do.
+type Role string
+
+const (
+	Admin  Role = "admin"
+	Viewer Role = "viewer"
+)
+
+// User is a web interface account.
+type User struct {
+	ID           int64
+	Name         string // compared without case
+	PasswordHash string
+	Role         Role
+}
+
+var (
+	// ErrExists means the name is taken.
+	ErrExists = errors.New("already exists")
+	// ErrLastAdmin means the change would leave nobody in charge.
+	ErrLastAdmin = errors.New("the last admin can't be removed")
+	// ErrSetUp means the first account has already been made.
+	ErrSetUp = errors.New("already set up")
+)
+
+const userColumns = `id, name, password_hash, role`
+
+func scanUser(rows *sql.Rows, u *User) error {
+	return rows.Scan(&u.ID, &u.Name, &u.PasswordHash, &u.Role)
+}
+
+// Users returns every account, by name.
+func (s *Store) Users(ctx context.Context) ([]User, error) {
+	return query(ctx, s.db, scanUser, `SELECT `+userColumns+` FROM users ORDER BY name`)
+}
+
+// UserByName finds an account, ignoring case.
+func (s *Store) UserByName(ctx context.Context, name string) (User, error) {
+	return one(query(ctx, s.db, scanUser, `SELECT `+userColumns+` FROM users WHERE name = ?`, name))
+}
+
+// HasUsers reports whether the first account has been made.
+func (s *Store) HasUsers(ctx context.Context) (has bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&has)
+	return has, err
+}
+
+// AddUser saves a new account and returns it with its ID. If first is true it
+// fails with ErrSetUp unless there are no accounts at all.
+func (s *Store) AddUser(ctx context.Context, u User, first bool) (User, error) {
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		if first {
+			var has bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&has); err != nil {
+				return err
+			}
+			if has {
+				return ErrSetUp
+			}
+		}
+		err := tx.QueryRowContext(ctx, `INSERT INTO users (name, password_hash, role, created_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT DO NOTHING RETURNING id`, u.Name, u.PasswordHash, u.Role, time.Now().Unix()).Scan(&u.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrExists
+		}
+		return err
+	})
+	return u, err
+}
+
+// UpdateUser changes an account's role, its password, or both. Zero values
+// leave them alone. A new password ends all the user's sessions but keep,
+// which may be nil.
+func (s *Store) UpdateUser(ctx context.Context, id int64, role Role, passwordHash string, keep []byte) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE users SET role = coalesce(nullif(?, ''), role),
+			password_hash = coalesce(nullif(?, ''), password_hash) WHERE id = ?`, role, passwordHash, id)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n == 0 {
+			return errors.Join(err, ErrNotFound)
+		}
+		if passwordHash != "" {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id = ? AND token_hash IS NOT ?`, id, keep); err != nil {
+				return err
+			}
+		}
+		return needAdmin(ctx, tx)
+	})
+}
+
+// DeleteUser removes an account with its sessions and watch state.
+func (s *Store) DeleteUser(ctx context.Context, id int64) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n == 0 {
+			return errors.Join(err, ErrNotFound)
+		}
+		return needAdmin(ctx, tx)
+	})
+}
+
+func needAdmin(ctx context.Context, tx *sql.Tx) error {
+	var has bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE role = 'admin')`).Scan(&has); err != nil {
+		return err
+	}
+	if !has {
+		return ErrLastAdmin
+	}
+	return nil
+}
+
+// AddSession saves a login, and clears out old ones.
+func (s *Store) AddSession(ctx context.Context, tokenHash []byte, userID int64, expires time.Time) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE expires_at <= ?`, time.Now().Unix()); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO web_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)`,
+			tokenHash, userID, expires.Unix())
+		return err
+	})
+}
+
+// Session returns who is logged in with a token, and until when.
+func (s *Store) Session(ctx context.Context, tokenHash []byte) (u User, expires time.Time, err error) {
+	var unix int64
+	err = s.db.QueryRowContext(ctx, `SELECT u.id, u.name, u.password_hash, u.role, w.expires_at
+		FROM web_sessions w JOIN users u ON u.id = w.user_id WHERE w.token_hash = ? AND w.expires_at > ?`,
+		tokenHash, time.Now().Unix()).Scan(&u.ID, &u.Name, &u.PasswordHash, &u.Role, &unix)
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, time.Time{}, ErrNotFound
+	}
+	return u, time.Unix(unix, 0), err
+}
+
+// ExtendSession moves a session's expiry.
+func (s *Store) ExtendSession(ctx context.Context, tokenHash []byte, expires time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE web_sessions SET expires_at = ? WHERE token_hash = ?`, expires.Unix(), tokenHash)
+	return err
+}
+
+// DeleteSession logs out.
+func (s *Store) DeleteSession(ctx context.Context, tokenHash []byte) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM web_sessions WHERE token_hash = ?`, tokenHash)
+	return err
+}
+
+// Progress is how far a user has got with an item.
+type Progress struct {
+	Position  time.Duration // where to resume, or 0
+	Completed bool          // played to the end at least once since last reset
+}
+
+// SetProgress saves a user's progress. It fails with ErrNotFound if there is
+// no such item.
+func (s *Store) SetProgress(ctx context.Context, userID, itemID int64, p Progress) error {
+	result, err := s.db.ExecContext(ctx, `INSERT INTO watch_state (user_id, item_id, position_ms, completed, updated_at)
+		SELECT ?, id, ?, ?, ? FROM items WHERE id = ?
+		ON CONFLICT DO UPDATE SET position_ms = excluded.position_ms, completed = excluded.completed, updated_at = excluded.updated_at`,
+		userID, p.Position.Milliseconds(), p.Completed, time.Now().Unix(), itemID)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(err, ErrNotFound)
+	}
+	return nil
+}
+
+// Progress returns a user's progress with each of the items they've started.
+func (s *Store) Progress(ctx context.Context, userID int64, itemIDs []int64) (map[int64]Progress, error) {
+	if len(itemIDs) == 0 {
+		return nil, nil
+	}
+	args := []any{userID}
+	for _, id := range itemIDs {
+		args = append(args, id)
+	}
+	type row struct {
+		id int64
+		p  Progress
+	}
+	rows, err := query(ctx, s.db, func(rows *sql.Rows, r *row) error {
+		var ms int64
+		err := rows.Scan(&r.id, &ms, &r.p.Completed)
+		r.p.Position = time.Duration(ms) * time.Millisecond
+		return err
+	}, `SELECT item_id, position_ms, completed FROM watch_state WHERE user_id = ? AND item_id IN (?`+
+		strings.Repeat(", ?", len(itemIDs)-1)+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	progress := make(map[int64]Progress, len(rows))
+	for _, r := range rows {
+		progress[r.id] = r.p
+	}
+	return progress, nil
+}

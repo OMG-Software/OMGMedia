@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -259,5 +260,25 @@ func TestFTS5(t *testing.T) {
 	var rank float64
 	if err := s.db.QueryRow("SELECT bm25(fts_test) FROM fts_test WHERE fts_test MATCH 'homogenic'").Scan(&rank); err != nil {
 		t.Errorf("ranking: %v", err)
+	}
+}
+
+func TestDatabaseIsPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no such permissions")
+	}
+	for name, existing := range map[string]bool{"new": false, "existing": true} {
+		path := filepath.Join(t.TempDir(), "test.db")
+		if existing {
+			if err := os.WriteFile(path, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		openStore(t, path)
+		for _, suffix := range []string{"", "-wal"} {
+			if stat, err := os.Stat(path + suffix); err != nil || stat.Mode().Perm() != 0o600 {
+				t.Errorf("%s%s: %v, %v", name, suffix, stat.Mode(), err)
+			}
+		}
 	}
 }

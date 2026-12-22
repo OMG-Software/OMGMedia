@@ -18,6 +18,11 @@ func summary(d *store.Description) string {
 		for _, c := range m.Path {
 			parts = append(parts, string(c.Kind)+":"+c.Title)
 		}
+		if parts[0] == "folder:Folders" { // every item has this one
+			if parts = parts[1:]; len(parts) == 0 {
+				continue
+			}
+		}
 		groups = append(groups, fmt.Sprintf("%s @%d", strings.Join(parts, " > "), m.Position))
 	}
 	return strings.Join(groups, "; ")

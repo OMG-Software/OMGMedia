@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -40,11 +41,32 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := restrict(path); err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
 	db, err := open(ctx, path, migrations)
 	if err != nil {
 		return nil, fmt.Errorf("open database %s: %w", path, err)
 	}
 	return &Store{db: db}, nil
+}
+
+// restrict lets only the owner read the database, as it holds password
+// hashes. SQLite gives its other files the same permissions.
+func restrict(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err == nil {
+		return f.Close()
+	}
+	if !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return os.Chmod(path, 0o600)
+}
+
+// Ping checks that the database can be used.
+func (s *Store) Ping(ctx context.Context) error {
+	return s.db.QueryRowContext(ctx, `SELECT 1`).Scan(new(int))
 }
 
 // Close closes the database.

@@ -37,7 +37,7 @@ func TestWait(t *testing.T) {
 						changed <- struct{}{}
 					}
 				}()
-				if err := wait(t.Context(), changed, time.Hour); err != nil || time.Since(start) != tt.want {
+				if err := wait(t.Context(), changed, nil, time.Hour); err != nil || time.Since(start) != tt.want {
 					t.Errorf("waited %s, %v; want %s", time.Since(start), err, tt.want)
 				}
 			})
@@ -65,7 +65,7 @@ func TestWait(t *testing.T) {
 				}
 			}()
 			start := time.Now()
-			if err := wait(ctx, changed, time.Hour); err != nil || time.Since(start) != maxQuietWait {
+			if err := wait(ctx, changed, nil, time.Hour); err != nil || time.Since(start) != maxQuietWait {
 				t.Errorf("waited %s, %v", time.Since(start), err)
 			}
 		})
@@ -117,4 +117,49 @@ func TestManagerNoticesChanges(t *testing.T) {
 	// Now it is.
 	f.must(os.Rename(filepath.Join(f.root, "a.mp3"), filepath.Join(f.root, "new", "deep", "a.mp3")))
 	eventually("rename", func(ids map[string]int64) bool { return ids["new/deep/a.mp3"] == id })
+}
+
+func TestManagerStartsAndStopsLibraries(t *testing.T) {
+	f := newFixture(t, media.Music)
+	f.write("a.mp3", "one")
+	statuses := make(chan Status, 100)
+	m := &Manager{Scanner: f.scan, Interval: time.Hour, Changed: func(s Status) { statuses <- s }}
+	m.Start(f.lib) // too early to do anything, but harmless
+	if m.Scan(f.lib.ID) {
+		t.Error("scanning before Run")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	wg.Go(func() { m.Run(ctx) })
+	defer wg.Wait()
+	defer cancel()
+
+	scanned := func() {
+		t.Helper()
+		if s := <-statuses; !s.Scanning || s.LibraryID != f.lib.ID {
+			t.Errorf("got %+v, want scanning", s)
+		}
+		if s := <-statuses; s.Scanning || s.Failed || s.LastScan.IsZero() {
+			t.Errorf("got %+v, want finished", s)
+		}
+	}
+	scanned()
+	if !m.Scan(f.lib.ID) {
+		t.Error("the library isn't being looked after")
+	}
+	scanned()
+	m.Start(f.lib) // already started
+	if got := m.Status(); len(got) != 1 || got[0].Scanning {
+		t.Errorf("status is %+v", got)
+	}
+
+	m.Stop(f.lib.ID)
+	m.Stop(f.lib.ID)
+	if m.Scan(f.lib.ID) || len(m.Status()) != 0 {
+		t.Error("still looked after once stopped")
+	}
+	f.must(f.store.DeleteLibrary(ctx, f.lib.ID))
+	if libs, err := f.store.Libraries(ctx); err != nil || len(libs) != 0 || f.search("one") != 0 {
+		t.Errorf("left behind: %v, %v", libs, err)
+	}
 }

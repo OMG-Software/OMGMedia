@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -47,10 +48,13 @@ func TestDefaults(t *testing.T) {
 	want := Config{
 		DataDir: filepath.Join(os.Getenv("HOME"), ".local", "share", "omgmedia"),
 		FFprobe: "ffprobe",
+		FFmpeg:  "ffmpeg",
+		Artwork: Artwork{CacheSize: 512 << 20},
+		Web:     Web{Listen: ":8080"},
 		Library: Library{RescanInterval: time.Hour},
 		Log:     Log{Level: slog.LevelInfo, Format: "text"},
 	}
-	if cfg != want {
+	if !reflect.DeepEqual(cfg, want) {
 		t.Errorf("got %+v, want %+v", cfg, want)
 	}
 }
@@ -123,7 +127,11 @@ func TestErrorsNameTheKeyAndSource(t *testing.T) {
 	}{
 		{name: "bad file value", file: "log.level = 'loud'", want: []string{"log.level", "config.toml", `"loud"`}},
 		{name: "wrong type in file", file: "log.format = 5", want: []string{"log.format", "config.toml", `"5"`}},
-		{name: "list in file", file: "data_dir = ['/a']", want: []string{"data_dir", "config.toml"}},
+		{name: "list of numbers", file: "web.allowed_hosts = [1]", want: []string{"web.allowed_hosts", "config.toml"}},
+		{name: "not a host", file: "web.allowed_hosts = ['http://media.example']", want: []string{"web.allowed_hosts", "http://media.example"}},
+		{name: "no port", args: []string{"-web-listen", "localhost"}, want: []string{"web.listen", "localhost"}},
+		{name: "half of TLS", file: "web.tls_cert = 'x.pem'", want: []string{"web.tls_cert", "web.tls_key"}},
+		{name: "tiny cache", args: []string{"-artwork-cache-mb", "0"}, want: []string{"artwork.cache_mb"}},
 		{name: "unknown key", file: "[log]\nlevle = 'info'", want: []string{"log.levle", "unknown setting"}},
 		{name: "invalid TOML", file: "data_dir = ", want: []string{"config.toml", "line 1"}},
 		{name: "bad environment", env: map[string]string{"OMGMEDIA_LOG_FORMAT": "xml"}, want: []string{"log.format", "OMGMEDIA_LOG_FORMAT"}},
@@ -155,6 +163,19 @@ func TestErrorsNameTheKeyAndSource(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAllowedHosts(t *testing.T) {
+	want := []string{"media.example", "tv.lan"}
+	for _, args := range [][]string{
+		{"-config", writeFile(t, "web.allowed_hosts = ['Media.Example', 'tv.lan']")},
+		{"-web-allowed-hosts", "media.example, tv.lan"},
+	} {
+		cfg, err := load(t, args, nil)
+		if err != nil || !reflect.DeepEqual(cfg.Web.AllowedHosts, want) {
+			t.Errorf("%v: got %v, %v", args, cfg.Web.AllowedHosts, err)
+		}
 	}
 }
 

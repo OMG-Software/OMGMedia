@@ -189,8 +189,13 @@ func TestMovesKeepIDs(t *testing.T) {
 		"New/Deeper/a.mp3": before["Old/a.mp3"], "New/Deeper/b.mp3": before["Old/b.mp3"],
 		"swap1.mp3": before["swap2.mp3"], "swap2.mp3": before["swap1.mp3"], "worse.mp3": 0,
 	})
-	if got := f.containers(store.Folder); !slices.Equal(got, []string{"Deeper", "New"}) {
-		t.Errorf("folders are %v", got)
+	root, err := f.store.Containers(t.Context(), f.lib.ID, store.Folder, store.Page{})
+	f.must(err)
+	top, err := f.store.Browse(t.Context(), root[0].ID, store.Page{})
+	f.must(err)
+	// "Old" has gone, and the unreadable file isn't counted.
+	if len(root) != 1 || len(top.Containers) != 1 || top.Containers[0].Title != "New" || len(top.Items) != 2 || top.Total != 3 {
+		t.Errorf("the top folder %v holds %+v", root, top)
 	}
 	f.run(Summary{Unchanged: 5})
 }

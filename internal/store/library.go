@@ -36,16 +36,51 @@ func (s *Store) AddLibrary(ctx context.Context, l Library) (Library, error) {
 		 ON CONFLICT DO NOTHING RETURNING id`,
 		l.Name, l.Kind, l.Root, l.Writable, l.DLNAVisible).Scan(&l.ID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Library{}, fmt.Errorf("%s is already a %s library", l.Root, l.Kind)
+		return Library{}, fmt.Errorf("%w: a %s library of %s", ErrExists, l.Kind, l.Root)
 	}
 	return l, err
 }
 
 // Libraries returns every library, oldest first.
 func (s *Store) Libraries(ctx context.Context) ([]Library, error) {
-	return query(ctx, s.db, func(rows *sql.Rows, l *Library) error {
-		return rows.Scan(&l.ID, &l.Name, &l.Kind, &l.Root, &l.Writable, &l.DLNAVisible)
-	}, `SELECT id, name, kind, root, writable, dlna_visible FROM libraries ORDER BY id`)
+	return query(ctx, s.db, scanLibrary, `SELECT `+libraryColumns+` FROM libraries ORDER BY id`)
+}
+
+const libraryColumns = `id, name, kind, root, writable, dlna_visible`
+
+func scanLibrary(rows *sql.Rows, l *Library) error {
+	return rows.Scan(&l.ID, &l.Name, &l.Kind, &l.Root, &l.Writable, &l.DLNAVisible)
+}
+
+// Library returns one library.
+func (s *Store) Library(ctx context.Context, id int64) (Library, error) {
+	return one(query(ctx, s.db, scanLibrary, `SELECT `+libraryColumns+` FROM libraries WHERE id = ?`, id))
+}
+
+// UpdateLibrary changes a library's name and sharing.
+func (s *Store) UpdateLibrary(ctx context.Context, l Library) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE libraries SET name = ?, dlna_visible = ? WHERE id = ?`, l.Name, l.DLNAVisible, l.ID)
+	return err
+}
+
+// DeleteLibrary forgets a library and everything known about its files,
+// including watch state. The files themselves aren't touched. No scan of it
+// may be running.
+func (s *Store) DeleteLibrary(ctx context.Context, id int64) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		for _, stmt := range []string{
+			`DELETE FROM items_fts WHERE rowid IN (SELECT id FROM items WHERE library_id = ?)`,
+			`DELETE FROM files WHERE library_id = ?`,
+			`DELETE FROM items WHERE library_id = ?`,
+			`DELETE FROM containers WHERE library_id = ?`,
+			`DELETE FROM libraries WHERE id = ?`,
+		} {
+			if _, err := tx.ExecContext(ctx, stmt, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // LibraryCounts summarises a library's contents.
@@ -117,11 +152,14 @@ const (
 
 // Container groups items, and other containers.
 type Container struct {
-	ID       int64
-	ParentID int64 // 0 at the top level
-	Kind     ContainerKind
-	Title    string
+	ID        int64
+	LibraryID int64
+	ParentID  int64 // 0 at the top level
+	Kind      ContainerKind
+	Title     string
 }
+
+const containerColumns = `id, library_id, coalesce(parent_id, 0), kind, title`
 
 // Page selects part of a list. A Limit of 0 means no limit.
 type Page struct{ Offset, Limit int }
@@ -134,14 +172,24 @@ func (p Page) args() (limit, offset any) {
 }
 
 // Containers returns the containers of one kind in a library, leaving out any
-// with nothing playable inside.
+// with nothing playable inside. Of folders, it returns only the outermost.
 func (s *Store) Containers(ctx context.Context, libraryID int64, kind ContainerKind, p Page) ([]Container, error) {
 	limit, offset := p.args()
 	return query(ctx, s.db, scanContainer, `
 		WITH RECURSIVE used (id) AS (`+usedContainers+`)
-		SELECT id, coalesce(parent_id, 0), kind, title FROM containers
-		WHERE library_id = ? AND kind = ? AND id IN used
+		SELECT `+containerColumns+` FROM containers
+		WHERE library_id = ? AND kind = ? AND id IN used AND (kind != 'folder' OR parent_id IS NULL)
 		ORDER BY position, title COLLATE NOCASE, id LIMIT ? OFFSET ?`, libraryID, libraryID, kind, limit, offset)
+}
+
+// CountContainers returns how many containers Containers would, without a page.
+func (s *Store) CountContainers(ctx context.Context, libraryID int64, kind ContainerKind) (n int, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		WITH RECURSIVE used (id) AS (`+usedContainers+`)
+		SELECT count(*) FROM containers
+		WHERE library_id = ? AND kind = ? AND id IN used AND (kind != 'folder' OR parent_id IS NULL)`,
+		libraryID, libraryID, kind).Scan(&n)
+	return n, err
 }
 
 // Children returns the containers directly inside another, leaving out any
@@ -150,10 +198,67 @@ func (s *Store) Children(ctx context.Context, containerID int64, p Page) ([]Cont
 	limit, offset := p.args()
 	return query(ctx, s.db, scanContainer, `
 		WITH RECURSIVE used (id) AS (`+usedContainers+`)
-		SELECT id, coalesce(parent_id, 0), kind, title FROM containers
+		SELECT `+containerColumns+` FROM containers
 		WHERE parent_id = ? AND id IN used
 		ORDER BY position, title COLLATE NOCASE, id LIMIT ? OFFSET ?`,
 		s.libraryOf(ctx, containerID), containerID, limit, offset)
+}
+
+// Container returns one container, whether or not anything in it can be
+// played.
+func (s *Store) Container(ctx context.Context, id int64) (Container, error) {
+	return one(query(ctx, s.db, scanContainer, `SELECT `+containerColumns+` FROM containers WHERE id = ?`, id))
+}
+
+// Listing is part of a container's contents. Containers come before items.
+type Listing struct {
+	Containers []Container
+	Items      []Item
+	Total      int // of both, in the whole container
+}
+
+// Browse returns a page of what is directly inside a container.
+func (s *Store) Browse(ctx context.Context, containerID int64, p Page) (Listing, error) {
+	c, err := s.Container(ctx, containerID)
+	if err != nil {
+		return Listing{}, err
+	}
+	var containers, items int
+	err = s.db.QueryRowContext(ctx, `
+		WITH RECURSIVE used (id) AS (`+usedContainers+`)
+		SELECT (SELECT count(*) FROM containers WHERE parent_id = ? AND id IN used),
+			(SELECT count(*) FROM container_items ci JOIN visible_items i ON i.id = ci.item_id WHERE ci.container_id = ?)`,
+		c.LibraryID, c.ID, c.ID).Scan(&containers, &items)
+	if err != nil {
+		return Listing{}, err
+	}
+	l := Listing{Total: containers + items}
+	if p.Offset < containers {
+		if l.Containers, err = s.Children(ctx, c.ID, p); err != nil {
+			return Listing{}, err
+		}
+		if p.Limit > 0 && len(l.Containers) >= p.Limit {
+			return l, nil
+		}
+	}
+	rest := Page{Offset: max(0, p.Offset-containers)}
+	if p.Limit > 0 {
+		rest.Limit = p.Limit - len(l.Containers)
+	}
+	l.Items, err = s.ContainerItems(ctx, c.ID, rest)
+	return l, err
+}
+
+// Items returns a library's playable items by title, and how many there are.
+func (s *Store) Items(ctx context.Context, libraryID int64, p Page) ([]Item, int, error) {
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM visible_items WHERE library_id = ?`, libraryID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	limit, offset := p.args()
+	items, err := query(ctx, s.db, scanItem, `SELECT `+itemColumns+` FROM visible_items i WHERE i.library_id = ?
+		ORDER BY i.kind, i.sort_title, i.id LIMIT ? OFFSET ?`, libraryID, limit, offset)
+	return items, total, err
 }
 
 // usedContainers finds a library's containers that hold a playable item, at
@@ -170,7 +275,7 @@ func (s *Store) libraryOf(ctx context.Context, containerID int64) (id int64) {
 }
 
 func scanContainer(rows *sql.Rows, c *Container) error {
-	return rows.Scan(&c.ID, &c.ParentID, &c.Kind, &c.Title)
+	return rows.Scan(&c.ID, &c.LibraryID, &c.ParentID, &c.Kind, &c.Title)
 }
 
 // ContainerItems returns the playable items directly inside a container, in
@@ -226,6 +331,17 @@ func (s *Store) Search(ctx context.Context, text string, p Page) ([]Item, error)
 		FROM items_fts JOIN visible_items i ON i.id = items_fts.rowid
 		WHERE items_fts MATCH ?
 		ORDER BY bm25(items_fts, 10, 5, 3, 5), i.sort_title, i.id LIMIT ? OFFSET ?`, match, limit, offset)
+}
+
+// CountSearch returns how many items Search would find, without a page.
+func (s *Store) CountSearch(ctx context.Context, text string) (n int, err error) {
+	match := matchExpression(text)
+	if match == "" {
+		return 0, nil
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM items_fts JOIN visible_items i ON i.id = items_fts.rowid
+		WHERE items_fts MATCH ?`, match).Scan(&n)
+	return n, err
 }
 
 // matchExpression quotes each word, so that nothing the user types is read as

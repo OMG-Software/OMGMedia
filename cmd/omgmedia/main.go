@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -15,7 +16,12 @@ import (
 	"runtime/debug"
 	"syscall"
 
+	"github.com/OMG-Software/OMGMedia/internal/api"
+	"github.com/OMG-Software/OMGMedia/internal/artwork"
+	"github.com/OMG-Software/OMGMedia/internal/auth"
 	"github.com/OMG-Software/OMGMedia/internal/config"
+	"github.com/OMG-Software/OMGMedia/internal/events"
+	"github.com/OMG-Software/OMGMedia/internal/httpserver"
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
@@ -81,19 +87,52 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 	if err != nil {
 		return fmt.Errorf("ffprobe is needed to read media; install ffmpeg or set ffprobe_path: %w", err)
 	}
+	ffmpeg, err := exec.LookPath(cfg.FFmpeg)
+	if err != nil {
+		return fmt.Errorf("ffmpeg is needed to make thumbnails; install it or set ffmpeg_path: %w", err)
+	}
 	db, err := openStore(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 
-	log.Info("started", "version", version(), "data_dir", cfg.DataDir)
+	pictures, err := artwork.OpenCache(filepath.Join(cfg.DataDir, "artwork"), cfg.Artwork.CacheSize, ffmpeg)
+	if err != nil {
+		return fmt.Errorf("open the artwork cache: %w", err)
+	}
+	accounts := auth.New(db)
+	setup, err := accounts.NeedsSetup(ctx)
+	if err != nil {
+		return err
+	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Web.Listen)
+	if err != nil {
+		return fmt.Errorf("web.listen: %w", err)
+	}
+	defer listener.Close()
+
 	libraries := &library.Manager{
 		Scanner:  &library.Scanner{Store: db, Prober: probe.Prober{Program: ffprobe}, Log: log},
 		Interval: cfg.Library.RescanInterval,
 	}
+	web := &api.Server{
+		Store: db, Auth: accounts, Libraries: libraries, Artwork: pictures, Events: &events.Hub{},
+		Log: log, Hosts: cfg.Web.AllowedHosts, Stopping: ctx.Done(),
+	}
+	libraries.Changed = web.PublishScan
+
+	log.Info("started", "version", version(), "web", listener.Addr().String(), "data_dir", cfg.DataDir)
+	if setup {
+		log.Info("no accounts yet; create the first one in the web interface", "setup_code", accounts.SetupCode())
+	}
 	return lifecycle.Run(ctx, log, lifecycle.ShutdownTimeout,
 		lifecycle.Task{Name: "libraries", Run: libraries.Run},
+		lifecycle.Task{Name: "web", Run: func(ctx context.Context) error {
+			return httpserver.Run(ctx, httpserver.Config{
+				Listener: listener, Handler: web.Handler(), Log: log, TLSCert: cfg.Web.TLSCert, TLSKey: cfg.Web.TLSKey,
+			})
+		}},
 	)
 }
 

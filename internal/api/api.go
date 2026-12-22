@@ -1,0 +1,286 @@
+// Package api is the web interface's JSON API.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math"
+	"mime"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"time"
+
+	"github.com/OMG-Software/OMGMedia/internal/artwork"
+	"github.com/OMG-Software/OMGMedia/internal/auth"
+	"github.com/OMG-Software/OMGMedia/internal/events"
+	"github.com/OMG-Software/OMGMedia/internal/library"
+	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/internal/stream"
+)
+
+const (
+	cookieName  = "omgmedia_session"
+	maxBody     = 1 << 20
+	defaultPage = 100
+	maxPage     = 500
+)
+
+// Server answers API requests.
+type Server struct {
+	Store     *store.Store
+	Auth      *auth.Service
+	Libraries *library.Manager
+	Artwork   *artwork.Cache
+	Events    *events.Hub
+	Log       *slog.Logger
+	// Hosts are extra names the server may be reached by.
+	Hosts []string
+	// Stopping is closed when the server is shutting down, to end requests
+	// that would otherwise last for ever.
+	Stopping <-chan struct{}
+}
+
+// handler answers one request. If it returns an error it must not have
+// written anything.
+type handler func(w http.ResponseWriter, r *http.Request, session auth.Session) error
+
+// Handler returns the API with all its protections in place.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	public := func(pattern string, h func(http.ResponseWriter, *http.Request) error) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			if err := h(w, r); err != nil {
+				s.fail(w, r, err)
+			}
+		})
+	}
+	// Everything below needs a login, and most changes need an admin.
+	route := func(role store.Role, pattern string, h handler) {
+		public(pattern, func(w http.ResponseWriter, r *http.Request) error {
+			session, err := s.session(w, r)
+			if err != nil {
+				return err
+			}
+			if role == store.Admin && session.User.Role != store.Admin {
+				return &requestError{http.StatusForbidden, "admin_only", "Only an admin can do that."}
+			}
+			return h(w, r, session)
+		})
+	}
+	const v1 = "/api/v1"
+
+	public("GET /healthz", s.health)
+	public("GET "+v1+"/setup", s.setupState)
+	public("POST "+v1+"/setup", s.setup)
+	public("POST "+v1+"/login", s.login)
+
+	route(store.Viewer, "POST "+v1+"/logout", s.logout)
+	route(store.Viewer, "GET "+v1+"/me", s.me)
+	route(store.Viewer, "PUT "+v1+"/me/password", s.changePassword)
+	route(store.Admin, "GET "+v1+"/users", s.users)
+	route(store.Admin, "POST "+v1+"/users", s.addUser)
+	route(store.Admin, "PATCH "+v1+"/users/{id}", s.updateUser)
+	route(store.Admin, "DELETE "+v1+"/users/{id}", s.deleteUser)
+
+	route(store.Viewer, "GET "+v1+"/libraries", s.libraries)
+	route(store.Admin, "POST "+v1+"/libraries", s.addLibrary)
+	route(store.Admin, "PATCH "+v1+"/libraries/{id}", s.updateLibrary)
+	route(store.Admin, "DELETE "+v1+"/libraries/{id}", s.deleteLibrary)
+	route(store.Admin, "POST "+v1+"/libraries/{id}/scan", s.scanLibrary)
+	route(store.Viewer, "GET "+v1+"/libraries/{id}/items", s.libraryItems)
+	route(store.Viewer, "GET "+v1+"/libraries/{id}/containers", s.libraryContainers)
+
+	route(store.Viewer, "GET "+v1+"/containers/{id}", s.container)
+	route(store.Viewer, "GET "+v1+"/containers/{id}/children", s.children)
+	route(store.Viewer, "GET "+v1+"/search", s.search)
+	route(store.Viewer, "GET "+v1+"/items/{id}", s.item)
+	route(store.Viewer, "GET "+v1+"/items/{id}/artwork", s.itemArtwork)
+	route(store.Viewer, "GET "+v1+"/items/{id}/stream", s.itemStream)
+	route(store.Viewer, "POST "+v1+"/items/{id}/playback", s.playback)
+	route(store.Viewer, "PUT "+v1+"/items/{id}/progress", s.setProgress)
+
+	route(store.Viewer, "GET "+v1+"/events", s.events)
+
+	public("/", func(http.ResponseWriter, *http.Request) error { return store.ErrNotFound })
+	return s.protect(mux)
+}
+
+// requestError is a problem with a request, explained to whoever sent it.
+type requestError struct {
+	status  int
+	code    string // for programs, and never changes
+	message string // for people
+}
+
+func (e *requestError) Error() string { return e.message }
+
+func invalid(format string, args ...any) error {
+	return &requestError{http.StatusBadRequest, "invalid", fmt.Sprintf(format, args...)}
+}
+
+// fail answers a request with an error.
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() != nil {
+		return // nobody is waiting for the answer
+	}
+	status, code, message := http.StatusInternalServerError, "internal", "Something went wrong. The server's log has details."
+	reqErr, isRequest := errors.AsType[*requestError](err)
+	invalidErr, isInvalid := errors.AsType[auth.InvalidError](err)
+	wait, isWait := errors.AsType[auth.WaitError](err)
+	_, isTooLarge := errors.AsType[*http.MaxBytesError](err)
+	switch {
+	case isRequest:
+		status, code, message = reqErr.status, reqErr.code, reqErr.message
+	case isInvalid:
+		status, code, message = http.StatusBadRequest, "invalid", invalidErr.Error()
+	case isWait:
+		seconds := int(math.Ceil(wait.Wait.Seconds()))
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		status, code = http.StatusTooManyRequests, "too_many_attempts"
+		message = fmt.Sprintf("Too many attempts. Try again in %d seconds.", seconds)
+	case isTooLarge:
+		status, code, message = http.StatusRequestEntityTooLarge, "too_large", "The request is too large."
+	case errors.Is(err, auth.ErrNoSession):
+		status, code, message = http.StatusUnauthorized, "not_logged_in", "Please log in."
+	case errors.Is(err, auth.ErrLogin):
+		status, code, message = http.StatusUnauthorized, "wrong_login", "The name or password is wrong."
+	case errors.Is(err, auth.ErrSetupCode):
+		status, code, message = http.StatusForbidden, "wrong_setup_code", "The setup code is wrong. It's shown in the server's log."
+	case errors.Is(err, store.ErrSetUp):
+		status, code, message = http.StatusConflict, "already_set_up", "The server has already been set up."
+	case errors.Is(err, store.ErrExists):
+		status, code, message = http.StatusConflict, "exists", "That already exists."
+	case errors.Is(err, store.ErrLastAdmin):
+		status, code, message = http.StatusConflict, "last_admin", "There must be at least one admin."
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, artwork.ErrNone), errors.Is(err, stream.ErrGone):
+		status, code, message = http.StatusNotFound, "not_found", "There's nothing here."
+	default:
+		s.Log.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+	}
+	type body struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	send(w, status, map[string]body{"error": {code, message}})
+}
+
+// send answers with JSON.
+func send(w http.ResponseWriter, status int, body any) error {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(append(data, '\n')) // if this fails, there's nobody to tell
+	return nil
+}
+
+func done(w http.ResponseWriter) error {
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// receive reads a JSON request. Unknown fields are refused, as they're
+// usually mistakes.
+func receive(w http.ResponseWriter, r *http.Request, into any) error {
+	// Requiring this also means that a plain HTML form can't send one.
+	if t, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || t != "application/json" {
+		return &requestError{http.StatusUnsupportedMediaType, "not_json", "Send JSON, with the Content-Type application/json."}
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	d.DisallowUnknownFields()
+	err := d.Decode(into)
+	if err == nil && d.Decode(new(any)) != io.EOF {
+		return invalid("There's something after the end of the JSON.")
+	}
+	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); err != nil && !tooLarge {
+		return invalid("The JSON isn't right: %v", err)
+	}
+	return err
+}
+
+func pathID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		return 0, store.ErrNotFound
+	}
+	return id, nil
+}
+
+// page reads offset and limit.
+func page(r *http.Request) (store.Page, error) {
+	p := store.Page{Limit: defaultPage}
+	for name, field := range map[string]*int{"offset": &p.Offset, "limit": &p.Limit} {
+		text := r.URL.Query().Get(name)
+		if text == "" {
+			continue
+		}
+		n, err := strconv.Atoi(text)
+		if err != nil || n < 0 || (name == "limit" && (n == 0 || n > maxPage)) {
+			return p, invalid("%s isn't a valid %s. The limit can be from 1 to %d.", text, name, maxPage)
+		}
+		*field = n
+	}
+	return p, nil
+}
+
+func (s *Server) health(w http.ResponseWriter, r *http.Request) error {
+	if err := s.Store.Ping(r.Context()); err != nil {
+		return err
+	}
+	return send(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// session finds who is making a request.
+func (s *Server) session(w http.ResponseWriter, r *http.Request) (auth.Session, error) {
+	cookie, err := r.Cookie(cookieName)
+	if err != nil {
+		return auth.Session{}, auth.ErrNoSession
+	}
+	session, err := s.Auth.Session(r.Context(), cookie.Value)
+	if err == nil && session.Extended {
+		setCookie(w, r, cookie.Value, auth.SessionLength)
+	}
+	return session, err
+}
+
+func setCookie(w http.ResponseWriter, r *http.Request, token string, age time.Duration) {
+	c := &http.Cookie{
+		Name: cookieName, Value: token, Path: "/", MaxAge: int(age.Seconds()),
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil,
+	}
+	if token == "" {
+		c.MaxAge = -1
+	}
+	http.SetCookie(w, c)
+}
+
+func clientAddr(r *http.Request) netip.Addr {
+	addr, _ := netip.ParseAddrPort(r.RemoteAddr)
+	return addr.Addr().Unmap()
+}
+
+// local reports whether a request comes from this machine. One that a proxy
+// passed on doesn't count.
+func local(r *http.Request) bool {
+	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Real-Ip", "Via"} {
+		if r.Header.Get(h) != "" {
+			return false
+		}
+	}
+	return clientAddr(r).IsLoopback()
+}
+
+// stopping returns a channel that ends handlers that would last for ever.
+func (s *Server) stopping(ctx context.Context) <-chan struct{} {
+	if s.Stopping == nil {
+		return ctx.Done()
+	}
+	return s.Stopping
+}

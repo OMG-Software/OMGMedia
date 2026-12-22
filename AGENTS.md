@@ -2,7 +2,7 @@
 
 A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs.
 
-**Status: M0 (foundations) and M1 (library) are built.** The server scans libraries, watches them and keeps the database up to date, but serves nothing yet. The next step is milestone M2 in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
+**Status: M0 (foundations), M1 (library) and M2 (API and streaming) are built.** The server scans libraries and serves them through a JSON API with logins, but there is no web page and no DLNA yet. The next step is M3 (web UI) or M4 (DLNA server) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
 
 ## Before you start work
 
@@ -26,6 +26,8 @@ To try the server, add a library, then start it:
 go run ./cmd/omgmedia -data-dir .dev library add -kind videos -dlna no testdata/media
 ```
 
+The API is on `:8080`. Creating the first account from another machine needs the `setup_code` in the log.
+
 `make check` needs a C compiler for the race detector, and ffmpeg for the sample test, which is skipped without it except in CI.
 
 ## Terms
@@ -42,6 +44,7 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 ## Architecture rules
 
 - **Two listeners.** Web (`:8080`) needs a login. DLNA (`:8200`) is plain HTTP, LAN only, with no login. Never put admin routes, API routes or permissive CORS on the DLNA listener.
+- **Every API route needs a login** unless `api.Handler` lists it as public. Changes need the admin role, apart from a user's own password and progress. Add new routes to `TestWhoMayDoWhat`.
 - **One decision point.** Only `playback.Decide` chooses between direct play, remux and transcode. It does no I/O. Don't add format checks elsewhere.
 - **Workarounds are data.** Device-specific behaviour goes in a device profile, never `if samsung` in a handler.
 - **Protocol stays at the edge.** Sessions and the API use the `renderer.Renderer` interface and never see SOAP or DIDL-Lite.
@@ -133,6 +136,7 @@ Response headers: `contentFeatures.dlna.org` (when asked with `getcontentFeature
 - `Header.Set` changes case: `contentFeatures.dlna.org` becomes `Contentfeatures.dlna.org`, and some devices are case-sensitive. Assign to the map directly: `w.Header()["contentFeatures.dlna.org"] = []string{v}`. Reading with `Header.Get` works for incoming headers.
 - `encoding/xml` rewrites namespace prefixes, and TVs often expect the usual `dc:`, `upnp:` and `s:`. Use literal prefixes in struct tags for output, and compare with golden files.
 - Don't set `WriteTimeout` on a server that streams media. Set `ReadHeaderTimeout`, and use `http.ResponseController` for per-write deadlines.
+- A write deadline stays on the connection after the handler returns. Clear it, or it can cut off the next film.
 - Use `http.ServeContent` for files. Set `Content-Type` yourself, since system MIME tables differ.
 - A closed connection must cancel its ffmpeg process and wait for it to exit.
 - `HEAD` on a transcode URL must never start ffmpeg.

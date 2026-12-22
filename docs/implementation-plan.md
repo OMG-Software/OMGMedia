@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 and M1 are built; M2 is next**. CI (M0.7) is written but hasn't run, because the repository has no remote yet. Last updated 2026-12-22.
+Status: **M0, M1 and M2 are built; M3 and M4 are next, in either order**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -49,6 +49,7 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D14 | Migrations | Our own, numbered SQL files and `user_version` | About 60 lines; a library would add many dependencies | Settled |
 | D15 | Symbolic links inside a library | Ignored. The library's own folder may be one | They can lead outside the library or in circles | Settled |
 | D16 | Forgetting missing files | Never automatic | An unplugged drive looks the same as a deletion; M8 can offer it to an admin | M8 |
+| D17 | Password hashing | Argon2id, through `golang.org/x/crypto` | The standard library only has PBKDF2, which is easier to crack with graphics cards | Settled |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -110,7 +111,9 @@ internal/session/     cast sessions, queue, handoff
 internal/device/      device matching and workarounds
 internal/testmedia/   generates the media samples (make samples)
 internal/auth/        users, sessions, signed media URLs
-internal/api/         JSON API and SSE
+internal/api/         JSON API, SSE and the web listener's protections
+internal/events/      passes news to connected browsers
+internal/httpserver/  runs a listener as a lifecycle task
 web/                  frontend source; build output is embedded
 testdata/             generated samples and captured device traffic
 ```
@@ -179,11 +182,11 @@ All under `/api/v1`, on the web listener.
 
 | Area | Endpoints |
 |---|---|
-| Auth | `POST /setup`, `POST /login`, `POST /logout`, `GET /me`, `/users` |
+| Auth | `/setup`, `POST /login`, `POST /logout`, `GET /me`, `PUT /me/password`, `/users` |
 | Libraries | `/libraries`, `POST /libraries/{id}/scan` |
-| Browse | `GET /containers/{id}/children`, `GET /items/{id}`, `GET /search` |
+| Browse | `GET /libraries/{id}/items`, `GET /libraries/{id}/containers?kind=`, `GET /containers/{id}`, `GET /containers/{id}/children`, `GET /items/{id}`, `GET /items/{id}/artwork`, `GET /search` |
 | Manage | `PATCH /items/{id}`, `POST /items/{id}/move`, `DELETE /items/{id}`, `/uploads`, `/trash`, `/playlists` |
-| Play | `POST /items/{id}/playback` (browser sends capabilities, gets a decision and URL), `PUT /items/{id}/progress` |
+| Play | `POST /items/{id}/playback` (browser sends capabilities, gets a decision and URL), `GET /items/{id}/stream`, `PUT /items/{id}/progress` |
 | Cast | `GET /renderers`, `/cast/sessions`, `POST /cast/sessions/{id}/commands` |
 | Live | `GET /events` (SSE: scans, renderers, cast state, transcodes) |
 | Admin | `/devices`, `/transcodes`, `/settings`, `GET /healthz` |
@@ -251,7 +254,7 @@ Notes:
 
 Known limits: identical copies that are all moved at once become new items, and an album whose tracks have different artists is split up unless it has an album artist or compilation tag.
 
-### M2: API and streaming
+### M2: API and streaming (built)
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
@@ -265,11 +268,12 @@ Known limits: identical copies that are all moved at once become new items, and 
 
 Notes:
 
-- M2.3 also serves artwork: `artwork.Cache` exists but nothing uses it yet. Add settings for the ffmpeg path and the cache size with it.
-- M2.3 replaces `omgmedia library add` for most people. The manager only reads the list of libraries at startup, so it needs a way to be told of new ones.
-- Prune is only run by scans. Deleting a library needs its own method.
+- `Decide` returns only direct play or a list of reasons so far. The rest of the design in section 3.4 comes with M6.2.
+- First-run setup needs a code from the server's log, unless the request comes from the same machine. Otherwise anyone on the network could claim a new server.
+- `omgmedia library add` talks to the database, not to a running server, which only notices such a library when it restarts. The API has no such limit.
+- Paging uses offsets. With 50,000 items a page took at most 0.2 s and about 90 KB, wherever it was in the list.
 
-**Exit check:** log in with `curl`, browse, and seek within a file using range requests.
+**Exit check:** log in with `curl`, browse, and seek within a file using range requests. *Passed on 2026-12-22.*
 
 ### M3: Web UI
 

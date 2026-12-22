@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,8 +28,27 @@ type Config struct {
 	// FFprobe is the program that reads media files: a path, or a name to
 	// look up.
 	FFprobe string
+	// FFmpeg is the program that makes thumbnails.
+	FFmpeg  string
 	Library Library
+	Artwork Artwork
+	Web     Web
 	Log     Log
+}
+
+// Artwork controls the thumbnail cache.
+type Artwork struct {
+	CacheSize int64 // bytes
+}
+
+// Web controls the web interface's listener.
+type Web struct {
+	Listen string // host:port, where an empty host means every address
+	// AllowedHosts are names the server may be reached by, besides its IP
+	// addresses and own host name.
+	AllowedHosts []string
+	TLSCert      string // files; both or neither are set
+	TLSKey       string
 }
 
 // Library controls how libraries are kept up to date.
@@ -61,7 +82,13 @@ func (s setting) flag() string {
 
 var settings = []setting{
 	{"data_dir", "directory for the database and caches", setDataDir},
-	{"ffprobe_path", "the ffprobe program (default ffprobe)", setFFprobe},
+	{"ffprobe_path", "the ffprobe program (default ffprobe)", setString(func(c *Config) *string { return &c.FFprobe })},
+	{"ffmpeg_path", "the ffmpeg program (default ffmpeg)", setString(func(c *Config) *string { return &c.FFmpeg })},
+	{"artwork.cache_mb", "most space for cached thumbnails, in MB (default 512)", setCacheSize},
+	{"web.listen", "address and port for the web interface (default :8080)", setWebListen},
+	{"web.allowed_hosts", "more names the web interface can be reached by, separated by commas", setAllowedHosts},
+	{"web.tls_cert", "certificate file, to use HTTPS", setString(func(c *Config) *string { return &c.Web.TLSCert })},
+	{"web.tls_key", "private key file for the certificate", setString(func(c *Config) *string { return &c.Web.TLSKey })},
 	{"library.rescan_interval", "time between regular library scans, such as 30m (default 1h)", setRescanInterval},
 	{"log.level", "log level: debug, info, warn or error (default info)", setLogLevel},
 	{"log.format", "log format: text or json (default text)", setLogFormat},
@@ -98,6 +125,9 @@ func (l *Loader) Load(lookupEnv func(string) (string, bool)) (Config, error) {
 
 	cfg := Config{
 		FFprobe: "ffprobe",
+		FFmpeg:  "ffmpeg",
+		Artwork: Artwork{CacheSize: 512 << 20},
+		Web:     Web{Listen: ":8080"},
 		Library: Library{RescanInterval: time.Hour},
 		Log:     Log{Level: slog.LevelInfo, Format: "text"},
 	}
@@ -132,6 +162,9 @@ func (l *Loader) Load(lookupEnv func(string) (string, bool)) (Config, error) {
 		return Config{}, errors.Join(errs...)
 	}
 
+	if (cfg.Web.TLSCert == "") != (cfg.Web.TLSKey == "") {
+		return Config{}, errors.New("web.tls_cert and web.tls_key: set both or neither")
+	}
 	if cfg.DataDir == "" {
 		if cfg.DataDir, err = defaultDataDir(env); err != nil {
 			return Config{}, fmt.Errorf("data_dir: no default available, set it explicitly: %w", err)
@@ -185,6 +218,16 @@ func flatten(dst map[string]string, prefix string, src map[string]any) error {
 			}
 		case string, int64, float64, bool:
 			dst[key] = fmt.Sprint(v)
+		case []any:
+			var items []string
+			for _, item := range v {
+				s, ok := item.(string)
+				if !ok || strings.Contains(s, ",") {
+					return fmt.Errorf("%s: a list may only hold text without commas", key)
+				}
+				items = append(items, s)
+			}
+			dst[key] = strings.Join(items, ",")
 		default:
 			return fmt.Errorf("%s: unsupported value type", key)
 		}
@@ -219,11 +262,47 @@ func setDataDir(c *Config, v string) error {
 	return nil
 }
 
-func setFFprobe(c *Config, v string) error {
-	if v == "" {
-		return errors.New("must not be empty")
+// setString returns a setter for text that may be anything but empty.
+func setString(field func(*Config) *string) func(*Config, string) error {
+	return func(c *Config, v string) error {
+		if v == "" {
+			return errors.New("must not be empty")
+		}
+		*field(c) = v
+		return nil
 	}
-	c.FFprobe = v
+}
+
+func setCacheSize(c *Config, v string) error {
+	mb, err := strconv.Atoi(v)
+	if err != nil || mb < 10 || mb > 1<<20 {
+		return fmt.Errorf("must be a whole number from 10 to %d, not %q", 1<<20, v)
+	}
+	c.Artwork.CacheSize = int64(mb) << 20
+	return nil
+}
+
+func setWebListen(c *Config, v string) error {
+	_, port, err := net.SplitHostPort(v)
+	if err == nil {
+		_, err = strconv.ParseUint(port, 10, 16)
+	}
+	if err != nil {
+		return fmt.Errorf("must be like :8080 or 192.168.1.5:8080, not %q", v)
+	}
+	c.Web.Listen = v
+	return nil
+}
+
+func setAllowedHosts(c *Config, v string) error {
+	c.Web.AllowedHosts = nil
+	for host := range strings.SplitSeq(v, ",") {
+		host = strings.ToLower(strings.TrimSpace(host))
+		if host == "" || strings.ContainsAny(host, "/:*@ ") {
+			return fmt.Errorf("%q isn't a plain host name", host)
+		}
+		c.Web.AllowedHosts = append(c.Web.AllowedHosts, host)
+	}
 	return nil
 }
 

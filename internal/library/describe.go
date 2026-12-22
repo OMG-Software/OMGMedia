@@ -43,14 +43,14 @@ func group(d *store.Description, position int, refs ...store.ContainerRef) {
 }
 
 func groupByFolder(d *store.Description, file string) {
-	dir := path.Dir(file)
-	if dir == "." {
-		return // directly in the library
-	}
-	var refs []store.ContainerRef
-	for i, r := range dir + "/" {
-		if r == '/' {
-			refs = append(refs, ref(store.Folder, dir[:i], path.Base(dir[:i]), 0))
+	// One folder stands for the library itself, so files at the top have a
+	// place too.
+	refs := []store.ContainerRef{ref(store.Folder, "", "Folders", 0)}
+	if dir := path.Dir(file); dir != "." {
+		for i, r := range dir + "/" {
+			if r == '/' {
+				refs = append(refs, ref(store.Folder, dir[:i], path.Base(dir[:i]), 0))
+			}
 		}
 	}
 	group(d, 0, refs...)
