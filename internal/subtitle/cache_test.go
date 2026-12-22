@@ -2,11 +2,14 @@ package subtitle
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +51,31 @@ func patiently[T any](t *testing.T, do func() (T, error)) (T, error) {
 	}
 }
 
+// packets returns when a stream's packets are, from the start of the film.
+func packets(t *testing.T, file, stream string) (at []time.Duration) {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "ffprobe", "-v", "error", "-select_streams", stream,
+		"-show_entries", "packet=pts_time:format=start_time", "-of", "json", file).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found struct {
+		Packets []struct {
+			At float64 `json:"pts_time,string"`
+		}
+		Format struct {
+			Start float64 `json:"start_time,string"`
+		}
+	}
+	if err := json.Unmarshal(out, &found); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range found.Packets {
+		at = append(at, time.Duration((p.At-found.Format.Start)*float64(time.Second)))
+	}
+	return at
+}
+
 func TestTracksInFilms(t *testing.T) {
 	root := testmedia.Dir(t)
 	info, err := probe.Prober{Program: "ffprobe"}.Probe(t.Context(), filepath.Join(root, "subs-text.mkv"), media.Video)
@@ -66,7 +94,21 @@ func TestTracksInFilms(t *testing.T) {
 		if err != nil {
 			t.Fatal(track.ID, err)
 		}
-		if got := list(cues); got != "0.2-0.9 FIRST LINE: <i>CAFÉ</i> & \"QUOTES\"\n1-1.8 SECOND LINE\n" {
+		// Older versions of ffmpeg make the sample start a little later, to fit
+		// in what AAC has before its start. So ask when the lines are.
+		at := packets(t, filepath.Join(root, "subs-text.mkv"), track.ID[1:])
+		if len(cues) != 2 || len(at) != 2 {
+			t.Fatalf("%s: %d lines and %d packets", track.ID, len(cues), len(at))
+		}
+		cues = slices.Clone(cues)
+		for i, length := range []time.Duration{700 * time.Millisecond, 800 * time.Millisecond} {
+			const near = 11 * time.Millisecond // ASS has hundredths
+			if c := cues[i]; (c.Start-at[i]).Abs() > near || (c.End-c.Start-length).Abs() > near {
+				t.Errorf("%s: line %d is at %v to %v, not at %v for %v", track.ID, i, c.Start, c.End, at[i], length)
+			}
+			cues[i].Start, cues[i].End = time.Duration(i)*time.Second, time.Duration(i+1)*time.Second
+		}
+		if got := list(cues); got != "0-1 FIRST LINE: <i>CAFÉ</i> & \"QUOTES\"\n1-2 SECOND LINE\n" {
 			t.Errorf("%s: %s", track.ID, got)
 		}
 		if _, complete, err := c.Cues(t.Context(), f, track); !complete || err != nil {

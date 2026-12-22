@@ -1,6 +1,6 @@
 // Subtitles here and on a TV, with the real server.
 
-import type { Page } from '@playwright/test';
+import type { ConsoleMessage, Page } from '@playwright/test';
 import { checkAccessibility } from './accessibility';
 import { expect, playing, pressControl, seek, shownTime, test, type Server } from './server';
 
@@ -28,6 +28,26 @@ async function play(page: Page, server: Server, name: string) {
   await expect.poll(async () => (await playing(page)).time, patient).toBeGreaterThan(0.3);
 }
 
+/**
+ * What the browser says against its own list boxes. WebKit gives them a style
+ * sheet, and then holds it to our content policy.
+ */
+async function aboutLists(page: Page): Promise<string[]> {
+  const said: string[] = [];
+  const listen = (m: ConsoleMessage) => said.push(m.text());
+  page.on('console', listen);
+  const done = page.waitForEvent('console', (m) => m.text() === 'seen');
+  await page.evaluate(async () => {
+    const list = document.body.appendChild(document.createElement('select'));
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+    list.remove();
+    console.log('seen');
+  });
+  await done;
+  page.off('console', listen);
+  return said;
+}
+
 /** Checks that one line is shown, and that it says what time it is. */
 async function expectLine(page: Page, say: string) {
   await expect
@@ -48,6 +68,8 @@ test('text subtitles switch without a break, and are remembered', async ({ page,
   let asked = 0;
   page.on('request', (r) => r.url().endsWith('/playback') && asked++);
   await server.prepare(page.request, 'videos');
+  await openFilm(page, server, 'Long Film');
+  const known = await aboutLists(page);
   await play(page, server, 'Long Film');
   expect(await lines(page)).toEqual([]);
 
@@ -81,7 +103,7 @@ test('text subtitles switch without a break, and are remembered', async ({ page,
   await play(page, server, 'Disc Film');
   await expect(page.locator('video')).toHaveCount(1);
   expect(await lines(page)).toEqual([]);
-  expect(errors).toEqual([]);
+  expect(errors.filter((e) => !known.includes(e))).toEqual([]);
 });
 
 test('subtitles keep time in a converted film, and can be drawn', async ({ page, server }) => {
@@ -99,6 +121,7 @@ test('subtitles keep time in a converted film, and can be drawn', async ({ page,
   // Drawn onto the picture, they're seen only once. The film is dark there.
   const brightest = () =>
     page.locator('video').evaluate((video: HTMLVideoElement) => {
+      if (!video.videoWidth) return NaN; // it's between two versions of the film
       const canvas = document.createElement('canvas');
       [canvas.width, canvas.height] = [video.videoWidth, video.videoHeight];
       const context = canvas.getContext('2d');

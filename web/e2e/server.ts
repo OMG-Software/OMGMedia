@@ -146,9 +146,11 @@ export async function shownTime(page: Page): Promise<number> {
 
 /** Shows the controls over a film, which hide themselves, and then can't be clicked. */
 export async function showControls(page: Page) {
-  await page.mouse.move(200, 200);
-  await page.mouse.move(210, 210);
-  await expect(page.locator('.film.idle')).toHaveCount(0);
+  await expect(async () => {
+    await page.mouse.move(200, 200);
+    await page.mouse.move(210, 210);
+    await expect(page.locator('.film.idle')).toHaveCount(0, { timeout: 1000 });
+  }).toPass({ timeout: 45_000 });
 }
 
 /**
@@ -164,10 +166,14 @@ export async function pressControl(page: Page, name: string) {
 
 /** Moves to a point in what's playing, as a share of the whole. */
 export async function seek(page: Page, share: number) {
-  await showControls(page);
-  const box = await page.getByRole('slider', { name: 'Position' }).boundingBox();
-  if (!box) throw new Error('nothing to seek in');
-  await page.mouse.click(box.x + box.width * share, box.y + box.height / 2);
+  const slider = page.getByRole('slider', { name: 'Position' });
+  await expect(async () => {
+    if (await page.locator('.film').count()) await showControls(page);
+    const box = await slider.boundingBox();
+    if (!box) throw new Error('nothing to seek in');
+    // Unlike the mouse alone, this never clicks what's behind the controls.
+    await slider.click({ position: { x: box.width * share, y: box.height / 2 }, timeout: 2000 });
+  }).toPass({ timeout: 45_000 });
 }
 
 export const test = base.extend<{ server: Server; tv: TV }, { media: Record<Kind, string>; tvProgram: string }>({
