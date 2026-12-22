@@ -104,7 +104,7 @@ func Dial(ctx context.Context, dial Dialer, to netip.AddrPort, heard func(Event)
 		return nil, fmt.Errorf("no TLS: %w", err)
 	}
 	c := &Conn{c: secure, heard: heard, last: rand.N(1 << 20), waiting: map[int]chan Event{}}
-	c.ctx, c.cancel = context.WithCancel(context.Background())
+	c.ctx, c.cancel = context.WithCancel(context.WithoutCancel(ctx)) // it goes on once Dial has returned
 	c.wg.Go(c.read)
 	c.wg.Go(c.ping)
 	return c, nil

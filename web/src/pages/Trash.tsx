@@ -68,7 +68,7 @@ export function Trash() {
                 <label className="check wide">
                   <input type="checkbox" checked={chosen.has(e.id)} onChange={() => toggle(e.id)} />
                   <span>
-                    <strong>{e.title}</strong>
+                    {e.title}
                     <span className="path">{e.path}</span>
                     <span className="card-subtitle wrap">
                       {[

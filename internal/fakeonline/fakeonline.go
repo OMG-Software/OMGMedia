@@ -111,11 +111,16 @@ func (s *Services) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		http.Redirect(w, r, "https://archive.org/download"+path, http.StatusTemporaryRedirect)
+		http.Redirect(w, r, "https://archive.org/download/"+e.id(), http.StatusTemporaryRedirect)
 	case r.Host == "archive.org":
-		http.Redirect(w, r, "https://pretend.archive.org"+path, http.StatusFound)
+		e, ok := find(s.Albums, base(path))
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, "https://pretend.archive.org/"+e.id(), http.StatusFound)
 	case r.Host == "pretend.archive.org":
-		picture(w, r, s.Albums, strings.Split(path, "/")[3], 600, 600)
+		picture(w, r, s.Albums, base(path), 600, 600)
 	case r.Host == "api.tvmaze.com" && path == "/search/shows":
 		s.series(w)
 	case r.Host == "static.tvmaze.com":

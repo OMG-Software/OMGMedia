@@ -911,6 +911,10 @@ label.check.wide {
 label.check.wide > span {
   display: grid;
   min-width: 0;
+  font-weight: bold;
+}
+label.check.wide > span > span {
+  font-weight: normal;
 }
 label.check.wide > input {
   margin-top: 3px;

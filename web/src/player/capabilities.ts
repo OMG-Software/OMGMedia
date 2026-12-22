@@ -157,7 +157,7 @@ export async function detect(browser: Browser): Promise<Capabilities> {
     containers: containers.filter((c) => c.video.length || c.audio.length),
     video,
     audio: {},
-    hdr: [...hdr].sort(),
+    hdr: [...hdr].sort((a, b) => a.localeCompare(b, 'en')),
     photos,
     subtitles: 'shown',
   };

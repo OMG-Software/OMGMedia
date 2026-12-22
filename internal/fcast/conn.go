@@ -111,7 +111,7 @@ func Dial(ctx context.Context, dial Dialer, to netip.AddrPort, key Key, heard fu
 		return nil, err
 	}
 	c := &Conn{raw: raw, c: raw, heard: heard, media: -1, subtitles: -1}
-	c.ctx, c.cancel = context.WithCancel(context.Background())
+	c.ctx, c.cancel = context.WithCancel(context.WithoutCancel(ctx)) // it goes on once Dial has returned
 	give := context.AfterFunc(ctx, func() { raw.Close() })
 	err = c.agree(ctx, key)
 	if !give() && ctx.Err() != nil {

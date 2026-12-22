@@ -35,7 +35,7 @@ jobs:
           node-version: 24
 
       - name: Install govulncheck
-        run: GOBIN=$RUNNER_TEMP go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+        run: go -C packaging/tools build -o "$RUNNER_TEMP/govulncheck" golang.org/x/vuln/cmd/govulncheck
 
       # For Go, only those that the program can reach count.
       - name: The program
