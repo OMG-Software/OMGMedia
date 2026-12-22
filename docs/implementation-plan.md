@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 to M10 and M12 to M14 are built, though nothing since M4 has been tried on a real TV, Chromecast or FCast receiver, nor M12 with a real music app, and the profiles for real devices (M9.2) wait for some; only M11 is left**. Last updated 2026-12-22.
+Status: **all milestones are built, though nothing since M4 has been tried on a real TV, Chromecast or FCast receiver, nor M12 with a real music app. The profiles for real devices (M9.2) wait for some, and the 72 hours of M11.2 haven't been run. [What's left for the owner](#whats-left-for-the-owner) lists it all**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -114,6 +114,14 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D79 | Who the service runs as | A user and group of its own, `omgmedia`, which the Linux packages make, and which are also in `video` and `render`. The data is in `/var/lib/omgmedia`, the settings in `/etc/omgmedia`. Both stay when the package is removed, and so does the user | Asked for by the owner on 2026-12-22. It runs without anyone logged in, and a hole in it or in ffmpeg can't reach what everyone here isn't allowed to. The price is that people have to let it read their media, so messages say who it runs as | Settled |
 | D80 | The firewall | The packages open `firewalld` (in the default zone) or `ufw`, and the Windows installer its firewall for private networks. Only once, so that an update never opens what someone closed. Removing them closes it again | Asked for by the owner on 2026-12-22. What was opened is noted in `/var/lib/misc/omgmedia-firewall`, and on Windows in the registry | Settled |
 | D81 | Where searches for TVs leave from | UDP, at the number of the DLNA port, or any other if that's taken | TVs answer to where the search came from, and a firewall can only let that in if it's always the same | Settled |
+| D82 | A new password from an admin | Also removes that user's app passwords. Users who change their own keep them | An admin does this when somebody else got in, and they may have made an app password meanwhile | Settled |
+| D83 | Limits for one address | At most 32 connections to the DLNA listener and 256 to the web listener, of 256 and 1024 in all. The computer itself has no limit, as it may be a proxy. On the DLNA listener, one address can also only have a few calls answered at once | Anyone on the network can connect to the DLNA listener without a login, and could otherwise keep every TV out | Settled |
+| D84 | Web pages and the DLNA listener | Requests that a browser says come from another site are refused, except at `/cast/` with a valid token | No TV sends such headers, and a page has no business there. An old browser that sends none still gets through, but can't read the answer | After a real TV has been tried |
+| D85 | Known vulnerabilities | `govulncheck` and `npm audit` run in a workflow of their own, with each push and each Monday. It fails if there's something, but doesn't hold back a release | A new advisory is about the release that people have too, and holding back the next might keep a fix from them. As it fails by itself, it isn't lost among other steps, and GitHub sends a message | Settled |
+| D86 | Fuzzing in CI | Every target gets 20 s with each push, in four jobs side by side. A crash fails the run and holds back the release, and its input is kept with the run | A crash there is a way for anyone on the network to stop the server. Rerunning the job searches anew, so it can't block for ever | Settled |
+| D87 | Backups | `omgmedia backup FILE` makes one `.tar.gz` while the server runs, with a copy of the database made by SQLite (`VACUUM INTO`), the key for app passwords, own profiles and the settings. `restore` only works where there's no data, logs everyone out, and leaves the settings to people | Copying the files of a database in use can give a broken one. A web login in an old backup may be one that somebody ended for a reason. Another computer needs other settings | Settled |
+| D88 | The container image | Alpine with its own ffmpeg, as user 1000, with the data in `/data`, and no drivers for graphics cards. It has the program from the tgz, and what's published is the very image that was tested. Tags are `latest` and the version with its build | Alpine's ffmpeg can make H.264, and is much smaller than Debian's. User 1000 is the first person on most computers, whose media it is. Drivers would make it several times as large, and couldn't be tested | When someone asks for a graphics card |
+| D89 | What the service may do | No capabilities, no new namespaces, a limited set of system calls, and no view of other processes. Not `PrivateDevices`, `ProtectClock` or `MemoryDenyWriteExecute`, and home folders stay readable | The first three would take away the graphics card, or could. Media is often in home folders, where the rights of the user `omgmedia` decide | Settled |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -153,6 +161,7 @@ They are separate because TVs can't log in and usually can't use HTTPS. SSDP use
 ```text
 cmd/omgmedia/         main: flags, wiring, shutdown
 internal/config/      load and validate configuration
+internal/backup/      one file with all that can't be made again, and putting it back
 internal/lifecycle/   run tasks, stop them and child processes in time
 internal/store/       SQLite access, migrations/
 internal/library/     scanning, watching, matching moved files, titles and grouping
@@ -166,6 +175,7 @@ internal/transcode/   ffmpeg supervisor, HLS, progressive streams, hardware dete
 internal/prepared/    copies of films made beforehand: which, when, where, and for how long
 internal/disk/        how much room a drive has
 internal/subtitle/    discovery, extraction, conversion
+internal/rootfile/    opens a file in a folder, never one outside it, and never waits
 internal/stream/      media handlers used by both listeners
 internal/lan/         network interfaces, and which addresses are local
 internal/ssdp/        discovery: advertise, respond, search
@@ -188,12 +198,13 @@ internal/testnet/     a network in memory, for tests with a fake clock
 internal/session/     cast sessions, queue, handoff
 internal/device/      device profiles, profiles/, and the book of devices that we've met
 internal/diagnostics/ recordings of one device, and taking out what's private
+internal/loadtest/    uses a real server for hours, and looks for leaks
 internal/testmedia/   generates the media samples (make samples)
 internal/auth/        users, sessions, app passwords, signed media URLs
 internal/subsonic/    the OpenSubsonic API for music apps, at /rest/
 internal/api/         JSON API, SSE and the web listener's protections
 internal/events/      passes news to connected browsers
-internal/httpserver/  runs a listener as a lifecycle task
+internal/httpserver/  runs a listener as a lifecycle task, and limits each address
 web/                  web UI source, embed.go and browser tests; dist/ is embedded
 testdata/             generated samples and captured device traffic
 ```
@@ -908,17 +919,93 @@ Known limits:
 
 **Exit check:** add a film that few devices play to a library that prepares everything, wait for the copy, and then play it in a browser and on the test TV, moving about in it, with no conversion running. Then unmount the library, bring it back, and see that the copy is still used. *Passed on 2026-12-22 with generated films, in Chromium and on pretend devices, with folders moved away in place of a drive.* The test TV is still to be tried.
 
-### M11: Hardening and release
+### M11: Hardening and release (built, but the 72 hours haven't been run)
 
 Built last, after M12, M13 and M14, although its number is lower.
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
 | M11.1 | Security review and fuzzing of SSDP, SOAP, DIDL-Lite, mDNS, Cast and FCast messages, and range parsing | M4–M10, M12–M14 | Findings fixed or recorded; fuzz targets run in CI |
-| M11.2 | Load and soak tests | M6 | 72 h of browsing and casting with flat memory, goroutines and file handles |
-| M11.3 | Packages: static binary, systemd unit, container image | M0.7 | Each installs on a clean machine; container docs require host networking. *The packages are done, and CI installs each and converts a film with it. It also runs the service on Ubuntu with `ufw` and on Fedora with `firewalld`, updates it and removes it. The container image is still to do* |
+| M11.2 | Load and soak tests | M6 | 72 h of browsing and casting with flat memory, goroutines and file handles. *The test is built and passes in half an hour. The 72 h are still to be done* |
+| M11.3 | Packages: static binary, systemd unit, container image | M0.7 | Each installs on a clean machine; container docs require host networking. *CI installs each package and converts a film with it. It also runs the service on Ubuntu with `ufw` and on Fedora with `firewalld`, updates it and removes it, and tries the container image on both kinds of processor* |
 | M11.4 | Backup, restore and upgrade path | M0.4 | A database from each earlier release upgrades in CI |
 | M11.5 | User docs: install, firewall, troubleshooting | M11.3 | Someone new can install and reach a TV using only the docs |
+
+**The security review.** Every part was looked at as somebody on the network, a web page in a user's browser, a viewer, a music app, a hostile device, and a hostile film or subtitle file would. What was found and fixed, each with a test:
+
+| Finding | Severity |
+|---|---|
+| A tag with a year of five digits stopped the scan of a whole library | High |
+| Subtitle files could use up all memory. TVs may ask for them, so without a login | High |
+| A request held back while its user was deleted, demoted or got a new password went through with the old rights | Medium |
+| A user's own change of password, held back, could undo one by an admin. Someone logging in with the old password at the same moment stayed in | Medium |
+| One machine could use up every connection or keep the database busy, and so lock out every TV and browser | Medium |
+| A link in a library could show a picture from outside it, or have a file there probed. A pipe that took a file's place stopped scanning | Medium |
+| Pictures with billions of pixels used up memory, and were tried again each time | Medium |
+| Converting could go past its limit on the drive, with a picture that takes no time. Subtitles inside a film could fill it | Medium |
+| Moving about in films quickly started any number of ffprobes | Medium |
+| One device could take both of the places for converting that devices share | Low |
+| Web pages could make the DLNA listener work, without seeing the answers | Low |
+| Made-up devices could push real ones out of the lists, and rename them | Low |
+| Answers to searches with a forged sender could be used to flood that one | Low |
+| Someone with a whole IPv6 network had any number of tries at a login. One app with an old password locked out others at the same address | Low |
+| Long searches and lists at `/rest/`, long tags, odd times, and recordings full of numbers took too much time or room | Low |
+| On Windows, `%` in the installer's folder could add to a command that runs as an administrator | Low |
+| The service had more rights than it needs (D89). `systemd-analyze security` gave it 7.3, and now 2.2, where less is better | Low |
+| A folder for copies that everyone may write to wasn't mentioned. Now the log warns | Low |
+
+Found on the way, and not about security: the list under **Play on…** moved when a device came or went. Whoever pressed a device at that moment started the film on another one. Two browser tests failed now and then because of it. Now everything in the list keeps its place while it's open.
+
+What's accepted, and why:
+
+- **DLNA is plain HTTP without a login.** The protocol has neither, and TVs know nothing else. So it has its own listener, for local addresses only, which shows only what was shared.
+- **The session cookie isn't marked `Secure` over plain HTTP.** Then no browser would send it, and most homes have no certificate. With one (`web.tls_cert`), it is marked.
+- **`castv2.Dial` doesn't check certificates.** Chromecasts make their own, and nothing says which is right. Someone on the network can pretend to be one, and gets the address of the film that's sent there, for as long as that's valid.
+- **`fcast.Dial` turns off Go's own check too,** but compares the receiver's key with the one that it announced. That keeps out people who listen, but not someone who announces a receiver.
+- **MD5 in `internal/auth/apps.go`.** Subsonic's logins need it: `md5(password + s)`. It isn't how anything is stored, and such passwords are made by us, with 100 random bits, and only open the music.
+- **A proxy that doesn't say that it is one** makes everyone look like the computer itself, so that the first account needs no code. The README says to make it first.
+- **A film that's already being sent** to a user who's then deleted goes on until their browser asks for more.
+- **One viewer can take every place for converting.** An admin sees who it is, and can stop it.
+- **Someone who takes many addresses on the network** can still use up the connections. The limits are for each address, and a home's devices can't be told from such made-up ones.
+- **An ffmpeg that hangs** can hold the only place for making copies, or for taking subtitles out of films, until its time is up, which can be two hours.
+- **Serial numbers** with 8 to 15 characters in an unusual form may survive in a recording. The page says to look through it.
+- **An old browser that sends neither `Origin` nor `Sec-Fetch-Site`** can still have a page make the DLNA listener work. `Referer` isn't looked at.
+- **The packages open the firewall in the default zone,** which on a laptop counts on public networks too (D80).
+- **The packages aren't signed,** and GitHub's own actions are used by version, not by commit. No other actions are used.
+- **Between two releases, the container image** doesn't get Alpine's fixes.
+
+FFmpeg remains the largest risk. It runs with fixed formats, protocols, sizes and times, and in the service without rights, but as the same user as the server.
+
+**Fuzzing.** Every parser of something that comes from others has a target. `packaging/test/fuzz.sh` finds them all, so a new one needs nothing else. If CI's job fails, download what it kept, put it in the `testdata/fuzz` folder that it names, and fix the parser. From then on `go test` tries it each time.
+
+**The load test.** `internal/loadtest` builds the server with a build tag that adds measurements, makes a library, and has pretend TVs, browsers and a cast use it, while files change, films are converted and copies are made. After each round all of them stop, and then as much must be left as after the rounds before. It ends with `PASS`, or `FAIL` and the reasons. For the 72 hours, with a few GB free, on a computer that doesn't sleep:
+
+```bash
+go run ./internal/loadtest -time 72h -dir /var/tmp/omgmedia-load
+```
+
+It needs Linux and ffmpeg, stays on `127.0.0.1`, and can be stopped with Ctrl+C. The folder must be new, and can be deleted afterwards. `samples.csv` in it has the measurements, and `server.log` the log. Put the last lines of what it says here.
+
+@@LOAD@@
+
+**Upgrades.** `TestUpgrades` fills a database of each earlier version with the SQL in `internal/store/testdata/upgrade`, brings it up to date, and compares every row. A new migration needs a file there too.
+
+Tested:
+
+- Automatically: everything in the tables above; the backup of a running server and its restore, in the service, on Windows and in the container; and all targets for fuzzing, for 20 s each.
+- By hand, with the real server on `127.0.0.1`: a backup while it runs, and its restore.
+- **Not tried:** the 72 hours; a graphics card with the service's new limits, as CI's computers have none; the container with podman, Docker Desktop, SELinux or a real network; subtitles with hostile styles in libass; any of this on a real device; and the README by someone who has never seen it.
+
+**Exit check:** someone new installs it and reaches a TV using only the docs, and the load test passes after 72 hours. *Neither has been done.*
+
+#### What's left for the owner
+
+1. **Try real devices** (D3): a TV, a Chromecast, an FCast receiver and a music app. Fill in section 6, and add profiles where they're needed (M9.2).
+2. **Run the 72 hours,** as described above.
+3. **Make the container image public,** if it isn't. [How](container.md#for-the-owner-of-the-repository).
+4. **Decide about signing** the packages and the Windows installer, which needs keys and a certificate that only the owner can have.
+5. **Judge what SonarCloud still reports.** Why it's accepted is above.
+6. **Decide about online metadata** (D6).
 
 ## 5. Testing
 

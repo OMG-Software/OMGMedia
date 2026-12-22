@@ -2,7 +2,7 @@
 
 A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs, Chromecasts and FCast receivers. Music apps can use it too.
 
-**Status: M0 to M10 and M12 to M14 are built**: libraries, API, web UI, DLNA server, "Play to", converting, subtitles, media management, device profiles, Chromecast, FCast, OpenSubsonic for music apps, and prepared copies of films. No real TV, Chromecast, FCast receiver or music app has been tried. What's left is M11 (hardening and release) in [docs/implementation-plan.md](docs/implementation-plan.md). AirPlay was looked into and left out ([docs/airplay.md](docs/airplay.md)). Update this line when that changes.
+**Status: every milestone is built**: libraries, API, web UI, DLNA server, "Play to", converting, subtitles, media management, device profiles, Chromecast, FCast, OpenSubsonic for music apps, prepared copies of films, packages, a container image and backups. No real TV, Chromecast, FCast receiver or music app has been tried, and the load test hasn't run for its 72 hours. [The plan](docs/implementation-plan.md#whats-left-for-the-owner) lists what's left. AirPlay was looked into and left out ([docs/airplay.md](docs/airplay.md)). Update this line when that changes.
 
 ## Before you start work
 
@@ -20,6 +20,8 @@ A DLNA media server in Go with a web interface. Devices on the LAN find and brow
 | `make dev` | Run the server with its data in `.dev/` |
 | `make web-dev` | Serve the web UI with live reloading on port 5173, alongside `make dev` |
 | `packaging/build-packages.sh 1 /tmp/dist` | Build every package. Its first lines say what it needs. CI does this for each push |
+| `make fuzz` | Look for input that breaks a parser, for 30 s each. CI does it for 20 s |
+| `go run ./internal/loadtest -dir NEW_FOLDER` | Use a real server for half an hour, and look for leaks. Use a folder in `/var/tmp` |
 | `make samples` | Generate test media in `testdata/media/` (about a second) |
 | `make web` | Build the web UI into `web/dist`, which the server embeds |
 | `make build` | Build the static binary, `bin/omgmedia`, web UI included |
@@ -75,6 +77,10 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 
 ## Safety rules
 
+- Open a file in a library with `rootfile.Open`, or `stream.Open`, which uses it. Looking first and opening then can be tricked with a link, or wait for ever on a pipe.
+- Both listeners are wrapped in `httpserver.Limit`, which limits each address. On the DLNA listener, whatever asks the database or runs a program gets its place from `shares`, so that one machine can't keep the TVs out.
+- A handler that waits, for a body or anything else, may outlive its user's rights. `api.allowed` checks them once the body is there.
+- Whatever reads something from others needs a limit on size, number and time, and a fuzz target in `fuzz_test.go`. `packaging/test/fuzz.sh` finds it by itself.
 - Libraries are read-only unless `writable` is set. Do all file changes through `os.Root`. Delete means move to trash.
 - Never rename or create over something that exists: use `renameNew` in `internal/manage`, not `Root.Rename`, and `O_EXCL`. Checking first isn't enough, as someone else can be quicker, and some drives ignore case.
 - Never write to a library without its marker (`.omgmedia`), as it may be the empty folder that a drive is mounted on.
@@ -277,6 +283,8 @@ Read in the documentation and in the source of the released receivers: [docs.fca
 - The version is in `internal/version`, and nowhere else. CI adds the number of its run.
 - CI (`.github/workflows/ci.yml`) tests on Linux and Windows, builds every package, and installs each on its own system, where `packaging/test/smoke.sh` converts a film. If all of it passes on `main`, `packaging/publish-latest.sh` replaces the `latest` release. So whatever lands on `main` reaches people: never push there without `make check`.
 - The Linux packages' service runs as the user `omgmedia`, so it often can't open what the person at the keyboard can. When something isn't allowed, say who the server runs as (`whoMayNot` in `internal/library`).
+- The container image gets its program from the tgz, and is published just as it was tested. It has no bash or curl. Build it only in CI, or where its base may be downloaded.
+- In `windows.nsi`, use labels, never jumps like `+2` over a macro, which may be several instructions.
 - The scripts in `packaging/linux` run on rpm, dpkg and pacman, each with other arguments, and inside a function on Arch: no `exit`. They open the firewall only once, and close only what they opened. A port that's new has to be in `firewalld.xml`, `ufw.profile`, `windows.nsi` and the README. Never try them on this machine, as they change it: use a container, or CI.
 - Windows can only pass a program its input and its two outputs. Give ffmpeg files only through `ffmpeg.OpenInput`, `ffmpeg.OtherFile` and `hand`, never `ExtraFiles` or `/dev/fd`. Tests that need a shell script or a signal skip Windows.
 - After changing how files are probed or described, raise `scanVersion` in `internal/library`, or existing libraries keep the old results.
@@ -286,10 +294,12 @@ Read in the documentation and in the source of the released receivers: [docs.fca
 - No CGo. The result is one static binary with the web UI embedded; ffmpeg and ffprobe are external.
 - Pass `context.Context` first. Every goroutine needs an owner that stops it.
 - Wrap errors with `%w` and useful context. Log with `log/slog`, once, where the error is handled.
-- Migrations are `internal/store/migrations/NNNN_name.sql`, numbered without gaps, and only go forward. Never edit one that has been released.
+- Migrations are `internal/store/migrations/NNNN_name.sql`, numbered without gaps, and only go forward. Never edit one that has been released. Each needs `internal/store/testdata/upgrade/NNNN.sql`, with something in every new table and column, for `TestUpgrades`.
+- Something new in the data directory that can't be made again belongs in `internal/backup`, and in [docs/backup.md](docs/backup.md).
 - The web UI is in `web/`: React, TypeScript, Vite and plain CSS. Server data lives in the query cache (`data.ts`) and live events keep it fresh (`live.ts`). The player (`player/player.ts`) is outside React. In converted films the media element's clock starts at `offset`, so take times from the player's state, never from the element.
 - Colours are OMG Software's brand, as variables at the top of `styles.css`. Write none elsewhere, except for what lies over a film. [docs/brand](docs/brand/README.md) says which to use for what. `checkAccessibility` checks the contrast in both themes.
 - An answer and a live event can arrive in either order. Casts carry a `revision`, and the web UI keeps the newer.
+- A list that changes by itself must not move what someone may be about to press, as in the list of devices (`steady` in `cast/cast.ts`). A film once started on the wrong TV because of that.
 - Lists can be huge, so refer to them by API path and index, as `Queue` does, and never load a whole one. The rules for what plays next are in both `internal/session/queue.go` and `web/src/player/queue.ts`: change them together.
 - The web UI must work over plain HTTP on a LAN address, which browsers don't treat as secure: no service workers, `crypto.randomUUID` or clipboard. The content policy also forbids inline scripts, styles, workers and `data:` addresses. `blob:` works for media only.
 - Describe the product as "DLNA-compatible", never "DLNA certified".
