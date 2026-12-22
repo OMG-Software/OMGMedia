@@ -12,13 +12,17 @@ package=$(realpath "$1") ffmpeg=${2:-}
 # Mirrors are sometimes out for a moment.
 try() { for _ in 1 2 3; do "$@" && return; sleep 15; done; return 1; }
 
+# openSUSE's are for longer: while a new snapshot of Tumbleweed arrives, its
+# index names files that aren't there yet.
+try_long() { for wait in 15 30 60 120 180 180; do "$@" && return; sleep "$wait"; done; "$@"; }
+
 case $package in
     *.rpm)
         if command -v zypper >/dev/null; then
             if [[ -n $ffmpeg ]]; then
                 zypper --non-interactive addrepo --refresh --priority 90 \
                     "https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_$ffmpeg/Essentials/" packman
-                try zypper --non-interactive --gpg-auto-import-keys refresh
+                try_long zypper --non-interactive --gpg-auto-import-keys refresh
                 try zypper --non-interactive install --allow-vendor-change --from packman ffmpeg
             fi
             # 106 means that it's installed, but that a source was left out.

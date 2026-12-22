@@ -154,7 +154,7 @@ jobs:
     needs: packages
     runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     container: ${{ matrix.image }}
-    timeout-minutes: 15
+    timeout-minutes: 25 # as a mirror can take ten to be right again
     strategy:
       fail-fast: false
       matrix:
