@@ -159,6 +159,25 @@ export async function logIn(page: Page, server: Server) {
   await expect(page.getByRole('heading', { name: /libraries|library/ })).toBeVisible();
 }
 
+/**
+ * Collects what goes wrong in the page: errors that nothing caught, and what the
+ * content policy refused.
+ *
+ * WebKit also counts a request that's cancelled because the page is left, and
+ * blames "access control checks". The page may ask for something at any moment,
+ * as when there's news of a prepared copy, so that isn't a fault. Nothing real is
+ * missed, as those checks don't apply to requests to the page's own server.
+ */
+export function pageErrors(page: Page, server: Server): string[] {
+  const errors: string[] = [];
+  const { host } = new URL(server.url);
+  page.on('pageerror', ({ message }) => {
+    if (!(message.includes(`/${host}/`) && message.endsWith(' due to access control checks.'))) errors.push(message);
+  });
+  page.on('console', (m) => /Content.Security.Policy/i.test(m.text()) && errors.push(m.text()));
+  return errors;
+}
+
 /** What the one media element is doing. */
 export function playing(page: Page) {
   return page.locator('video').evaluate((v: HTMLVideoElement) => ({ time: v.currentTime, paused: v.paused, width: v.videoWidth }));

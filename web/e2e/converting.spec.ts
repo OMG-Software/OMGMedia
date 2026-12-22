@@ -2,7 +2,7 @@
 
 import type { Page } from '@playwright/test';
 import { checkAccessibility } from './accessibility';
-import { expect, expectPlaying, playing, pressControl, seek, shownTime, test, type Server } from './server';
+import { expect, expectPlaying, pageErrors, playing, pressControl, seek, shownTime, test, type Server } from './server';
 
 test.describe.configure({ timeout: 150_000 });
 
@@ -47,9 +47,7 @@ async function expectAt(page: Page, time: number) {
 
 test('every kind of film plays', async ({ page, server }) => {
   test.setTimeout(400_000);
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => /Content.Security.Policy/i.test(m.text()) && errors.push(m.text()));
+  const errors = pageErrors(page, server);
   const { samples } = await server.prepare(page.request, 'samples');
   const { items } = (await (await page.request.get(`${server.url}/api/v1/libraries/${samples}/items?limit=100`)).json()) as {
     items: { id: number; title: string; duration: number }[];

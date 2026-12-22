@@ -2,7 +2,7 @@
 
 import type { ConsoleMessage, Page } from '@playwright/test';
 import { checkAccessibility } from './accessibility';
-import { expect, playing, pressControl, seek, shownTime, test, type Server } from './server';
+import { expect, pageErrors, playing, pressControl, seek, shownTime, test, type Server } from './server';
 
 test.describe.configure({ timeout: 150_000 });
 
@@ -62,9 +62,7 @@ async function expectLine(page: Page, say: string) {
 const box = (page: Page) => page.getByRole('dialog', { name: 'Subtitles' });
 
 test('text subtitles switch without a break, and are remembered', async ({ page, server }) => {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => /Content.Security.Policy/i.test(m.text()) && errors.push(m.text()));
+  const errors = pageErrors(page, server);
   let asked = 0;
   page.on('request', (r) => r.url().endsWith('/playback') && asked++);
   await server.prepare(page.request, 'videos');

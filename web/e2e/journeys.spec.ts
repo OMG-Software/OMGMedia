@@ -1,10 +1,8 @@
 import { checkAccessibility } from './accessibility';
-import { admin, expect, logIn, playing, seek, test } from './server';
+import { admin, expect, logIn, pageErrors, playing, seek, test } from './server';
 
 test('from first start to watching a film', async ({ page, server }) => {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => /Content.Security.Policy/i.test(m.text()) && errors.push(m.text()));
+  const errors = pageErrors(page, server);
 
   await page.goto(server.url);
   await expect(page.getByRole('heading', { name: 'Set up OMGMedia' })).toBeVisible();
