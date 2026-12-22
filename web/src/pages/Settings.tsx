@@ -21,7 +21,9 @@ export function Settings() {
   useTitle('Settings');
   const me = useQuery(meQuery).data;
   if (!me) return null;
-  if (me.role === 'guest') return <Navigate to="/login" replace />;
+  // Not to the login form: someone who logs out here and goes on as a guest is
+  // still at this address for a moment, and would end up there again.
+  if (me.role === 'guest') return <Navigate to="/" replace />;
   return (
     <div className="narrow">
       <h1>Settings</h1>
