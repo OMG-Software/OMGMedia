@@ -167,12 +167,13 @@ for (const broken of ['0.m4s', '1.m4s']) {
     await server.prepare(page.request, 'videos');
     let damaged = false;
     await page.route(`**/streams/**/${broken}`, async (route) => {
+      if (damaged) return route.continue(); // some browsers skip it, and others ask again
+      damaged = true;
       const response = await route.fetch();
       const body = await response.body();
       // Whole boxes, so that hls.js passes it on, but nonsense for the decoder.
       body.fill(0xff, body.indexOf('mdat') + 4);
       await route.fulfill({ response, body });
-      damaged = true;
     });
     await openFilm(page, server, 'Disc Film');
     await page.getByRole('button', { name: 'Play', exact: true }).click();

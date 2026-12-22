@@ -386,6 +386,7 @@ Notes:
 
 - The browser tests use the real server and the pretend TV in `internal/fakerenderer`. They also cover two browsers controlling one TV, an album that plays on with every browser closed, and TVs that come, go and refuse.
 - Rygel 46, a renderer that isn't ours, was found, played, paused, moved, turned down, muted and stopped in a private network, with its picture and sound thrown away. A short film played to its end and was marked as watched. Its answers are in `internal/renderer/dlna/testdata/rygel/`, and a test replays them.
+- In CI's first run, one Firefox test stayed at the beginning of a converted recording, and passed when tried again. No recording of it was kept. A damaged piece of film caused the same symptom, and that's fixed, but it isn't known to be the same fault.
 - **Not tested:** any TV or speaker, Wi-Fi, a computer with several networks, and real Safari or a real phone as the remote control. Do these before relying on it, and fill in section 6.
 
 Known limits:
@@ -422,9 +423,9 @@ Notes:
 - The player's clock is `offset` plus the time in the media element. The UI and saved progress only see times in the film.
 - If a browser or TV can't play the original after all, it's tried once more, converted.
 
-**Exit check:** every generated sample plays in a browser and on the test TV, with the decision reasons matching what happened. *Passed on 2026-12-22 in Chromium, as an automated test, but there's no test TV.*
+**Exit check:** every generated sample plays in a browser and on the test TV, with the decision reasons matching what happened. *Passed on 2026-12-22 in Chromium, and in CI in Playwright's Firefox and WebKit too, as an automated test, but there's no test TV.*
 
-- All 14 video samples that can be read play in Chromium. The test compares the reasons shown with what the server decided, and with what no browser plays. Other tests check the picture against the time shown after seeking, moving to a pretend TV and back, resuming, changing quality, and an admin stopping it.
+- All 14 video samples that can be read play in each of them. The test compares the reasons shown with what the server decided, and with what no browser plays. Other tests check the picture against the time shown after seeking, moving to a pretend TV and back, resuming, changing quality, and an admin stopping it.
 - ffprobe checks what comes out: codecs, length, sound and picture within 80 ms of each other after seeking, brightness after tone mapping, and which way up it is.
 - Time from a click to a moving picture, on the development machine, in films made for this. Each has five starts:
 
