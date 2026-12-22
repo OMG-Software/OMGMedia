@@ -430,7 +430,8 @@ func (w *world) changing(ctx context.Context) {
 		return
 	}
 	for range 5 {
-		n := rand.IntN(1_000_000)
+		// The server never forgets a song by itself, so they're always the same.
+		n := rand.IntN(400)
 		err = errors.Join(err, writeSong(filepath.Join(folder, fmt.Sprintf("New %06d.mp3", n)), 1_000_000+n, data))
 	}
 	rand.Shuffle(len(entries), func(i, j int) { entries[i], entries[j] = entries[j], entries[i] })
@@ -440,7 +441,7 @@ func (w *world) changing(ctx context.Context) {
 		case len(entries)-i > 200 || i%4 == 0:
 			err = errors.Join(err, os.Remove(name))
 		case i%4 == 1:
-			err = errors.Join(err, os.Rename(name, filepath.Join(folder, fmt.Sprintf("Moved %06d.mp3", rand.IntN(1_000_000)))))
+			err = errors.Join(err, os.Rename(name, filepath.Join(folder, fmt.Sprintf("Moved %06d.mp3", rand.IntN(400)))))
 		}
 	}
 	w.note("changing files", err)
