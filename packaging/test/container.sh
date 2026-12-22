@@ -20,6 +20,7 @@ trap finish EXIT
 
 [[ $(docker run --rm "$image" -version) == "omgmedia $version "* ]]
 [[ $(docker image inspect --format '{{.Config.User}}' "$image") == 1000:1000 ]]
+docker run --rm --entrypoint test "$image" -s /etc/ssl/certs/ca-certificates.crt # for pictures from the internet
 docker image inspect --format 'size: {{.Size}}' "$image"
 
 chmod 755 "$work"

@@ -3,8 +3,9 @@
 FROM docker.io/library/alpine:3.23
 
 # Alpine's ffmpeg has libx264, libass and zimg. The font is for subtitles, as
-# those from films are never used.
-RUN apk upgrade --no-cache && apk add --no-cache ffmpeg font-dejavu tzdata \
+# those from films are never used. The certificates are for pictures from the
+# internet.
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates-bundle ffmpeg font-dejavu tzdata \
     && addgroup -g 1000 omgmedia \
     && adduser -D -H -h /data -s /sbin/nologin -G omgmedia -u 1000 omgmedia \
     && install -d -o omgmedia -g omgmedia -m 0700 /data
