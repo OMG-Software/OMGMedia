@@ -5,7 +5,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { APIError, call, type Item, type Progress } from '../api';
 import { castTo } from '../cast/cast';
 import { CastButton } from '../cast/CastButton';
-import { itemQuery, meQuery, setProgress } from '../data';
+import { itemQuery, meQuery, setProgress, useGuest } from '../data';
 import { clock, count, describeStream, episodeNumber, fileSize, length, subtitleNames, takenOn } from '../format';
 import { AddToPlaylist } from '../manage/AddToPlaylist';
 import { DeleteItems, EditItem, RenameItem, useManageable } from '../manage/items';
@@ -24,6 +24,7 @@ export function ItemPage() {
   // How far its copy has got isn't among the live updates.
   const query = useQuery({ ...itemQuery(id), refetchInterval: (q) => (q.state.data?.prepared?.copy?.making ? 2000 : false) });
   const open = useOpen();
+  const guest = useGuest();
   const mark = useMutation({
     mutationFn: (completed: boolean) => call<Progress>('PUT', `/items/${id}/progress`, { completed }),
     onSuccess: (progress) => setProgress(id, progress),
@@ -60,13 +61,13 @@ export function ItemPage() {
             </button>
           )}
           {item.kind !== 'photo' && <CastButton text="Play on…" kind={item.kind} start={(id) => castTo(id, item, undefined, queue)} />}
-          {item.kind === 'video' && (
+          {item.kind === 'video' && !guest && (
             <button type="button" aria-pressed={watched} disabled={mark.isPending} onClick={() => mark.mutate(!watched)}>
               <Check aria-hidden /> {watched ? 'Watched' : 'Mark as watched'}
             </button>
           )}
           {item.kind === 'audio' && <StarButton path={`/items/${id}`} starred={item.starred ?? false} />}
-          <Managing item={item} />
+          {!guest && <Managing item={item} />}
         </div>
         {mark.error && <p role="alert">{mark.error.message}</p>}
         <h2>File</h2>

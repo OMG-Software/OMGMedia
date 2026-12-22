@@ -21,6 +21,16 @@ export function Home() {
   if (libraries.error && !libraries.data) return <Problem error={libraries.error} retry={() => void libraries.refetch()} />;
   if (!libraries.data) return <p className="loading">Loading…</p>;
   if (libraries.data.length === 0) {
+    if (me?.role === 'guest') {
+      return (
+        <div className="narrow">
+          <h1>Nothing here for guests</h1>
+          <p>
+            <Link to="/login">Log in</Link> to see your libraries.
+          </p>
+        </div>
+      );
+    }
     if (me?.role !== 'admin') {
       return (
         <Message title="Nothing here yet">
@@ -38,7 +48,7 @@ export function Home() {
   }
   return (
     <>
-      <h1>Your libraries</h1>
+      <h1>{me?.role === 'guest' ? 'Libraries' : 'Your libraries'}</h1>
       <ul className="libraries">
         {libraries.data.map((library) => {
           const Icon = icons[library.kind];

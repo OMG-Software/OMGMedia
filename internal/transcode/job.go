@@ -76,6 +76,9 @@ type Job struct {
 	since   time.Time // when it last started to work, or zero while it waits
 }
 
+// ItemID says which item this is a conversion of.
+func (j *Job) ItemID() int64 { return j.source.ItemID }
+
 var errNothing = errors.New("ffmpeg made nothing")
 
 // piece is a part of the result, in a file of its own.

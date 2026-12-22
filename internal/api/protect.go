@@ -23,6 +23,11 @@ func (s *Server) protect(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		if !forApps {
+			// Public libraries need no login, so other websites could otherwise
+			// show them, or find out what's in them.
+			h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		}
 		h.Set("Cache-Control", "no-store") // pictures and films override it
 
 		if !hosts.Allow(r.Host) {

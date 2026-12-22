@@ -5,6 +5,7 @@ import { call, type Folders, type Library, type LibraryKind } from '../api';
 import { refreshMedia } from '../data';
 import { Dialog } from './Dialog';
 import { Field } from './Field';
+import { PublicChoice } from './PublicChoice';
 
 const kinds: [LibraryKind, string][] = [
   ['videos', 'Videos'],
@@ -17,9 +18,10 @@ export function AddLibrary({ onDone }: { onDone?: () => void }) {
   const [root, setRoot] = useState('');
   const [name, setName] = useState('');
   const [visible, setVisible] = useState<boolean>();
+  const [open, setOpen] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const add = useMutation({
-    mutationFn: () => call<Library>('POST', '/libraries', { kind, root: root.trim(), name: name.trim(), dlna_visible: visible }),
+    mutationFn: () => call<Library>('POST', '/libraries', { kind, root: root.trim(), name: name.trim(), dlna_visible: visible, public: open }),
     onSuccess: () => {
       refreshMedia();
       onDone?.();
@@ -67,10 +69,11 @@ export function AddLibrary({ onDone }: { onDone?: () => void }) {
         </label>
         <label>
           <input type="radio" name="visible" checked={visible === false} onChange={() => setVisible(false)} />
-          No, only people who log in here
+          No, only this web page
         </label>
         <small>TVs can't log in, so sharing means anyone on your network can open it.</small>
       </fieldset>
+      <PublicChoice value={open} onChange={setOpen} />
       {add.error && <p role="alert">{add.error.message}</p>}
       <div className="actions">
         <button type="submit" className="primary" disabled={add.isPending}>

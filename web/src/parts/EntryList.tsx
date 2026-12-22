@@ -5,7 +5,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { defaultRangeExtractor, useWindowVirtualizer } from '@tanstack/react-virtual';
 import { GripVertical, ListChecks, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import { pageQuery, pageSize, scansQuery, type Entry } from '../data';
+import { pageQuery, pageSize, scansQuery, useGuest, type Entry } from '../data';
 import { SelectionBar, type Chosen } from '../manage/Selection';
 import { EntryCard, EntryRow, type Selecting } from './Entry';
 import { NotFound, Problem } from './Message';
@@ -36,6 +36,7 @@ interface Props {
 }
 
 export function EntryList({ path, layout, numbered = false, empty, libraryID, changes }: Props) {
+  const guest = useGuest();
   const scans = useQuery(scansQuery).data;
   const scanning = libraryID !== undefined && scans?.[libraryID]?.scanning;
   const first = useQuery({ ...pageQuery(path, 0), refetchInterval: scanning ? 5000 : false });
@@ -66,6 +67,7 @@ export function EntryList({ path, layout, numbered = false, empty, libraryID, ch
       {chosen ? (
         <SelectionBar path={path} total={total} chosen={chosen} setChosen={setChosen} onClose={() => setSelection(undefined)} />
       ) : (
+        !guest &&
         last?.type === 'item' && (
           <div className="list-tools">
             <button type="button" onClick={() => setChosen(new Map())}>

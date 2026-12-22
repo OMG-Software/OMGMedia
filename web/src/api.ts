@@ -3,7 +3,8 @@
 export type MediaKind = 'video' | 'audio' | 'photo';
 export type LibraryKind = 'videos' | 'music' | 'photos';
 export type ContainerKind = 'folder' | 'artist' | 'album' | 'series' | 'season' | 'year' | 'month';
-export type Role = 'admin' | 'viewer';
+/** A guest is someone who hasn't logged in, and only sees public libraries. */
+export type Role = 'admin' | 'viewer' | 'guest';
 
 export interface User {
   id: number;
@@ -19,6 +20,7 @@ export interface Library {
   writable: boolean; // whether admins can change its files
   items: number;
   prepare: Prepare;
+  public: boolean; // whether guests may see it
   // Only admins are sent these.
   root?: string;
   missing?: number;

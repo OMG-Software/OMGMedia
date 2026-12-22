@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
@@ -22,6 +23,7 @@ type libraryJSON struct {
 	Writable    bool              `json:"writable"` // whether its files can be changed
 	Items       int               `json:"items"`
 	Prepare     store.PrepareMode `json:"prepare"` // which films get a copy by themselves
+	Public      bool              `json:"public"`  // whether guests may see it, while guest access is on
 
 	// Only admins are told these.
 	Root       string `json:"root,omitempty"`
@@ -31,7 +33,7 @@ type libraryJSON struct {
 
 func (s *Server) toLibrary(ctx context.Context, l store.Library, admin bool) (libraryJSON, error) {
 	counts, err := s.Store.Counts(ctx, l.ID)
-	out := libraryJSON{ID: l.ID, Name: l.Name, Kind: l.Kind, DLNAVisible: l.DLNAVisible, Writable: l.Writable, Items: counts.Items, Prepare: l.Prepare}
+	out := libraryJSON{ID: l.ID, Name: l.Name, Kind: l.Kind, DLNAVisible: l.DLNAVisible, Writable: l.Writable, Items: counts.Items, Prepare: l.Prepare, Public: l.Public}
 	if admin {
 		out.Root, out.Missing, out.Unreadable = strings.ToValidUTF8(l.Root, "\uFFFD"), &counts.Missing, &counts.Unreadable
 	}
@@ -42,6 +44,9 @@ func (s *Server) libraries(w http.ResponseWriter, r *http.Request, session auth.
 	libs, err := s.Store.Libraries(r.Context())
 	if err != nil {
 		return err
+	}
+	if session.Guest() {
+		libs = slices.DeleteFunc(libs, func(l store.Library) bool { return !l.Public })
 	}
 	out := make([]libraryJSON, len(libs))
 	for i, l := range libs {
@@ -61,6 +66,8 @@ func (s *Server) addLibrary(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 		// Prepare says which films get a copy that common devices can play. Left
 		// out, it's those that had to be converted when someone played them.
 		Prepare store.PrepareMode `json:"prepare"`
+		// Public lets guests see it, while guest access is on.
+		Public bool `json:"public"`
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
@@ -75,6 +82,7 @@ func (s *Server) addLibrary(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 	if err := s.clash(lib.Root); err != nil {
 		return err
 	}
+	lib.Public = in.Public
 	if lib.Prepare = in.Prepare; lib.Prepare != "" {
 		if err := checkPrepare(lib.Prepare); err != nil {
 			return err
@@ -139,6 +147,7 @@ func (s *Server) updateLibrary(w http.ResponseWriter, r *http.Request, _ auth.Se
 		Writable    *bool   `json:"writable"` // lets admins change the files
 
 		Prepare *store.PrepareMode `json:"prepare"`
+		Public  *bool              `json:"public"` // lets guests see it
 	}
 	if err := receive(w, r, &in); err != nil {
 		return err
@@ -169,6 +178,12 @@ func (s *Server) updateLibrary(w http.ResponseWriter, r *http.Request, _ auth.Se
 			return err
 		}
 		s.Copies.LeaveLibrary(lib.ID)
+	}
+	if in.Public != nil && *in.Public != lib.Public {
+		if err := s.Store.SetPublic(r.Context(), lib.ID, *in.Public); err != nil {
+			return err
+		}
+		s.PublishItems() // so that guests see it come or go
 	}
 	if lib, err = s.Store.Library(r.Context(), lib.ID); err != nil {
 		return err
@@ -414,6 +429,13 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, session auth.Ses
 	text := r.URL.Query().Get("q")
 	if len(text) > 200 {
 		return invalid("That's too long to search for.")
+	}
+	if session.Guest() {
+		items, total, err := s.Store.SearchPublic(r.Context(), text, p)
+		if err != nil {
+			return err
+		}
+		return s.sendList(w, r, session, store.Listing{Items: items, Total: total})
 	}
 	items, err := s.Store.Search(r.Context(), text, p)
 	if err != nil {

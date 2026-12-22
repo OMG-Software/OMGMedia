@@ -196,7 +196,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 
 	log.Info("started", "version", version.String(), "web", listener.Addr().String(), "dlna", devices.String(), "data_dir", cfg.DataDir)
 	if setup {
-		log.Info("no accounts yet; create the first one in the web interface", "setup_code", accounts.SetupCode())
+		log.Warn("no accounts yet; create the first one in the web interface soon, as whoever does it first is the admin")
 	}
 	tasks := append(devices.tasks(),
 		lifecycle.Task{Name: "libraries", Run: libraries.Run},

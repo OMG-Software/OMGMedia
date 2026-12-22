@@ -83,7 +83,7 @@ func TestUpgrades(t *testing.T) {
 	defer scratch.Close()
 	home := netip.MustParseAddr("127.0.0.1")
 	accounts := auth.New(scratch)
-	_, err = accounts.Setup(ctx, home, true, "", "Ann", "correct horse battery")
+	_, err = accounts.Setup(ctx, "Ann", "correct horse battery")
 	must(t, err)
 	ann, err := scratch.UserByName(ctx, "Ann")
 	must(t, err)

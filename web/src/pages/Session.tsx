@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
-import { Outlet } from 'react-router';
+import { Navigate, Outlet, useLocation, useNavigate } from 'react-router';
 import { call, type User } from '../api';
 import { forgetUser, meQuery } from '../data';
 import { Field } from '../parts/Field';
@@ -11,20 +11,23 @@ import { useTitle } from '../parts/useTitle';
 
 export function Session() {
   const me = useQuery(meQuery);
+  const { pathname, state } = useLocation(); // guests choose to log in at /login
   if (me.error) return <Problem error={me.error} retry={() => void me.refetch()} />;
   if (me.data === undefined) return null;
-  return me.data ? <Outlet /> : <Welcome />;
+  if (pathname !== '/login') return me.data ? <Outlet /> : <Welcome />;
+  if (!me.data || me.data.role === 'guest') return <Welcome />;
+  return <Navigate to={(state as { from?: string } | null)?.from ?? '/'} replace />;
 }
 
 function Welcome() {
   const setup = useQuery({
     queryKey: ['setup'],
-    queryFn: () => call<{ needed: boolean; code_needed: boolean }>('GET', '/setup'),
+    queryFn: () => call<{ needed: boolean; guests: boolean }>('GET', '/setup'),
     staleTime: 0,
   });
   if (setup.error) return <Problem error={setup.error} retry={() => void setup.refetch()} />;
   if (!setup.data) return null;
-  return setup.data.needed ? <Setup codeNeeded={setup.data.code_needed} /> : <Login />;
+  return setup.data.needed ? <Setup /> : <Login guests={setup.data.guests} />;
 }
 
 function Welcoming({ title, children }: { title: string; children: ReactNode }) {
@@ -38,12 +41,20 @@ function Welcoming({ title, children }: { title: string; children: ReactNode }) 
   );
 }
 
-function Login() {
+function Login({ guests }: { guests: boolean }) {
+  const navigate = useNavigate();
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const login = useMutation({
     mutationFn: () => call<User>('POST', '/login', { name, password }),
     onSuccess: forgetUser,
+  });
+  const visit = useMutation({
+    mutationFn: () => call<User>('POST', '/guest'),
+    onSuccess: async (guest) => {
+      await navigate('/', { replace: true }); // as this page may not be for guests
+      forgetUser(guest);
+    },
   });
   return (
     <Welcoming title="Log in to OMGMedia">
@@ -60,19 +71,24 @@ function Login() {
           Log in
         </button>
       </form>
+      {guests && (
+        <button type="button" onClick={() => visit.mutate()} disabled={visit.isPending}>
+          Look around as a guest
+        </button>
+      )}
+      {visit.error && <p role="alert">{visit.error.message}</p>}
     </Welcoming>
   );
 }
 
-function Setup({ codeNeeded }: { codeNeeded: boolean }) {
+function Setup() {
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
-  const [code, setCode] = useState('');
   const setup = useMutation({
     mutationFn: async () => {
       if (password !== again) throw new Error("The two passwords aren't the same.");
-      return call<User>('POST', '/setup', { name, password, code: code.trim().toUpperCase() });
+      return call<User>('POST', '/setup', { name, password });
     },
     onSuccess: forgetUser,
   });
@@ -85,10 +101,7 @@ function Setup({ codeNeeded }: { codeNeeded: boolean }) {
           setup.mutate();
         }}
       >
-        {codeNeeded && (
-          <Field label="Setup code" hint="This proves the server is yours. Look for setup_code in its log." value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" autoCapitalize="characters" required autoFocus />
-        )}
-        <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" required autoFocus={!codeNeeded} />
+        <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" required autoFocus />
         <Field label="Password" hint="At least 8 characters." type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required />
         <Field label="Password again" type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" required />
         {setup.error && <p role="alert">{setup.error.message}</p>}

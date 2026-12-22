@@ -23,7 +23,7 @@ func owner(who auth.Session, player string) (transcode.Owner, error) {
 	if utf8.RuneCountInString(player) > 64 {
 		return transcode.Owner{}, invalid("The player's name is too long.")
 	}
-	return transcode.Owner{ID: "web:" + strconv.FormatInt(who.User.ID, 10) + ":" + player, Name: who.User.Name, Jobs: 1}, nil
+	return transcode.Owner{ID: "web:" + strconv.FormatInt(who.User.ID, 10) + ":" + player, Name: who.User.Name, Jobs: 1, Guest: who.Guest()}, nil
 }
 
 // trackJSON says what's done to the picture or the sound.

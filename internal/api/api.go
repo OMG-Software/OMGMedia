@@ -108,7 +108,9 @@ func (s *Server) Handler() http.Handler {
 			}
 		})
 	}
-	// Everything below needs a login, and most changes need an admin.
+	// Everything below needs a login, and most changes need an admin. With
+	// guest access on, those for guests don't, but guestMay then has to know
+	// what their IDs are of.
 	route := func(role store.Role, pattern string, h handler) {
 		public(pattern, func(w http.ResponseWriter, r *http.Request) error {
 			session, err := s.allowed(w, r, role)
@@ -128,49 +130,52 @@ func (s *Server) Handler() http.Handler {
 			return h(w, r, session)
 		})
 	}
-	const v1 = "/api/v1"
+	const v1 = apiPath
 
 	public("GET /healthz", s.health)
 	public("GET "+v1+"/setup", s.setupState)
 	public("POST "+v1+"/setup", s.setup)
 	public("POST "+v1+"/login", s.login)
+	public("POST "+v1+"/guest", s.beGuest)
 
 	route(store.Viewer, "POST "+v1+"/logout", s.logout)
-	route(store.Viewer, "GET "+v1+"/me", s.me)
+	route(store.Guest, "GET "+v1+"/me", s.me)
 	route(store.Viewer, "PUT "+v1+"/me/password", s.changePassword)
 	route(store.Viewer, "PUT "+v1+"/me/subtitles", s.setSubtitles)
 	route(store.Viewer, "PUT "+v1+"/me/sound", s.setSound)
 	route(store.Viewer, "GET "+v1+"/me/apps", s.apps)
 	route(store.Viewer, "POST "+v1+"/me/apps", s.addApp)
 	route(store.Viewer, "DELETE "+v1+"/me/apps/{id}", s.removeApp)
+	route(store.Admin, "GET "+v1+"/guests", s.guests)
+	route(store.Admin, "PUT "+v1+"/guests", s.setGuests)
 	route(store.Admin, "GET "+v1+"/users", s.users)
 	route(store.Admin, "POST "+v1+"/users", s.addUser)
 	route(store.Admin, "PATCH "+v1+"/users/{id}", s.updateUser)
 	route(store.Admin, "DELETE "+v1+"/users/{id}", s.deleteUser)
 
-	route(store.Viewer, "GET "+v1+"/libraries", s.libraries)
+	route(store.Guest, "GET "+v1+"/libraries", s.libraries)
 	route(store.Admin, "GET "+v1+"/folders", s.folders)
 	route(store.Admin, "POST "+v1+"/libraries", s.addLibrary)
 	route(store.Admin, "PATCH "+v1+"/libraries/{id}", s.updateLibrary)
 	route(store.Admin, "DELETE "+v1+"/libraries/{id}", s.deleteLibrary)
 	route(store.Admin, "POST "+v1+"/libraries/{id}/scan", s.scanLibrary)
 	route(store.Admin, "GET "+v1+"/libraries/{id}/folders", s.libraryFolders)
-	route(store.Viewer, "GET "+v1+"/libraries/{id}/items", s.libraryItems)
-	route(store.Viewer, "GET "+v1+"/libraries/{id}/containers", s.libraryContainers)
+	route(store.Guest, "GET "+v1+"/libraries/{id}/items", s.libraryItems)
+	route(store.Guest, "GET "+v1+"/libraries/{id}/containers", s.libraryContainers)
 
-	route(store.Viewer, "GET "+v1+"/containers/{id}", s.container)
-	route(store.Viewer, "GET "+v1+"/containers/{id}/children", s.children)
-	route(store.Viewer, "GET "+v1+"/containers/{id}/artwork", s.containerArtwork)
+	route(store.Guest, "GET "+v1+"/containers/{id}", s.container)
+	route(store.Guest, "GET "+v1+"/containers/{id}/children", s.children)
+	route(store.Guest, "GET "+v1+"/containers/{id}/artwork", s.containerArtwork)
 	route(store.Viewer, "PUT "+v1+"/containers/{id}/star", s.starContainer)
-	route(store.Viewer, "GET "+v1+"/search", s.search)
-	route(store.Viewer, "GET "+v1+"/items/{id}", s.item)
-	route(store.Viewer, "GET "+v1+"/items/{id}/artwork", s.itemArtwork)
-	route(store.Viewer, "GET "+v1+"/items/{id}/stream", s.itemStream)
-	route(store.Viewer, "GET "+v1+"/items/{id}/prepared/{copy}", s.itemCopy)
-	route(store.Viewer, "GET "+v1+"/items/{id}/subtitles/{track}", s.subtitles)
-	route(store.Viewer, "POST "+v1+"/items/{id}/playback", s.playback)
+	route(store.Guest, "GET "+v1+"/search", s.search)
+	route(store.Guest, "GET "+v1+"/items/{id}", s.item)
+	route(store.Guest, "GET "+v1+"/items/{id}/artwork", s.itemArtwork)
+	route(store.Guest, "GET "+v1+"/items/{id}/stream", s.itemStream)
+	route(store.Guest, "GET "+v1+"/items/{id}/prepared/{copy}", s.itemCopy)
+	route(store.Guest, "GET "+v1+"/items/{id}/subtitles/{track}", s.subtitles)
+	route(store.Guest, "POST "+v1+"/items/{id}/playback", s.playback)
 	route(store.Viewer, "PUT "+v1+"/items/{id}/progress", s.setProgress)
-	route(store.Viewer, "PUT "+v1+"/items/{id}/playing", s.setPlaying)
+	route(store.Guest, "PUT "+v1+"/items/{id}/playing", s.setPlaying)
 	route(store.Viewer, "PUT "+v1+"/items/{id}/star", s.starItem)
 
 	route(store.Admin, "GET "+v1+"/items/{id}/edits", s.edits)
@@ -207,8 +212,8 @@ func (s *Server) Handler() http.Handler {
 	route(store.Viewer, "POST "+v1+"/playlists/{id}/remove", s.removeFromPlaylist)
 	route(store.Viewer, "POST "+v1+"/playlists/{id}/move", s.moveInPlaylist)
 
-	route(store.Viewer, "GET "+v1+"/streams/{id}/{name}", s.stream)
-	route(store.Viewer, "DELETE "+v1+"/players/{player}", s.closePlayer)
+	route(store.Guest, "GET "+v1+"/streams/{id}/{name}", s.stream)
+	route(store.Guest, "DELETE "+v1+"/players/{player}", s.closePlayer)
 	route(store.Admin, "GET "+v1+"/transcodes", s.transcodes)
 	route(store.Admin, "DELETE "+v1+"/transcodes/{id}", s.stopTranscode)
 
@@ -228,7 +233,7 @@ func (s *Server) Handler() http.Handler {
 	route(store.Viewer, "GET "+v1+"/cast/sessions/{id}", s.cast)
 	route(store.Viewer, "POST "+v1+"/cast/sessions/{id}/commands", s.commandCast)
 
-	route(store.Viewer, "GET "+v1+"/events", s.events)
+	route(store.Guest, "GET "+v1+"/events", s.events)
 
 	public("/api/", func(http.ResponseWriter, *http.Request) error { return store.ErrNotFound })
 	if s.UI != nil {
@@ -314,8 +319,6 @@ func (s *Server) explain(h http.Header, r *http.Request, err error) (status int,
 		status, code, message = http.StatusUnauthorized, "not_logged_in", "Please log in."
 	case errors.Is(err, auth.ErrLogin):
 		status, code, message = http.StatusUnauthorized, "wrong_login", "The name or password is wrong."
-	case errors.Is(err, auth.ErrSetupCode):
-		status, code, message = http.StatusForbidden, "wrong_setup_code", "The setup code is wrong. It's shown in the server's log."
 	case errors.Is(err, store.ErrSetUp):
 		status, code, message = http.StatusConflict, "already_set_up", "The server has already been set up."
 	case errors.Is(err, store.ErrExists):
@@ -468,17 +471,26 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) error {
 // allowed finds who is making a request, and checks that they may.
 func (s *Server) allowed(w http.ResponseWriter, r *http.Request, role store.Role) (auth.Session, error) {
 	session, err := s.session(w, r)
-	if err == nil && role == store.Admin && session.User.Role != store.Admin {
+	switch {
+	case err != nil:
+	case session.Guest():
+		if role != store.Guest {
+			err = auth.ErrNoSession
+		} else {
+			err = s.guestMay(r)
+		}
+	case role == store.Admin && session.User.Role != store.Admin:
 		err = &requestError{http.StatusForbidden, "admin_only", "Only an admin can do that."}
 	}
 	return session, err
 }
 
-// session finds who is making a request.
+// session finds who is making a request. Someone whose login has run out isn't
+// made a guest unasked, as they'd wonder where everything went.
 func (s *Server) session(w http.ResponseWriter, r *http.Request) (auth.Session, error) {
 	cookie, err := r.Cookie(cookieName)
 	if err != nil {
-		return auth.Session{}, auth.ErrNoSession
+		return s.Auth.Guest(r.Context())
 	}
 	session, err := s.Auth.Session(r.Context(), cookie.Value)
 	if err == nil && session.Extended {
@@ -501,17 +513,6 @@ func setCookie(w http.ResponseWriter, r *http.Request, token string, age time.Du
 func clientAddr(r *http.Request) netip.Addr {
 	addr, _ := netip.ParseAddrPort(r.RemoteAddr)
 	return addr.Addr().Unmap()
-}
-
-// local reports whether a request comes from this machine. One that a proxy
-// passed on doesn't count.
-func local(r *http.Request) bool {
-	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Real-Ip", "Via"} {
-		if r.Header.Get(h) != "" {
-			return false
-		}
-	}
-	return clientAddr(r).IsLoopback()
 }
 
 // stopping returns a channel that ends handlers that would last for ever.

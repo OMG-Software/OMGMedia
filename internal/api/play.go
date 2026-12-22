@@ -123,9 +123,11 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 	if what.Kind == media.Video {
 		sound, ok := media.SoundNamed(info, in.Sound)
 		if !ok { // or the file has changed since the page asked
-			language, err := s.Store.SoundChoice(r.Context(), session.User.ID)
-			if err != nil {
-				return err
+			language := "" // guests have no choices to remember
+			if !session.Guest() {
+				if language, err = s.Store.SoundChoice(r.Context(), session.User.ID); err != nil {
+					return err
+				}
 			}
 			sound, ok = media.ChooseSound(info, language)
 		}
@@ -137,9 +139,11 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 	if in.Subtitle != media.NoSubtitles && len(tracks) > 0 {
 		track, ok := media.SubtitleNamed(tracks, in.Subtitle)
 		if !ok { // or its file has gone since the page asked
-			choice, err := s.Store.SubtitleChoice(r.Context(), session.User.ID)
-			if err != nil {
-				return err
+			var choice media.SubtitleChoice
+			if !session.Guest() {
+				if choice, err = s.Store.SubtitleChoice(r.Context(), session.User.ID); err != nil {
+					return err
+				}
 			}
 			track, ok = media.Choose(tracks, prefs.Spoken(), choice)
 		}
@@ -200,7 +204,9 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request, session auth.S
 		if err != nil {
 			return err
 		}
-		s.Copies.Missed(r.Context(), f, what, caps, prefs)
+		if !session.Guest() { // or anyone could keep the server busy, and fill its drive
+			s.Copies.Missed(r.Context(), f, what, caps, prefs)
+		}
 		out.URL = "/api/v1/streams/" + job.ID + "/index.m3u8"
 		out.MIMEType = media.PlaylistType
 		out.Offset = job.Start.Seconds()
@@ -294,6 +300,9 @@ const (
 	eventTimeout = 30 * time.Second // for a browser to accept an event
 )
 
+// itemsChanged is the type of the event that says to look at all items again.
+const itemsChanged = "items"
+
 // events sends news as it happens, as server-sent events. The first is always
 // "state", with everything a browser needs to start, or start again, from.
 func (s *Server) events(w http.ResponseWriter, r *http.Request, session auth.Session) error {
@@ -320,7 +329,23 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, session auth.Ses
 		}
 		return write(fmt.Sprintf("event: %s\ndata: %s\n\n", e.Type, data))
 	}
-	state := map[string]any{"scans": convert(s.Libraries.Status(), toScan), "renderers": s.rendererList(), "casts": s.castList()}
+	scans, renderers, casts := convert(s.Libraries.Status(), toScan), renderersJSON{Renderers: []rendererJSON{}}, []castJSON{}
+	if session.Guest() {
+		mine := []scanJSON{}
+		for _, scan := range scans {
+			public, err := s.Store.PublicLibrary(r.Context(), scan.LibraryID)
+			if err != nil {
+				return err
+			}
+			if public {
+				mine = append(mine, scan)
+			}
+		}
+		scans = mine
+	} else {
+		renderers, casts = s.rendererList(), s.castList()
+	}
+	state := map[string]any{"scans": scans, "renderers": renderers, "casts": casts}
 	if !event(events.Event{Type: "state", Data: state}) {
 		return nil
 	}
@@ -335,12 +360,26 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, session auth.Ses
 		case <-stopping:
 			return nil
 		case e, ok := <-sub.C:
-			if !ok || !event(e) {
+			if !ok {
 				return nil // the browser reconnects by itself
 			}
+			if session.Guest() {
+				if may, err := s.guestNews(r, e); err != nil {
+					return nil
+				} else if !may {
+					continue
+				}
+			}
+			if !event(e) {
+				return nil
+			}
 		case <-beat.C:
-			// Logging out has to end this too.
-			if cookie, err := r.Cookie(cookieName); err != nil {
+			// Logging out has to end this too, and so does the end of guest access.
+			if session.Guest() {
+				if _, err := s.Auth.Guest(r.Context()); err != nil {
+					return nil
+				}
+			} else if cookie, err := r.Cookie(cookieName); err != nil {
 				return nil
 			} else if _, err := s.Auth.Session(r.Context(), cookie.Value); err != nil {
 				return nil

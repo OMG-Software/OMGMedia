@@ -209,13 +209,11 @@ If you had settings in `~/.config/omgmedia/config.toml`, put them in `/etc/omgme
 
 Starting it tells the devices on your network that it's there. They only see libraries that you choose to share.
 
-1. On the same computer, open **<http://localhost:8080>**.
-2. Choose a name and a password. This first account is an admin.
+1. On the same computer, open **<http://localhost:8080>**. From another one, open `http://` followed by [the server's address](#use-it-on-your-devices) and `:8080`.
+2. Choose a name and a password. This first account is an admin, and **whoever gets there first makes it**. So do this right after you start the server, and before you put a proxy in front of it.
 3. Choose **Add your first library**. Say whether it holds videos, music or photos, pick the folder, and decide whether TVs may see it.
 
 Things appear while the folder is being read. You can add more libraries under **Settings**, and accounts for other people under **Settings → People**.
-
-To set it up from another computer, open `http://` followed by [the server's address](#use-it-on-your-devices) and `:8080`. You then also need the `setup_code` that the server writes to its log. That stops somebody else on your network from getting there first. If you put a proxy in front of the server, make the first account before you do.
 
 If it can't open the folder, [let it read your media](#let-it-read-your-media).
 
@@ -320,6 +318,17 @@ Make a password for each app. If you lose a phone, remove its password on the sa
 
 With an address that starts with `http`, the app password isn't encrypted on its way, so only use apps on a network that you trust.
 
+### Let people in without a login
+
+Visitors can look around and play things without an account. An admin turns this on in two steps, both under **Settings**:
+
+1. **Edit** each library that they may see, and tick **Make this library public**.
+2. Under **Guests**, tick **Enable guest access**.
+
+Anyone who can open the web page then sees the public libraries, and only those. Guests can't change anything, send things to a TV, or see playlists and what others are playing. The server doesn't remember where they stopped. Everything else still needs a login, which is at the top of the page.
+
+This is apart from sharing a library with TVs, which never log in. A library can be either, both or neither.
+
 ### Manage your media
 
 Titles, tags and pictures can be edited at once, and your files aren't touched by that.
@@ -348,6 +357,7 @@ A copy is in 1080p at most, with sound in stereo, unless the film's own sound su
 
 ## Privacy and safety
 
+- **Guest access is off at first.** With it, everyone who can open the web page sees your public libraries. If people can reach that page from outside your home, so can guests.
 - **Everyone on your network can open what you share with devices**, because TVs can't log in. Keep a library private if that's not what you want. It then only shows to people who log in.
 - **The web page uses plain HTTP** unless you give it a certificate, so passwords could be read by others on the network. Set `web.tls_cert` and `web.tls_key` to use HTTPS.
 - **Libraries are read-only** until an admin says otherwise.
@@ -414,7 +424,6 @@ omgmedia -help
 | The TV finds the server but can't open it | Open TCP 8200 |
 | A TV, Chromecast or FCast receiver isn't under **Play on…** | Turn it on and wait two minutes. Is UDP 8200 open for a TV, or UDP 5353 for the others? |
 | It runs in a container or virtual machine, and no devices are found | Use the host's network, or a bridged one. Devices are found with multicast, which others don't pass on. [More about containers](docs/container.md#why-it-needs-the-hosts-network) |
-| The setup code isn't in the log any more | Restart the server, and it writes a new one |
 | `dlna.listen: address already in use` | Another media server is running. Stop it, or choose another port with `-dlna-listen :8201` |
 | "permission denied" for a folder, and "the server runs as the user omgmedia" | [Let it read your media](#let-it-read-your-media) |
 | "ffprobe is needed to read media" | Install ffmpeg, as described above. On Windows, then open a new window |

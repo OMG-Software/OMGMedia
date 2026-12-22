@@ -34,7 +34,7 @@ go run ./cmd/omgmedia -data-dir .dev library add -kind videos -dlna no testdata/
 
 Starting it also announces it to every device on the network. To keep an experiment to this machine, add `-dlna-listen 127.0.0.1:8200`, or `-dlna-enabled false`. Both keep the search for Chromecasts and FCast receivers (mDNS) off the network too. Tests must always do one of these. To try discovery between machines, use a private network: `unshare -rn` and a `veth` pair.
 
-The web UI and API are on `:8080`. A plain `go run` or `go build` includes the web UI only if `make web` has been run. Creating the first account from another machine needs the `setup_code` in the log.
+The web UI and API are on `:8080`. A plain `go run` or `go build` includes the web UI only if `make web` has been run.
 
 `make check` needs Node, a C compiler for the race detector, and ffmpeg for the sample test, which is skipped without it except in CI.
 
@@ -53,7 +53,8 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 ## Architecture rules
 
 - **Two listeners.** Web (`:8080`) needs a login. DLNA (`:8200`) is plain HTTP, LAN only, with no login. Never put admin routes, API routes or permissive CORS on the DLNA listener. The one exception to the last is what's at `/cast/<token>/` once the token has been found valid, through `openToPages`, as Chromecasts and some FCast receivers play things in a web page.
-- **Every API route needs a login** unless `api.Handler` lists it as public. Changes need the admin role, apart from a user's own password, progress, choice of sound and subtitles, and playlists. Add new routes to `TestWhoMayDoWhat`.
+- **Every API route needs a login** unless `api.Handler` lists it as public, or as one for guests (below). Changes need the admin role, apart from a user's own password, progress, choice of sound and subtitles, and playlists. Add new routes to `TestWhoMayDoWhat`.
+- **Guests only see public libraries,** and only while guest access is on. A route is closed to them unless it's registered with `store.Guest`, and `guestMay` in `internal/api` then checks what each ID is of. A route that lists or finds things has to leave out what isn't public by itself, and so does news (`guestNews`). Guests change nothing, have no user ID (it's 0), and get a case in `TestWhoMayDoWhat` and `TestGuests`.
 - **Music apps only get in with app passwords,** and those only work at `/rest/` (`internal/subsonic`), on the web listener. A user's own password must never work there, nor an app password anywhere else. Add nothing to `/rest/` that isn't about music, and give nobody admin rights there.
 - **Never change what an ID at `/rest/` means.** Apps keep them. `ids.go` in `internal/subsonic` lists them.
 - **Sending a song isn't playing it.** Only `scrobble` counts.

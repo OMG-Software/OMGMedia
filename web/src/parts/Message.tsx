@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link, useRouteError } from 'react-router';
+import { useGuest } from '../data';
 
 /** What to show in place of something that isn't there. */
 export function Message({ title, children }: { title: string; children?: ReactNode }) {
@@ -26,11 +27,12 @@ export function Problem({ error, retry }: { error: Error; retry?: () => void }) 
 }
 
 export function NotFound() {
+  const guest = useGuest();
   return (
     <Message title="There's nothing here">
-      <p>It may have been moved or removed.</p>
+      <p>It may have been moved or removed{guest && ', or only be there for people who log in'}.</p>
       <p>
-        <Link to="/">Go to your libraries</Link>
+        <Link to="/">Go to {guest ? 'the' : 'your'} libraries</Link>
       </p>
     </Message>
   );

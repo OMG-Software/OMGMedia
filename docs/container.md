@@ -40,7 +40,7 @@ volumes:
   omgmedia:
 ```
 
-Then open <http://localhost:8080> on that computer, and go on with [the first account](../README.md#set-up-the-first-account). In the web page, your films are in `/media/films`. From another computer you also need the `setup_code`, which `docker logs omgmedia` shows.
+Then open <http://localhost:8080> on that computer, and go on with [the first account](../README.md#set-up-the-first-account). In the web page, your films are in `/media/films`.
 
 [Open the firewall](../README.md#let-other-devices-reach-it) yourself, as no package does it for you.
 

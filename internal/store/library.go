@@ -28,6 +28,7 @@ type Library struct {
 	DLNAVisible bool
 	Marker      string // the file that shows that it's the right folder; see the manage package
 	Prepare     PrepareMode
+	Public      bool // whether guests may see it, while guest access is on
 }
 
 // AddLibrary saves a new library and returns it with its ID. Unless it says
@@ -38,9 +39,9 @@ func (s *Store) AddLibrary(ctx context.Context, l Library) (Library, error) {
 	}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx,
-			`INSERT INTO libraries (name, kind, root, writable, dlna_visible, marker, prepare) VALUES (?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO libraries (name, kind, root, writable, dlna_visible, marker, prepare, public) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT DO NOTHING RETURNING id`,
-			l.Name, l.Kind, l.Root, l.Writable, l.DLNAVisible, l.Marker, l.Prepare).Scan(&l.ID)
+			l.Name, l.Kind, l.Root, l.Writable, l.DLNAVisible, l.Marker, l.Prepare, l.Public).Scan(&l.ID)
 		if err != nil {
 			return err
 		}
@@ -57,10 +58,10 @@ func (s *Store) Libraries(ctx context.Context) ([]Library, error) {
 	return query(ctx, s.db, scanLibrary, `SELECT `+libraryColumns+` FROM libraries ORDER BY id`)
 }
 
-const libraryColumns = `id, name, kind, root, writable, dlna_visible, marker, prepare`
+const libraryColumns = `id, name, kind, root, writable, dlna_visible, marker, prepare, public`
 
 func scanLibrary(rows *sql.Rows, l *Library) error {
-	return rows.Scan(&l.ID, &l.Name, &l.Kind, &l.Root, &l.Writable, &l.DLNAVisible, &l.Marker, &l.Prepare)
+	return rows.Scan(&l.ID, &l.Name, &l.Kind, &l.Root, &l.Writable, &l.DLNAVisible, &l.Marker, &l.Prepare, &l.Public)
 }
 
 // Library returns one library.

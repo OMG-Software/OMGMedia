@@ -167,28 +167,19 @@ func (f *fixture) viewer(admin *client) *client {
 func TestSetup(t *testing.T) {
 	f := newFixture(t)
 	c := f.client()
-	var state struct {
-		Needed     bool
-		CodeNeeded bool `json:"code_needed"`
-	}
+	var state struct{ Needed, Guests bool }
 	c.want(200, "GET", "/api/v1/setup", "", &state)
-	if !state.Needed || !state.CodeNeeded {
+	if !state.Needed || state.Guests {
 		t.Errorf("got %+v", state)
 	}
-	account := `{"name":"jo","password":"password1","code":%q}`
-	c.want(403, "POST", "/api/v1/setup", fmt.Sprintf(account, ""), nil)
-	// A proxy on this machine doesn't make its visitors local.
-	proxied := f.client()
-	proxied.from = thisMachine
-	if w := proxied.do("POST", "/api/v1/setup", fmt.Sprintf(account, ""), "X-Forwarded-For", "203.0.113.9"); w.Code != 403 {
-		t.Errorf("through a proxy: %d", w.Code)
-	}
-	c.want(201, "POST", "/api/v1/setup", fmt.Sprintf(account, f.server.Auth.SetupCode()), nil)
+	// From any machine, and without a code.
+	const account = `{"name":"jo","password":"password1"}`
+	c.want(201, "POST", "/api/v1/setup", account, nil)
 	if c.cookie == nil || !c.cookie.HttpOnly || c.cookie.SameSite != http.SameSiteLaxMode {
 		t.Errorf("cookie is %+v", c.cookie)
 	}
 	c.want(200, "GET", "/api/v1/me", "", nil)
-	c.want(409, "POST", "/api/v1/setup", fmt.Sprintf(account, f.server.Auth.SetupCode()), nil)
+	c.want(409, "POST", "/api/v1/setup", account, nil)
 
 	old := *c.cookie
 	c.want(204, "POST", "/api/v1/logout", "", nil)
@@ -202,7 +193,7 @@ func TestWhoMayDoWhat(t *testing.T) {
 	viewer := f.viewer(admin)
 	nobody := f.client()
 	forAdmins := []string{
-		"GET /users", "GET /folders", "POST /users", "PATCH /users/1", "DELETE /users/1", "POST /libraries",
+		"GET /guests", "PUT /guests", "GET /users", "GET /folders", "POST /users", "PATCH /users/1", "DELETE /users/1", "POST /libraries",
 		"GET /transcodes", "DELETE /transcodes/x", "GET /devices", "PATCH /devices/x", "DELETE /devices/x", "POST /devices/x/recording",
 		"GET /profiles", "POST /profiles/reload", "POST /recording/stop", "GET /recording/bundle", "DELETE /recording",
 		"PATCH /libraries/1", "DELETE /libraries/1", "POST /libraries/1/scan",
@@ -226,6 +217,31 @@ func TestWhoMayDoWhat(t *testing.T) {
 			t.Errorf("%s without a login: %d", route, w.Code)
 		}
 	}
+	// Guest access only opens some of them, and never to a private library.
+	admin.want(200, "PUT", "/api/v1/guests", `{"enabled":true}`, nil)
+	forGuests := map[string]int{
+		"GET /me": 200, "GET /libraries": 200, "GET /search": 200, "GET /events": 0, // which doesn't end
+		"DELETE /players/x":      204,
+		"GET /libraries/1/items": 404, "GET /libraries/1/containers": 404, "GET /containers/1": 404, "GET /containers/1/children": 404,
+		"GET /containers/1/artwork": 404, "GET /items/1": 404, "GET /items/1/artwork": 404, "GET /items/1/stream": 404, "HEAD /items/1/stream": 404,
+		"GET /items/1/prepared/1": 404, "HEAD /items/1/prepared/1": 404, "GET /items/1/subtitles/e1": 404, "POST /items/1/playback": 404,
+		"PUT /items/1/playing": 404, "GET /streams/x/index.m3u8": 404, "GET /streams/x/0.m4s": 404,
+	}
+	for _, route := range append(slices.Clone(forAdmins), forAll...) {
+		want, open := forGuests[route]
+		if !open {
+			want = 401
+		}
+		if want == 0 {
+			continue
+		}
+		method, path, _ := strings.Cut(route, " ")
+		if w := nobody.do(method, "/api/v1"+path, ""); w.Code != want {
+			t.Errorf("%s as a guest: %d, want %d", route, w.Code, want)
+		}
+	}
+	admin.want(200, "PUT", "/api/v1/guests", `{"enabled":false}`, nil)
+	nobody.want(401, "GET", "/api/v1/me", "", nil)
 	for _, route := range forAdmins {
 		method, path, _ := strings.Cut(route, " ")
 		if w := viewer.do(method, "/api/v1"+path, ""); w.Code != 403 {

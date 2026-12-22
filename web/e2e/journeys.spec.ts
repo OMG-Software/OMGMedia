@@ -26,7 +26,7 @@ test('from first start to watching a film', async ({ page, server }) => {
   await checkAccessibility(page);
   await picker.getByRole('button', { name: 'Use this folder' }).click();
   await expect(page.getByLabel('Folder on the server')).toHaveValue(server.media.videos);
-  await page.getByLabel('No, only people who log in here').check();
+  await page.getByLabel('No, only this web page').check();
   await page.getByRole('button', { name: 'Add library' }).click();
 
   // The count arrives when the scan ends, without reloading.

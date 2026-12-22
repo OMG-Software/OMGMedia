@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -28,8 +27,6 @@ var (
 	ErrLogin = errors.New("wrong name or password")
 	// ErrNoSession means the token isn't valid, or no longer is.
 	ErrNoSession = errors.New("not logged in")
-	// ErrSetupCode means the setup code is wrong or missing.
-	ErrSetupCode = errors.New("wrong setup code")
 )
 
 // WaitError means there have been too many wrong passwords.
@@ -39,20 +36,15 @@ func (e WaitError) Error() string { return fmt.Sprintf("too many attempts; wait 
 
 // Service manages accounts.
 type Service struct {
-	store     *store.Store
-	limit     limiter
-	setupCode string
-	decoy     string // hash checked when there's no such user
+	store *store.Store
+	limit limiter
+	decoy string // hash checked when there's no such user
 }
 
 // New returns a Service.
 func New(s *store.Store) *Service {
-	return &Service{store: s, setupCode: rand.Text()[:8], decoy: hashPassword(rand.Text())}
+	return &Service{store: s, decoy: hashPassword(rand.Text())}
 }
-
-// SetupCode returns a code that proves someone can see the server's log. It
-// stops anyone else on the network from claiming a new server first.
-func (s *Service) SetupCode() string { return s.setupCode }
 
 // NeedsSetup reports whether there are no accounts yet.
 func (s *Service) NeedsSetup(ctx context.Context) (bool, error) {
@@ -60,22 +52,12 @@ func (s *Service) NeedsSetup(ctx context.Context) (bool, error) {
 	return !has, err
 }
 
-// Setup creates the first account, an admin. trusted means the request came
-// from this machine, so it needs no code.
-func (s *Service) Setup(ctx context.Context, from netip.Addr, trusted bool, code, name, password string) (store.User, error) {
+// Setup creates the first account, an admin. Whoever gets here first may do it.
+func (s *Service) Setup(ctx context.Context, name, password string) (store.User, error) {
 	if needed, err := s.NeedsSetup(ctx); err != nil {
 		return store.User{}, err
 	} else if !needed {
 		return store.User{}, store.ErrSetUp
-	}
-	if !trusted {
-		if wait := s.limit.try(from); wait > 0 {
-			return store.User{}, WaitError{wait}
-		}
-		if subtle.ConstantTimeCompare([]byte(code), []byte(s.setupCode)) != 1 {
-			return store.User{}, ErrSetupCode
-		}
-		s.limit.refund(from)
 	}
 	return s.add(ctx, name, password, store.Admin, true)
 }
@@ -168,7 +150,24 @@ type Session struct {
 	// Extended means the browser's copy should be given a new expiry.
 	Extended bool
 
-	hash []byte
+	hash []byte // nil for a guest
+}
+
+// Guest reports whether it's someone who hasn't logged in. They only get to
+// see public libraries.
+func (s Session) Guest() bool { return s.User.Role == store.Guest }
+
+// Guest returns a session for someone without a login, or ErrNoSession if
+// guest access is off.
+func (s *Service) Guest(ctx context.Context) (Session, error) {
+	on, err := s.store.GuestAccess(ctx)
+	if err == nil && !on {
+		err = ErrNoSession
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	return Session{User: store.User{Name: "a guest", Role: store.Guest}}, nil
 }
 
 // Login checks a password and returns a token for a new session.

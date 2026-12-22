@@ -122,6 +122,9 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D87 | Backups | `omgmedia backup FILE` makes one `.tar.gz` while the server runs, with a copy of the database made by SQLite (`VACUUM INTO`), the key for app passwords, own profiles and the settings. `restore` only works where there's no data, logs everyone out, and leaves the settings to people | Copying the files of a database in use can give a broken one. A web login in an old backup may be one that somebody ended for a reason. Another computer needs other settings | Settled |
 | D88 | The container image | Alpine with its own ffmpeg, as user 1000, with the data in `/data`, and no drivers for graphics cards. It has the program from the tgz, and what's published is the very image that was tested. Tags are `latest` and the version with its build | Alpine's ffmpeg can make H.264, and is much smaller than Debian's. User 1000 is the first person on most computers, whose media it is. Drivers would make it several times as large, and couldn't be tested | When someone asks for a graphics card |
 | D89 | What the service may do | No capabilities, no new namespaces, a limited set of system calls, and no view of other processes. Not `PrivateDevices`, `ProtectClock` or `MemoryDenyWriteExecute`, and home folders stay readable | The first three would take away the graphics card, or could. Media is often in home folders, where the rights of the user `omgmedia` decide | Settled |
+| D90 | The first account | Whoever opens the web page first makes it, from any machine. There's no code from the log any more | The owner's choice, on 2026-12-22. Until it's made, someone else on the network could get there first, so the README says to do it right away, and the log warns | Settled |
+| D91 | Guest access | A setting for admins, off at first. With it, anyone who can open the web page sees and plays what's in public libraries. Each library has its own tick box for that, also off at first, and apart from sharing with devices | Asked for by the owner on 2026-12-22. TVs and visitors are different people, so one tick box for both would open libraries by surprise | Settled |
+| D92 | What guests may do | Browse, search and play. Not change anything, cast, see playlists, or hear what others play. Their conversions leave room for users, and don't lead to prepared copies | Anyone could be one, so nothing that they do may last, or get in the way of others | Settled |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -394,7 +397,7 @@ Known limits: identical copies that are all moved at once become new items, and 
 
 Notes:
 
-- First-run setup needs a code from the server's log, unless the request comes from the same machine. Otherwise anyone on the network could claim a new server.
+- First-run setup needed a code from the server's log at first, unless the request came from the same machine. The owner had that taken out (D90).
 - `omgmedia library add` talks to the database, not to a running server, which only notices such a library when it restarts. The API has no such limit.
 - Paging uses offsets. With 50,000 items a page took at most 0.2 s and about 90 KB, wherever it was in the list.
 
@@ -963,7 +966,8 @@ What's accepted, and why:
 - **`castv2.Dial` doesn't check certificates.** Chromecasts make their own, and nothing says which is right. Someone on the network can pretend to be one, and gets the address of the film that's sent there, for as long as that's valid.
 - **`fcast.Dial` turns off Go's own check too,** but compares the receiver's key with the one that it announced. That keeps out people who listen, but not someone who announces a receiver.
 - **MD5 in `internal/auth/apps.go`.** Subsonic's logins need it: `md5(password + s)`. It isn't how anything is stored, and such passwords are made by us, with 100 random bits, and only open the music.
-- **A proxy that doesn't say that it is one** makes everyone look like the computer itself, so that the first account needs no code. The README says to make it first.
+- **Anyone on the network can make the first account,** if they're quicker than the owner (D90). The README says to make it right after starting the server.
+- **Guests can keep the server busy** with films, as anyone on the network can through the DLNA listener. The limits for each address hold for them, and their conversions leave room for users.
 - **A film that's already being sent** to a user who's then deleted goes on until their browser asks for more.
 - **One viewer can take every place for converting.** An admin sees who it is, and can stop it.
 - **Someone who takes many addresses on the network** can still use up the connections. The limits are for each address, and a home's devices can't be told from such made-up ones.

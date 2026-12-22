@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Smartphone, Trash2, Tv } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, Navigate } from 'react-router';
 import { call, type Library, type Role, type Scan, type User } from '../api';
 import { forgetUser, librariesQuery, meQuery, refreshMedia, scansQuery } from '../data';
 import { ago, count } from '../format';
@@ -11,19 +11,23 @@ import { Field } from '../parts/Field';
 import { Confirm, FormDialog } from '../parts/FormDialog';
 import { Problem } from '../parts/Message';
 import { PrepareChoice } from '../parts/PrepareChoice';
+import { PublicChoice } from '../parts/PublicChoice';
 import { useTitle } from '../parts/useTitle';
 import { Converting } from './Converting';
 import { CopiesSummary } from './Copies';
+import { Guests } from './Guests';
 
 export function Settings() {
   useTitle('Settings');
   const me = useQuery(meQuery).data;
   if (!me) return null;
+  if (me.role === 'guest') return <Navigate to="/login" replace />;
   return (
     <div className="narrow">
       <h1>Settings</h1>
       {me.role === 'admin' && <Libraries />}
       {me.role === 'admin' && <People me={me} />}
+      {me.role === 'admin' && <Guests />}
       {me.role === 'admin' && <Converting />}
       {me.role === 'admin' && <CopiesSummary />}
       {me.role === 'admin' && <DevicesLink />}
@@ -129,6 +133,7 @@ function state(library: Library, scan: Scan | undefined): string {
   if (library.missing) facts.push(`${library.missing.toLocaleString()} missing`);
   if (library.unreadable) facts.push(`${library.unreadable.toLocaleString()} unreadable`);
   facts.push(library.dlna_visible ? 'shared with devices' : 'not shared with devices');
+  if (library.public) facts.push('public');
   facts.push(library.writable ? 'admins can change its files' : 'read-only');
   if (library.kind !== 'music') facts.push({ off: 'makes no copies of films', played: 'copies films that had to be converted', all: 'copies every film that needs it' }[library.prepare]);
   if (scan?.scanning) facts.push('scanning…');
@@ -143,11 +148,12 @@ function EditLibrary({ library, onClose }: { library: Library; onClose: () => vo
   const [visible, setVisible] = useState(library.dlna_visible);
   const [writable, setWritable] = useState(library.writable);
   const [prepare, setPrepare] = useState(library.prepare);
+  const [open, setOpen] = useState(library.public);
   return (
     <FormDialog
       title={`Edit ${library.name}`}
       action="Save"
-      run={() => call('PATCH', `/libraries/${library.id}`, { name, dlna_visible: visible, ...(writable !== library.writable && { writable }), ...(prepare !== library.prepare && { prepare }) })}
+      run={() => call('PATCH', `/libraries/${library.id}`, { name, dlna_visible: visible, ...(writable !== library.writable && { writable }), ...(prepare !== library.prepare && { prepare }), ...(open !== library.public && { public: open }) })}
       onDone={refreshMedia}
       onClose={onClose}
     >
@@ -156,6 +162,7 @@ function EditLibrary({ library, onClose }: { library: Library; onClose: () => vo
         <input type="checkbox" checked={visible} onChange={(e) => setVisible(e.target.checked)} />
         Share with every device on the network
       </label>
+      <PublicChoice value={open} onChange={setOpen} />
       <label className="check">
         <input type="checkbox" checked={writable} onChange={(e) => setWritable(e.target.checked)} aria-describedby="writable-hint" />
         Let admins change the files

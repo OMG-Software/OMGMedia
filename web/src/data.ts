@@ -1,6 +1,6 @@
 // What the page knows about the server, kept in one cache.
 
-import { MutationCache, QueryCache, QueryClient, queryOptions } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient, queryOptions, useQuery } from '@tanstack/react-query';
 import {
   APIError,
   call,
@@ -56,6 +56,16 @@ export const meQuery = queryOptions({
     }
   },
   staleTime: Infinity,
+});
+
+/** Whether whoever is here hasn't logged in, and only gets to see public libraries. */
+export const isGuest = () => client.getQueryData(meQuery.queryKey)?.role === 'guest';
+export const useGuest = () => useQuery(meQuery).data?.role === 'guest';
+
+export const guestsQuery = queryOptions({
+  queryKey: ['guests'],
+  queryFn: ({ signal }) => call<{ enabled: boolean }>('GET', '/guests', undefined, { signal }),
+  staleTime: 0,
 });
 
 export const librariesQuery = queryOptions({

@@ -3,7 +3,7 @@ import { ChevronRight, ListPlus, Play } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { APIError } from '../api';
-import { containerQuery, librariesQuery, pageQuery } from '../data';
+import { containerQuery, librariesQuery, pageQuery, useGuest } from '../data';
 import { count } from '../format';
 import { AddToPlaylist } from '../manage/AddToPlaylist';
 import { PlayList } from '../manage/PlayList';
@@ -21,6 +21,7 @@ export function ContainerPage() {
   const path = `/containers/${id}/children`;
   const first = useQuery(pageQuery(path, 0)).data;
   const open = useOpen();
+  const guest = useGuest();
   const [adding, setAdding] = useState(false);
   useTitle(container.data?.title);
   if (container.error && !container.data) {
@@ -63,9 +64,11 @@ export function ContainerPage() {
               </button>
             )}
             {library && library.kind !== 'photos' && <PlayList path={path} inOrder={false} />}
-            <button type="button" onClick={() => setAdding(true)}>
-              <ListPlus aria-hidden /> Add to playlist
-            </button>
+            {!guest && (
+              <button type="button" onClick={() => setAdding(true)}>
+                <ListPlus aria-hidden /> Add to playlist
+              </button>
+            )}
             {library?.kind === 'music' && kind !== 'folder' && <StarButton path={`/containers/${id}`} starred={container.data.starred} />}
           </div>
         </div>

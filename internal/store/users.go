@@ -16,6 +16,8 @@ type Role string
 const (
 	Admin  Role = "admin"
 	Viewer Role = "viewer"
+	// Guest is someone without a login. No account can have this role.
+	Guest Role = "guest"
 )
 
 // User is a web interface account.

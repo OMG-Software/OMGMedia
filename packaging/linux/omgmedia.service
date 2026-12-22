@@ -1,7 +1,7 @@
 # Runs OMGMedia as the user omgmedia, which the package made. To start it, now
 # and with the computer:
 #   sudo systemctl enable --now omgmedia
-# To see its log, with the setup code:
+# To see its log:
 #   sudo journalctl -u omgmedia
 # Its settings are in /etc/omgmedia/config.toml.
 [Unit]

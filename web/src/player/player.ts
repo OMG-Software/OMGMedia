@@ -2,7 +2,7 @@
 // on the screen.
 
 import { APIError, call, qualities, rememberSound, rememberSubtitles, type Decision, type Item, type Progress, type Quality } from '../api';
-import { setProgress } from '../data';
+import { isGuest, setProgress } from '../data';
 import { subtitle } from '../format';
 import { capabilities } from './capabilities';
 import { playHLS, type HLS } from './hls';
@@ -345,7 +345,7 @@ export class Player {
     this.track = track?.id ?? 'off';
     this.draw = draw;
     if (before) this.lastTrack = before.id;
-    rememberSubtitles(track).catch(() => undefined); // it's only for next time
+    if (!isGuest()) rememberSubtitles(track).catch(() => undefined); // it's only for next time
     const drawn = draw || track?.method === 'draw';
     // The server's own answer follows if it has to do something.
     const subtitle = track ? { id: track.id, method: drawn ? 'draw' : track.method, ...(track.reason && { reason: track.reason }) } as const : null;
@@ -360,7 +360,7 @@ export class Player {
     const track = decision?.sounds.find((s) => s.id === id);
     if (!item || !decision || !track || id === decision.sound?.id) return;
     this.sound = id;
-    rememberSound(track).catch(() => undefined); // it's only for next time
+    if (!isGuest()) rememberSound(track).catch(() => undefined); // it's only for next time
     this.set({ decision: { ...decision, sound: { id } } }); // and the server's own answer follows
     this.go(this.started ? this.position() : this.startAt + this.offset);
   }
@@ -489,7 +489,7 @@ export class Player {
   private save() {
     const { item } = this.state;
     const position = this.position();
-    if (!item || !this.started || !resumes(item) || position === this.saved) return;
+    if (isGuest() || !item || !this.started || !resumes(item) || position === this.saved) return;
     this.saved = position;
     call<Progress>('PUT', `/items/${item.id}/progress`, { position }, { keepalive: true }).then(
       (progress) => setProgress(item.id, progress),

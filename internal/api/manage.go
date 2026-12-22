@@ -31,7 +31,7 @@ const (
 // PublishItems tells browsers that items have changed. It's meant for
 // manage.Manager's Changed.
 func (s *Server) PublishItems() {
-	s.Events.Publish(events.Event{Type: "items", Data: struct{}{}})
+	s.Events.Publish(events.Event{Type: itemsChanged, Data: struct{}{}})
 }
 
 type valueJSON struct {

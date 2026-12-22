@@ -20,16 +20,20 @@ func (s *Server) setupState(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return send(w, http.StatusOK, map[string]bool{"needed": needed, "code_needed": needed && !local(r)})
+	guests, err := s.Store.GuestAccess(r.Context())
+	if err != nil {
+		return err
+	}
+	return send(w, http.StatusOK, map[string]bool{"needed": needed, "guests": guests})
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) error {
-	var in struct{ Code, Name, Password string }
+	var in struct{ Name, Password string }
 	r.Body = http.MaxBytesReader(w, r.Body, maxLogin)
 	if err := receive(w, r, &in); err != nil {
 		return err
 	}
-	u, err := s.Auth.Setup(r.Context(), clientAddr(r), local(r), in.Code, in.Name, in.Password)
+	u, err := s.Auth.Setup(r.Context(), in.Name, in.Password)
 	if err != nil {
 		return err
 	}

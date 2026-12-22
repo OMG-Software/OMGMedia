@@ -44,17 +44,14 @@ func TestPasswordHash(t *testing.T) {
 
 func TestSetup(t *testing.T) {
 	s, _ := newService(t)
-	if _, err := s.Setup(t.Context(), home, false, "nope", "jo", "password1"); !errors.Is(err, ErrSetupCode) {
-		t.Errorf("wrong code: %v", err)
-	}
-	if _, err := s.Setup(t.Context(), home, false, s.SetupCode(), "jo", "short"); err == nil {
+	if _, err := s.Setup(t.Context(), "jo", "short"); err == nil {
 		t.Error("a short password was accepted")
 	}
-	u, err := s.Setup(t.Context(), home, false, s.SetupCode(), "jo", "password1")
+	u, err := s.Setup(t.Context(), "jo", "password1")
 	if err != nil || u.Role != store.Admin {
 		t.Errorf("got %+v, %v", u, err)
 	}
-	if _, err := s.Setup(t.Context(), home, true, "", "eve", "password1"); !errors.Is(err, store.ErrSetUp) {
+	if _, err := s.Setup(t.Context(), "eve", "password1"); !errors.Is(err, store.ErrSetUp) {
 		t.Errorf("second setup: %v", err)
 	}
 }
@@ -62,7 +59,7 @@ func TestSetup(t *testing.T) {
 func TestSessions(t *testing.T) {
 	s, db := newService(t)
 	ctx := t.Context()
-	u, err := s.Setup(ctx, home, true, "", "Jo", "password1")
+	u, err := s.Setup(ctx, "Jo", "password1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +118,7 @@ func TestSessions(t *testing.T) {
 func TestLastAdminStays(t *testing.T) {
 	s, db := newService(t)
 	ctx := t.Context()
-	jo, err := s.Setup(ctx, home, true, "", "jo", "password1")
+	jo, err := s.Setup(ctx, "jo", "password1")
 	if err != nil {
 		t.Fatal(err)
 	}

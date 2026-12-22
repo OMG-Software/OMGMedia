@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { Search, Settings, X } from 'lucide-react';
+import { LogIn, Search, Settings, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, ScrollRestoration, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { CastBars } from '../cast/CastBar';
 import { setNotice, useNotice } from '../cast/notice';
-import { librariesQuery } from '../data';
+import { librariesQuery, useGuest } from '../data';
 import { useLiveUpdates } from '../live';
 import { PhotoView } from '../player/PhotoView';
 import { player } from '../player/player';
@@ -19,7 +19,9 @@ const searchDelay = 250;
 export function Shell() {
   useLiveUpdates();
   const libraries = useQuery(librariesQuery).data;
-  const covered = pageState(useLocation()).cover !== undefined;
+  const guest = useGuest();
+  const location = useLocation();
+  const covered = pageState(location).cover !== undefined;
   useEffect(
     () => () => {
       player.close();
@@ -45,12 +47,18 @@ export function Shell() {
                 {library.name}
               </NavLink>
             ))}
-            <NavLink to="/playlists">Playlists</NavLink>
+            {!guest && <NavLink to="/playlists">Playlists</NavLink>}
           </nav>
           <SearchBox />
-          <NavLink to="/settings" className="icon" aria-label="Settings">
-            <Settings aria-hidden />
-          </NavLink>
+          {guest ? (
+            <Link to="/login" state={{ from: location.pathname + location.search }} className="button">
+              <LogIn aria-hidden /> Log in
+            </Link>
+          ) : (
+            <NavLink to="/settings" className="icon" aria-label="Settings">
+              <Settings aria-hidden />
+            </NavLink>
+          )}
         </header>
         <main id="content" tabIndex={-1}>
           <Outlet />
