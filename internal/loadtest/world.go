@@ -42,6 +42,7 @@ type world struct {
 
 	mu       sync.Mutex
 	counts   map[string]int
+	slowest  map[string]time.Duration
 	problems map[string]int
 }
 
@@ -68,6 +69,12 @@ func (w *world) note(what string, problem error) {
 			w.problems[text]++
 		}
 	}
+}
+
+func (w *world) took(what string, d time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.slowest[what] = max(w.slowest[what], d)
 }
 
 func (w *world) total() (n int) {
@@ -97,7 +104,7 @@ func (w *world) report() {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		fmt.Printf("  %-28s %d\n", name, w.counts[name])
+		fmt.Printf("  %-32s %8d, the slowest took %s\n", name, w.counts[name], w.slowest[name].Round(time.Millisecond))
 	}
 	for text, n := range w.problems {
 		fmt.Printf("  problem, %d times: %s\n", n, text)
@@ -107,11 +114,12 @@ func (w *world) report() {
 // fetch asks for something, reads up to limit bytes of it, and then hangs up. The
 // answer has to have one of the statuses. Being busy is always a fair answer.
 func (c *client) fetch(ctx context.Context, what, method, url string, header map[string]string, body []byte, limit int64, statuses ...int) ([]byte, int) {
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	limited, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	data, status, err := c.try(ctx, method, url, header, body, limit)
-	if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, 0 // the round is over
+	began := time.Now()
+	data, status, err := c.try(limited, method, url, header, body, limit)
+	if ctx.Err() != nil {
+		return nil, 0 // the round is over, or it had less time than that
 	}
 	if err == nil && status != http.StatusServiceUnavailable && !slices.Contains(statuses, status) {
 		err = fmt.Errorf("status %d: %.200s", status, data)
@@ -120,6 +128,7 @@ func (c *client) fetch(ctx context.Context, what, method, url string, header map
 		what += " (busy)"
 	}
 	c.w.note(what, err)
+	c.w.took(what, time.Since(began))
 	if err != nil {
 		return nil, status
 	}
@@ -369,12 +378,11 @@ func (w *world) browser(ctx context.Context, address string, number int) {
 			}
 		}
 		// What it still had converted ends with it. The round may be over by now.
-		last, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		last := context.WithoutCancel(ctx)
 		c.api(last, "DELETE", "/players/"+player, nil, nil, 404)
 		stop()
 		wg.Wait()
 		c.api(last, "POST", "/logout", nil, nil)
-		cancel()
 		c.close()
 	}
 }
@@ -486,11 +494,10 @@ func (w *world) casting(ctx context.Context) {
 				w.admin.api(ctx, "POST", "/cast/sessions/"+cast.ID+"/commands", command, nil, 404, 409, 502)
 			}
 		}
-		last, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		last := context.WithoutCancel(ctx)
 		if cast.ID != "" {
 			w.admin.api(last, "POST", "/cast/sessions/"+cast.ID+"/commands", object{"command": "stop"}, nil, 404, 409, 502)
 		}
-		cancel()
 		pause(time.Second)
 	}
 }

@@ -74,7 +74,7 @@ func run(ctx context.Context, dir string, length, round time.Duration, songs, tv
 		return false, err
 	}
 	defer s.stop()
-	w := &world{server: s, dir: dir, counts: map[string]int{}, problems: map[string]int{}}
+	w := &world{server: s, dir: dir, counts: map[string]int{}, slowest: map[string]time.Duration{}, problems: map[string]int{}}
 	if err := w.prepare(ctx, songs); err != nil {
 		return false, fmt.Errorf("prepare: %w\n%s", err, s.lastLines())
 	}
