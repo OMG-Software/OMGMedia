@@ -84,7 +84,10 @@ func alike(got, want string) bool {
 func TestDrawnSubtitles(t *testing.T) {
 	f := newFixture(t, withSubtitles(t))
 	// If a name got into a filter, this one would break it.
-	const name = `it's [a] film:x=1,y;z\.mkv`
+	name := `it's [a] film:x=1,y;z\.mkv`
+	if runtime.GOOS == "windows" {
+		name = `it's [a] film,x=1;y.mkv` // as far as it allows
+	}
 	testmedia.Clock(t, filepath.Join(f.library, name), 14, "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-ac", "2")
 	const cues = "1\n00:00:02,000 --> 00:00:04,000\nMMMMMMMM\n\n2\n00:00:06,000 --> 00:00:08,000\nMMMMMMMM\n\n3\n00:00:09,000 --> 00:00:10,000\n{\\an8}MMMMMMMM\n"
 	beside := strings.TrimSuffix(name, ".mkv") + ".en.srt"

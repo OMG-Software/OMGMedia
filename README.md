@@ -65,9 +65,10 @@ sudo dnf install --nogpgcheck ./omgmedia-fedora$(rpm -E %fedora)-$(uname -m).rpm
 <details>
 <summary><b>RHEL 10, AlmaLinux, Rocky Linux and CentOS Stream 10</b></summary>
 
-ffmpeg comes from [EPEL](https://docs.fedoraproject.org/en-US/epel/) and [RPM Fusion](https://rpmfusion.org/). On RHEL itself, turn on the CodeReady Builder repository first, as EPEL's page explains.
+ffmpeg comes from [EPEL](https://docs.fedoraproject.org/en-US/epel/) and [RPM Fusion](https://rpmfusion.org/). They need the CodeReady Builder repository, which is called `crb`. On RHEL itself, EPEL's page says how to turn it on in place of the first line.
 
 ```bash
+sudo dnf config-manager --set-enabled crb
 sudo dnf install https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
 sudo dnf install https://download1.rpmfusion.org/free/el/rpmfusion-free-release-10.noarch.rpm
 sudo dnf install ffmpeg

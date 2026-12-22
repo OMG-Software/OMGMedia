@@ -162,7 +162,7 @@ func TestManaging(t *testing.T) {
 	admin.want(204, "DELETE", fmt.Sprintf("/api/v1/libraries/%d", id), "", nil)
 	found := 0
 	filepath.WalkDir(filepath.Join(root, ".omgmedia/trash"), func(p string, _ os.DirEntry, _ error) error {
-		if strings.HasSuffix(p, "Films/Good/New.mp4") {
+		if strings.HasSuffix(filepath.ToSlash(p), "Films/Good/New.mp4") {
 			found++
 		}
 		return nil

@@ -162,7 +162,9 @@ jobs:
           - { name: Fedora 44, image: "fedora:44", file: fedora44-x86_64.rpm, ffmpeg: rpmfusion }
           - { name: Fedora 45, image: "fedora:45", file: fedora45-x86_64.rpm, ffmpeg: rpmfusion }
           - { name: "Fedora 45, its own ffmpeg", image: "fedora:45", file: fedora45-x86_64.rpm, level: basic }
-          - { name: RHEL 10, image: "registry.access.redhat.com/ubi10/ubi", file: rhel10-x86_64.rpm, ffmpeg: rhel }
+          # Red Hat's own image has only part of RHEL, too little for the full one.
+          - { name: "RHEL 10, EPEL's ffmpeg", image: "registry.access.redhat.com/ubi10/ubi", file: rhel10-x86_64.rpm, ffmpeg: epel, level: basic }
+          - { name: AlmaLinux 10, image: "almalinux:10", file: rhel10-x86_64.rpm, ffmpeg: rhel }
           - { name: openSUSE Leap 16, image: "opensuse/leap:16.0", file: opensuse-x86_64.rpm, ffmpeg: Leap_16.0 }
           - { name: openSUSE Tumbleweed, image: "opensuse/tumbleweed", file: opensuse-x86_64.rpm, ffmpeg: Tumbleweed }
           - { name: Ubuntu 24.04, image: "ubuntu:24.04", file: ubuntu24.04-amd64.deb }
@@ -252,7 +254,7 @@ jobs:
         env:
           VERSION: ${{ needs.packages.outputs.version }}
         run: |
-          unzip -q dist/omgmedia-windows-x86_64.zip
+          powershell -Command "Expand-Archive dist/omgmedia-windows-x86_64.zip ."
           packaging/test/smoke.sh "./omgmedia-$VERSION-windows-x86_64/omgmedia.exe" "$VERSION"
 
       - name: Try the installer

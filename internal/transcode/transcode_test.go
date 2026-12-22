@@ -786,6 +786,9 @@ func TestCrash(t *testing.T) {
 	if _, err := New(Config{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS == "windows" {
+		return // some of it may have to wait until the next time
+	}
 	if left, _ := os.ReadDir(dir); len(left) != 1 || left[0].Name() != "holiday.mp4" {
 		t.Errorf("left: %v", left)
 	}

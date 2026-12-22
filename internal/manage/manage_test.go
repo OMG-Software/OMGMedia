@@ -120,6 +120,7 @@ func (f *fixture) tree() map[string]string {
 			return err
 		}
 		name, _ := filepath.Rel(f.root, p)
+		name = filepath.ToSlash(name)
 		text := "a link"
 		if d.Type().IsRegular() {
 			data, err := os.ReadFile(p)

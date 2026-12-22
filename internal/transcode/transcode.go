@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -110,7 +111,9 @@ func New(c Config) (*Manager, error) {
 		return nil, err
 	}
 	for _, dir := range old {
-		if err := os.RemoveAll(dir); err != nil {
+		// Windows keeps a folder that a program uses, and an ffmpeg from before
+		// the crash may take a moment to end. Then it goes the next time.
+		if err := os.RemoveAll(dir); err != nil && runtime.GOOS != "windows" {
 			return nil, err
 		}
 	}

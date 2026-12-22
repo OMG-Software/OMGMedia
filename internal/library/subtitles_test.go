@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -41,9 +42,13 @@ func (f *fixture) subtitles() (films map[string]string, ids map[string]string) {
 }
 
 func TestSubtitleFiles(t *testing.T) {
+	odd := "\xff\xfe odd" // not text
+	if runtime.GOOS == "windows" {
+		odd = "ÿþ odd" // every name there is
+	}
 	f := newFixture(t, media.Videos)
 	for _, name := range []string{
-		"A Film (2020)/A Film (2020).mkv", "Show/Season 1/Show S01E01.mkv", "Show/Season 1/Show S01E02.mkv", "loose.mp4", "\xff\xfe odd.mp4",
+		"A Film (2020)/A Film (2020).mkv", "Show/Season 1/Show S01E01.mkv", "Show/Season 1/Show S01E02.mkv", "loose.mp4", odd + ".mp4",
 	} {
 		f.write(name, name)
 	}
@@ -52,18 +57,18 @@ func TestSubtitleFiles(t *testing.T) {
 		"A Film (2020)/Subs/3_English,SDH.srt", "A Film (2020)/Subs/readme.txt", "A Film (2020)/Other/A Film (2020).es.srt",
 		"A Film (2020)/A Film (2020).dvd.sub", "A Film (2020)/A Film (2020).dvd.idx",
 		"Show/Season 1/Show S01E01.default.en.ass", "Show/Season 1/subtitles/Show S01E02.sdh.srt", "Show/Season 1/subtitles/Show S01E01/2_French.srt",
-		"Show/Season 1/subtitles/English.srt", "loose.sub", "\xff\xfe odd.en.srt",
+		"Show/Season 1/subtitles/English.srt", "loose.sub", odd + ".en.srt",
 	} {
 		f.write(name, name)
 	}
 	f.must(os.Symlink(filepath.Join(f.root, "loose.sub"), filepath.Join(f.root, "loose.en.srt")))
-	f.run(Summary{Added: 5}, "A Film (2020).mkv", "Show S01E01.mkv", "Show S01E02.mkv", "loose.mp4", "\xff\xfe odd.mp4")
+	f.run(Summary{Added: 5}, "A Film (2020).mkv", "Show S01E01.mkv", "Show S01E02.mkv", "loose.mp4", odd+".mp4")
 	want := map[string]string{
 		"A Film (2020)/A Film (2020).mkv": "A Film (2020)/A Film (2020).en.srt en, A Film (2020)/A Film (2020).fr.forced.srt fr forced, A Film (2020)/Subs/3_English,SDH.srt en hi",
 		"Show/Season 1/Show S01E01.mkv":   "Show/Season 1/Show S01E01.default.en.ass en default, Show/Season 1/subtitles/Show S01E01/2_French.srt fr",
 		"Show/Season 1/Show S01E02.mkv":   "Show/Season 1/subtitles/Show S01E02.sdh.srt hi",
 		"loose.mp4":                       "loose.sub",
-		"\xff\xfe odd.mp4":                "\xff\xfe odd.en.srt en",
+		odd + ".mp4":                      odd + ".en.srt en",
 	}
 	check := func(what string) map[string]string {
 		t.Helper()

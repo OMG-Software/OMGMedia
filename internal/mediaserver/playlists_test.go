@@ -74,10 +74,10 @@ func TestPlaylists(t *testing.T) {
 	if seen != 1 {
 		t.Errorf("the playlist was found %d times", seen)
 	}
-	if got := f.children(list).titles(); got != `turned, plain, Film & "Friends", plain` {
+	if got := f.children(list).titles(); got != "turned, plain, "+friends+", plain" {
 		t.Errorf("it holds %s", got)
 	}
-	if got := f.browse(list, browseChildren, 1, 2, ""); got.total != 4 || got.titles() != `plain, Film & "Friends"` {
+	if got := f.browse(list, browseChildren, 1, 2, ""); got.total != 4 || got.titles() != "plain, "+friends {
 		t.Errorf("a page of it is %+v", got)
 	}
 	if got := f.search(list, `upnp:class derivedfrom "object.item.audioItem"`); got.total != 2 || got.titles() != "plain, plain" {
@@ -89,7 +89,7 @@ func TestPlaylists(t *testing.T) {
 
 	// Only what's in shared libraries counts, everywhere.
 	f.share(f.photos, false)
-	if got := f.children(list); got.titles() != `plain, Film & "Friends", plain` || got.total != 3 {
+	if got := f.children(list); got.titles() != "plain, "+friends+", plain" || got.total != 3 {
 		t.Errorf("with a private photo: %+v", got)
 	}
 	f.walk("0", func(o object) {

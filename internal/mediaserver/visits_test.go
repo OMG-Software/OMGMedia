@@ -104,7 +104,7 @@ func TestBlockedDevices(t *testing.T) {
 // if it has paused and isn't reading, and its subscriptions.
 func TestTurnAway(t *testing.T) {
 	f := newFixture(t)
-	big := filepath.Join(f.videos.Root, "Film & \"Friends\" (2019).mp4")
+	big := filepath.Join(f.videos.Root, friends+" (2019).mp4")
 	if err := os.Truncate(big, 200<<20); err != nil { // far more than any buffer holds
 		t.Fatal(err)
 	}

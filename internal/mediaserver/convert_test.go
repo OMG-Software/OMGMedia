@@ -53,7 +53,7 @@ func TestConverted(t *testing.T) {
 	films := f.children(objectID{'l', f.videos.ID, everything}.String())
 
 	// The best comes first: the original if nearly any device can play it.
-	for title, want := range map[string]string{"Film & \"Friends\"": "/media/ /converted/", "Long": "/converted/ /media/", "Pilot": "/media/ /converted/ /subtitles/ /subtitles/ /subtitles/"} {
+	for title, want := range map[string]string{friends: "/media/ /converted/", "Long": "/converted/ /media/", "Pilot": "/media/ /converted/ /subtitles/ /subtitles/ /subtitles/"} {
 		var got []string
 		for _, r := range films.get(t, title).Res {
 			u, err := url.Parse(r.URL)

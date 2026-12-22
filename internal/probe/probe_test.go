@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -70,9 +71,13 @@ func testSamples(t *testing.T, dir string) {
 }
 
 func testAwkwardNames(t *testing.T, dir string) {
+	song := "a: 'b' \"c\" #1?.mp3"
+	if runtime.GOOS == "windows" {
+		song = "a 'b' #1.mp3" // as far as it allows
+	}
 	for from, to := range map[string]string{
 		"photo.jpg":    "-img%03d.jpg",
-		"tone.mp3":     "a: 'b' \"c\" #1?.mp3",
+		"tone.mp3":     song,
 		"h264-aac.mp4": "bad\xffutf8.mp4",
 	} {
 		path := filepath.Join(dir, to)

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,12 +116,20 @@ func converter(t *testing.T) *transcode.Manager {
 	return m
 }
 
+// friends is a title that has to be escaped with care.
+var friends = func() string {
+	if runtime.GOOS == "windows" {
+		return "Film & 'Friends'" // no name can have a " there
+	}
+	return `Film & "Friends"`
+}()
+
 // newFixture serves three shared libraries of real files.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	source, root := samples(t), t.TempDir()
 	for from, to := range map[string]string{
-		"h264-aac.mp4":     "videos/Film & \"Friends\" (2019).mp4",
+		"h264-aac.mp4":     "videos/" + friends + " (2019).mp4",
 		"h264-ac3.mkv":     "videos/Show/Season 1/Show S01E01 Pilot.mkv",
 		"hevc-eac3.mkv":    "videos/Show/Season 1/Show S01E02.mkv",
 		"tone.mp3":         "music/a/tone.mp3",
@@ -469,7 +478,7 @@ func TestBrowse(t *testing.T) {
 	if got := f.children(videos).titles(); got != "All videos, Series, Folders" {
 		t.Errorf("videos holds %s", got)
 	}
-	if got := f.children(videos + "-all").titles(); !strings.Contains(got, `Film & "Friends"`) {
+	if got := f.children(videos + "-all").titles(); !strings.Contains(got, friends) {
 		t.Errorf("all videos are %s", got)
 	}
 	series := f.children(videos+"-series").get(t, "Show")
@@ -488,7 +497,7 @@ func TestBrowse(t *testing.T) {
 func TestBrowsePagesAndSorting(t *testing.T) {
 	f := newFixture(t)
 	all := objectID{'l', f.videos.ID, everything}.String()
-	const film = `Film & "Friends"`
+	film := friends
 	for _, tt := range []struct {
 		id           string
 		start, count int

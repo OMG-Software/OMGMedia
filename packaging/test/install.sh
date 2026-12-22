@@ -5,7 +5,7 @@
 #   packaging/test/install.sh PACKAGE [FFMPEG]
 #
 # FFMPEG says where to get one that can convert films, where the system's own
-# can't: rpmfusion, rhel, or the name of Packman's folder for openSUSE.
+# can't: rpmfusion, rhel, epel (which can't either), or the name of Packman's folder for openSUSE.
 set -euxo pipefail
 package=$(realpath "$1") ffmpeg=${2:-}
 
@@ -27,12 +27,18 @@ case $package in
             fusion=https://download1.rpmfusion.org/free
             case $ffmpeg in
                 rpmfusion) try dnf install -y "$fusion/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" ;;
+                epel)
+                    try dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
+                    try dnf install -y ffmpeg-free
+                    ;;
                 rhel)
+                    try dnf install -y dnf-plugins-core
+                    dnf config-manager --set-enabled crb
                     try dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
                     try dnf install -y "$fusion/el/rpmfusion-free-release-10.noarch.rpm"
                     ;;
             esac
-            if [[ -n $ffmpeg ]]; then try dnf install -y ffmpeg; fi
+            if [[ $ffmpeg == r* ]]; then try dnf install -y ffmpeg; fi
             try dnf install -y --nogpgcheck "$package"
         fi
         ;;
