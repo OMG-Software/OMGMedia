@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 to M10 are built, though nothing since M4 has been tried on a real TV or Chromecast, and the profiles for real devices (M9.2) wait for some; M11 is next**. Last updated 2026-12-22.
+Status: **M0 to M10 are built, though nothing since M4 has been tried on a real TV or Chromecast, and the profiles for real devices (M9.2) wait for some; M12 is next, then M13, and M11 last**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -16,7 +16,7 @@ A single Go server that:
 
 ### In scope
 
-Video, music and photos. DLNA media server and controller, web UI, accounts, media management, playlists, resume positions, transcoding with hardware acceleration, subtitles, per-device workarounds, and Chromecast. AirPlay was looked into, and isn't included ([why](airplay.md)).
+Video, music and photos. DLNA media server and controller, web UI, accounts, media management, playlists, resume positions, transcoding with hardware acceleration, subtitles, per-device workarounds, Chromecast, FCast, and music apps that use OpenSubsonic. AirPlay was looked into, and isn't included ([why](airplay.md)).
 
 ### Out of scope
 
@@ -86,6 +86,8 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D51 | Moving about in a converted film on a Chromecast | As on a TV (D27): from here, it gets a new address that starts there. On the device itself, people can move within what has been made so far | The playlist has only what has been made (D23), and this works the same everywhere | Settled |
 | D52 | What Chromecasts are sent | What Google says that every model plays, and more for models with a profile. Speakers and groups get sound only | They don't say what they play. Several models only call themselves "Chromecast", so they're treated as the oldest until someone chooses a profile | When there are devices |
 | D53 | AirPlay | No, for video and for sound | Not documented by Apple, changed in tvOS 26 with no released open-source sender that keeps up, and no device to test with. [airplay.md](airplay.md) has the details, and when to look again | When its conditions are met |
+| D54 | Logging in from music apps (OpenSubsonic) | Generated passwords, one for each app, that only work there and can be revoked | Many apps send a hash that can only be checked by someone who has the password itself. Users' own are only kept as Argon2id hashes, and that must stay so | Settled |
+| D55 | Order of the last milestones | M12 and M13 before M11 | The owner asked for both after M10. The security review and the soak test then cover them too | Settled |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -277,6 +279,11 @@ flowchart LR
     M7 --> M10
     M8 --> M11[M11 Release]
     M9 --> M11
+    M10 --> M13[M13 FCast]
+    M6 --> M12[M12 OpenSubsonic]
+    M8 --> M12
+    M12 --> M11
+    M13 --> M11
     M10 --> M11
 ```
 
@@ -688,11 +695,59 @@ Known limits:
 - Dolby sound is always converted to AAC. Whether it could be passed on depends on the TV behind the Chromecast, which nothing tells us.
 - Styled subtitles lose their styles unless they're drawn onto the picture, and photos can't be cast, as on TVs.
 
-### M11: Hardening and release
+### M12: OpenSubsonic
+
+Lets existing music apps for phones and computers use the library. Asked for by the owner on 2026-12-22. Built before M11, so that its security review and soak test cover it.
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
-| M11.1 | Security review and fuzzing of SSDP, SOAP, DIDL-Lite, mDNS, Cast messages and range parsing | M4–M10 | Findings fixed or recorded; fuzz targets run in CI |
+| M12.1 | App passwords: generated, named, shown once, revocable | M2.1 | A revoked one fails at once; one never gives access to the web UI or its API |
+| M12.2 | `/rest/` on the web listener: XML and JSON envelopes, all login methods, error codes, `formPost` | M12.1 | Golden responses for both formats; every login method and its errors tested |
+| M12.3 | Browsing, search and cover art | M12.2, M2.3 | Every ID stays the same through renames and rescans; lists agree with the web UI |
+| M12.4 | `stream` and `download`, converting when asked | M12.2, M6.1 | Seeking works in originals and in converted songs (`transcodeOffset`) |
+| M12.5 | Playlists, stars, play queue and `scrobble` | M12.3, M8.5 | A change in an app shows in the web UI without a refresh, and the other way round |
+| M12.6 | Page for connecting an app | M12.1 | Someone new can connect one using only what the page says |
+
+Notes:
+
+- An app's login can be `t = md5(password + salt)`, so the server has to know the password itself. Users' real passwords are only kept as Argon2id hashes, and that must stay so. Hence app passwords: random, only for `/rest/`, and usable as an API key as well.
+- Login details are in the URL. They mustn't reach a log.
+- JSON answers are in `subsonic-response`, with `type`, `serverVersion` and `openSubsonic`. The default format is XML. We say version 1.16.1.
+- `getOpenSubsonicExtensions` must work without a login. Only list extensions that are built.
+- `stream` doesn't count as playing a song. `scrobble` does.
+- Sources: the [OpenSubsonic documentation](https://opensubsonic.github.io/docs/) and the [original API](https://www.subsonic.org/pages/api.jsp), read on 2026-12-22. The licence of the documentation isn't stated on those pages, so take facts from it, not text.
+
+**Exit check:** connect an app we didn't write, browse, search, play, seek, make a playlist, and see it in the web UI.
+
+### M13: FCast
+
+An open alternative to Google Cast, behind the same `Renderer` interface. Asked for by the owner on 2026-12-22. Also built before M11.
+
+| ID | Task | Depends on | Done when |
+|---|---|---|---|
+| M13.1 | Choose which protocol versions to speak | M10.2 | Choice recorded in section 2 with reasons |
+| M13.2 | Discovery through mDNS (`_fcast._tcp`), sharing M10's | M10.2 | Receivers appear and disappear in the UI without a refresh |
+| M13.3 | FCast renderer, with converted films and subtitles | M13.1, M13.2 | Passes the shared renderer tests against a fake receiver |
+| M13.4 | Try it with the official receiver | M13.3 | Play, pause, seek, volume, subtitles and end of film work |
+
+Notes:
+
+- TCP port 46899. Up to version 3, messages are JSON and nothing is encrypted. Version 4 upgrades the connection to TLS 1.3, checks the receiver's key against its mDNS record, and uses FlatBuffers.
+- Receivers don't ask who is sending, so anyone on the network can control one. That's the protocol's design, and the same as DLNA.
+- The project's code is MIT-licensed. It has a trademark policy, so read that before using its name or logo in the UI.
+- Trying the official receiver means downloading a program, which needs the owner's permission first.
+- Not known yet: whether receivers with version 4 still accept version 3, how version 4 pauses, and whether receivers need CORS headers. M13.1 has to find out.
+- Sources: the [FCast documentation](https://docs.fcast.org/) and [repository](https://github.com/futo-org/fcast), read on 2026-12-22.
+
+**Exit check:** as for M5, with the official FCast receiver in place of the TV.
+
+### M11: Hardening and release
+
+Built last, after M12 and M13, although its number is lower.
+
+| ID | Task | Depends on | Done when |
+|---|---|---|---|
+| M11.1 | Security review and fuzzing of SSDP, SOAP, DIDL-Lite, mDNS, Cast messages and range parsing | M4–M10, M12, M13 | Findings fixed or recorded; fuzz targets run in CI |
 | M11.2 | Load and soak tests | M6 | 72 h of browsing and casting with flat memory, goroutines and file handles |
 | M11.3 | Packages: static binary, systemd unit, container image | M0.7 | Each installs on a clean machine; container docs require host networking |
 | M11.4 | Backup, restore and upgrade path | M0.4 | A database from each earlier release upgrades in CI |
