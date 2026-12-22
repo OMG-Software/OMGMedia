@@ -2,7 +2,11 @@ package library
 
 import (
 	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,7 +33,7 @@ func Folders(path string) (listed string, names []string, err error) {
 	path = filepath.Clean(path)
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return "", nil, err
+		return "", nil, whoMayNot(err)
 	}
 	names = []string{}
 	for _, e := range entries {
@@ -51,4 +55,31 @@ func Folders(path string) (listed string, names []string, err error) {
 		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
 	})
 	return path, names[:min(len(names), maxFolders)], nil
+}
+
+// look checks that what's in a folder can be listed.
+func look(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.Readdirnames(1); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
+}
+
+// whoMayNot adds who the server runs as to an error that says that something
+// isn't allowed. That's often a user of its own, and not the person who's
+// reading this, who can open the folder without any trouble.
+func whoMayNot(err error) error {
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	me, unknown := user.Current()
+	if unknown != nil {
+		return err
+	}
+	return fmt.Errorf("%w. The server runs as the user %s, who has to be allowed to open it", err, me.Username)
 }

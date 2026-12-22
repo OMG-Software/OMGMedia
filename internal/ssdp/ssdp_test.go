@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"os"
 	"slices"
@@ -416,4 +417,27 @@ func FuzzParseSearch(f *testing.F) {
 			t.Errorf("%q gave %+v", data, s)
 		}
 	})
+}
+
+func TestAnswerPort(t *testing.T) {
+	free, err := net.ListenPacket("udp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(free.LocalAddr().(*net.UDPAddr).Port)
+	taken, err := listenForAnswers(port)
+	if err != nil {
+		t.Fatalf("with its port taken: %v", err)
+	}
+	taken.Close()
+	free.Close()
+	s, err := listenForAnswers(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if c, err := net.ListenPacket("udp4", fmt.Sprintf("0.0.0.0:%d", port)); err == nil {
+		c.Close()
+		t.Error("it uses another port, though its own is free")
+	}
 }

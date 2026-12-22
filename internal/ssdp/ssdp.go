@@ -54,6 +54,9 @@ type Server struct {
 	// return at once.
 	Watch []string
 	Heard func(Announcement)
+	// AnswerPort is the UDP port to search from, which is where devices answer,
+	// so a firewall has to let them in there. If it's taken, or 0, any will do.
+	AnswerPort uint16
 
 	listen, listenForAnswers func() (socket, error) // nil for the real network
 	wall                     func() time.Time       // nil for the real clock
@@ -61,7 +64,7 @@ type Server struct {
 
 // Run announces the device until ctx is cancelled, then says that it's gone.
 func (s *Server) Run(ctx context.Context) error {
-	r := &running{Server: s, targets: targets(s.UUID, s.Types), open: listen, openForAnswers: listenForAnswers, now: time.Now}
+	r := &running{Server: s, targets: targets(s.UUID, s.Types), open: listen, openForAnswers: func() (socket, error) { return listenForAnswers(s.AnswerPort) }, now: time.Now}
 	if s.listen != nil {
 		r.open, r.openForAnswers = s.listen, s.listenForAnswers
 	}

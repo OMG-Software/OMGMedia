@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>OMGMedia</short>
+  <description>OMGMedia is a DLNA-compatible media server. TCP port 8080 is its web interface. TVs, Chromecasts and other devices use TCP port 8200, and answer searches at UDP port 8200.</description>
+  <include service="ssdp"/>
+  <include service="mdns"/>
+  <port protocol="tcp" port="8080"/>
+  <port protocol="tcp" port="8200"/>
+  <port protocol="udp" port="8200"/>
+</service>

@@ -25,9 +25,12 @@ func New(name string, kind media.LibraryKind, root string, dlnaVisible bool) (st
 	}
 	root = filepath.Clean(root)
 	if stat, err := os.Stat(root); err != nil {
-		return store.Library{}, fmt.Errorf("the folder can't be used: %w", err)
+		return store.Library{}, fmt.Errorf("the folder can't be used: %w", whoMayNot(err))
 	} else if !stat.IsDir() {
 		return store.Library{}, fmt.Errorf("%s is not a folder", root)
+	}
+	if err := look(root); err != nil {
+		return store.Library{}, fmt.Errorf("the folder can't be used: %w", whoMayNot(err))
 	}
 	if name = strings.TrimSpace(printable(name)); name == "" {
 		name = printable(filepath.Base(root))

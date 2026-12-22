@@ -16,7 +16,8 @@ description: |-
   DLNA-compatible media server with a web interface.
   OMGMedia shares the films, music and photos on this computer with browsers,
   TVs, consoles, speakers, Chromecasts and FCast receivers on the same
-  network, and converts what they can't play. Start it with "systemctl --user enable --now omgmedia".
+  network, and converts what they can't play. Start it with
+  "sudo systemctl enable --now omgmedia". It runs as a user of its own, omgmedia.
 
 # It's one static program. ffmpeg reads and converts the media.
 depends:
@@ -27,8 +28,36 @@ contents:
     dst: /usr/bin/omgmedia
     file_info:
       mode: 0755
-  - src: packaging/omgmedia.service
-    dst: /usr/lib/systemd/user/omgmedia.service
+  - src: packaging/linux/omgmedia.service
+    dst: /usr/lib/systemd/system/omgmedia.service
+    file_info:
+      mode: 0644
+  - src: packaging/linux/sysusers.conf
+    dst: /usr/lib/sysusers.d/omgmedia.conf
+    file_info:
+      mode: 0644
+  - dst: /etc/omgmedia
+    type: dir
+    file_info:
+      mode: 0755
+  - src: packaging/linux/config.toml
+    dst: /etc/omgmedia/config.toml
+    type: config|noreplace # an update keeps what someone changed
+    file_info:
+      mode: 0644
+  - src: packaging/linux/firewalld.xml
+    dst: /usr/lib/firewalld/services/omgmedia.xml
+    file_info:
+      mode: 0644
+  # The systems with rpm use firewalld.
+  - src: packaging/linux/ufw.profile
+    dst: /etc/ufw/applications.d/omgmedia
+    packager: deb
+    file_info:
+      mode: 0644
+  - src: packaging/linux/ufw.profile
+    dst: /etc/ufw/applications.d/omgmedia
+    packager: archlinux
     file_info:
       mode: 0644
   - src: README.md
@@ -47,3 +76,11 @@ contents:
     dst: /usr/share/licenses/omgmedia/THIRD-PARTY-LICENSES.txt
     file_info:
       mode: 0644
+
+scripts:
+  postinstall: packaging/linux/after-install.sh
+  preremove: packaging/linux/before-remove.sh
+  postremove: packaging/linux/after-remove.sh
+archlinux:
+  scripts:
+    postupgrade: packaging/linux/after-install.sh

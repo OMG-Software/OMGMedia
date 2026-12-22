@@ -140,6 +140,7 @@ func listenDLNA(ctx context.Context, cfg config.Config, db *store.Store, picture
 	d.discovery = &ssdp.Server{
 		UUID: uuid, Types: d.server.Types(), Product: upnp.Product, Log: log,
 		Watch: []string{controller.Type}, Heard: d.finder.Heard,
+		AnswerPort: address.Port(), // as firewalls let devices in there already, though for TCP
 		Location: func(a netip.Addr) string {
 			return "http://" + netip.AddrPortFrom(a, address.Port()).String() + upnp.DescriptionPath
 		},

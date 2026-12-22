@@ -196,8 +196,54 @@ jobs:
           VERSION: ${{ needs.packages.outputs.version }}
           LEVEL: ${{ matrix.level || 'full' }}
         run: |
-          test -f /usr/lib/systemd/user/omgmedia.service
+          id omgmedia
+          test -f /usr/lib/systemd/system/omgmedia.service
           packaging/test/smoke.sh /usr/bin/omgmedia "$VERSION" "$LEVEL"
+
+  # Containers have no systemd or firewall of their own, so these tests are apart.
+  service:
+    name: Run the service on ${{ matrix.name }}
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Ubuntu 24.04 with ufw, file: ubuntu24.04-amd64.deb }
+          - { name: Fedora 45 with firewalld, file: fedora45-x86_64.rpm, image: "fedora:45" }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+
+      - name: On this computer
+        if: ${{ !matrix.image }}
+        env:
+          FILE: dist/omgmedia-${{ matrix.file }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y ufw
+          sudo packaging/test/install.sh "$FILE"
+          sudo packaging/test/service.sh "$FILE" ufw
+
+      - name: In a container that starts like a computer
+        if: ${{ matrix.image }}
+        env:
+          FILE: dist/omgmedia-${{ matrix.file }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --detach --name system --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp \
+            --volume "$PWD:/src" --workdir /src "$IMAGE" \
+            bash -c 'dnf install -y systemd firewalld procps-ng util-linux && exec /usr/lib/systemd/systemd'
+          for _ in $(seq 120); do
+            docker exec system firewall-cmd --state && break
+            docker exec system systemctl start firewalld || sleep 2
+          done
+          docker exec system packaging/test/install.sh "$FILE" rpmfusion
+          docker exec system packaging/test/service.sh "$FILE" firewalld
 
   extract:
     name: Extract and run the tgz
@@ -264,17 +310,24 @@ jobs:
         run: |
           to=$(cygpath "$LOCALAPPDATA")/Programs/OMGMedia
           quiet() { MSYS2_ARG_CONV_EXCL="*" "$1" /S; } # or it takes /S for a path
+          rules() { MSYS2_ARG_CONV_EXCL="*" netsh advfirewall firewall show rule name=OMGMedia verbose; }
           quiet dist/omgmedia-windows-x86_64-setup.exe
           ls "$to"
+          rules | tee rules.txt
+          grep 8080,8200 rules.txt
+          grep 1900,5353,8200 rules.txt
+          [[ $(grep -c "Profiles: *Private" rules.txt) == 2 && $(grep -ci "programs.omgmedia.omgmedia.exe" rules.txt) == 2 ]]
           packaging/test/smoke.sh "$to/omgmedia.exe" "$VERSION"
           quiet dist/omgmedia-windows-x86_64-setup.exe # again, as an update
+          [[ $(rules | grep -c "Rule Name:") == 2 ]] # and not twice as many
           quiet "$to/uninstall.exe"
           for _ in $(seq 30); do [[ -e $to ]] || break; sleep 1; done # it goes on in the background
           [[ ! -e $to ]]
+          if rules; then exit 1; fi
 
   publish:
     name: Publish to the latest release
-    needs: [check, windows, browsers, packages, install, extract, install-windows]
+    needs: [check, windows, browsers, packages, install, service, extract, install-windows]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15

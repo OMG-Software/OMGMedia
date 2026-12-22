@@ -1,0 +1,14 @@
+# The settings of the omgmedia service. After a change:
+#   sudo systemctl restart omgmedia
+# "omgmedia -help" lists them all. The user omgmedia has to be able to read this.
+
+data_dir = "/var/lib/omgmedia"
+
+# [web]
+# listen = ":8080"
+
+# The package opened the firewall for these ports. If you change them, change it
+# there too.
+# [dlna]
+# listen = ":8200"
+# name = "Living room server"  # what TVs show

@@ -1,0 +1,39 @@
+# Runs OMGMedia as the user omgmedia, which the package made. To start it, now
+# and with the computer:
+#   sudo systemctl enable --now omgmedia
+# To see its log, with the setup code:
+#   sudo journalctl -u omgmedia
+# Its settings are in /etc/omgmedia/config.toml.
+[Unit]
+Description=OMGMedia media server
+Documentation=https://github.com/OMG-Software/OMGMedia
+Wants=network-online.target
+After=network-online.target remote-fs.target
+
+[Service]
+User=omgmedia
+Group=omgmedia
+ExecStart=/usr/bin/omgmedia -config /etc/omgmedia/config.toml
+# /var/lib/omgmedia
+StateDirectory=omgmedia
+StateDirectoryMode=0700
+# Or choosing a library's folder would start in the one above.
+UnsetEnvironment=HOME
+Restart=on-failure
+RestartSec=5
+# It stops ffmpeg itself.
+KillMode=mixed
+
+# Libraries can be anywhere, home folders included, and ffmpeg uses the graphics
+# card. So neither is closed off.
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

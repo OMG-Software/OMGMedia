@@ -1,6 +1,7 @@
 package ssdp
 
 import (
+	"fmt"
 	"net/netip"
 
 	"github.com/OMG-Software/OMGMedia/internal/lan"
@@ -24,7 +25,13 @@ func listen() (socket, error) { return open(group.String()) }
 // listenForAnswers returns a socket to search from. Devices answer to the
 // address a search came from. Port 1900 wouldn't do for that, as each answer
 // goes to only one of the programs that use it.
-func listenForAnswers() (socket, error) { return open("0.0.0.0:0") }
+func listenForAnswers(port uint16) (socket, error) {
+	s, err := open(fmt.Sprintf("0.0.0.0:%d", port))
+	if err != nil && port != 0 {
+		return open("0.0.0.0:0") // another server here may have it
+	}
+	return s, err
+}
 
 func open(address string) (socket, error) {
 	s, err := lan.ListenMulticast(address, group, multicastTTL)

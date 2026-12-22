@@ -1,8 +1,9 @@
 ; The installer for Windows, which build-packages.sh makes with:
 ;   makensis -DVERSION=0.1.0 -DBUILD=57 -DFILES=folder -DOUT=setup.exe windows.nsi
 ;
-; It installs for one user, so that it needs no administrator. With /S, it asks
-; nothing.
+; It installs for one user, so that it needs no administrator, apart from opening
+; the firewall. Windows asks for permission for that, and it's fine to refuse.
+; With /S, only Windows asks anything.
 Unicode true
 !include "MUI2.nsh"
 
@@ -22,7 +23,22 @@ VIAddVersionKey "CompanyName" "OMG Software"
 VIAddVersionKey "LegalCopyright" "GPLv3"
 
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\OMGMedia"
-!define MUI_FINISHPAGE_TEXT "Start OMGMedia from the Start menu, and then open http://localhost:8080 in a browser.$\r$\n$\r$\nWindows asks whether it may use the network. Allow private networks, so that TVs can find it."
+!define MUI_FINISHPAGE_TEXT "Start OMGMedia from the Start menu, and then open http://localhost:8080 in a browser.$\r$\n$\r$\nIf Windows asks whether it may use the network, allow private networks, so that TVs can find it."
+
+; The rules are for this program only, and for private networks.
+!define NETSH "$SYSDIR\netsh.exe advfirewall firewall"
+!define RULE 'name="OMGMedia" program="$INSTDIR\omgmedia.exe"'
+!define ALLOW 'add rule ${RULE} dir=in action=allow profile=private'
+
+; Puts 0 in $0 if there are rules for OMGMedia.
+!macro FindRules
+  nsExec::Exec '${NETSH} show rule name="OMGMedia"'
+  Pop $0
+!macroend
+; Runs commands as an administrator, once Windows has asked.
+!macro AsAdministrator COMMANDS
+  ExecShellWait "runas" "$SYSDIR\cmd.exe" '/d /s /c "${COMMANDS}"' SW_HIDE
+!macroend
 
 !insertmacro MUI_PAGE_LICENSE "${FILES}/LICENSE.txt"
 !insertmacro MUI_PAGE_DIRECTORY
@@ -58,6 +74,19 @@ Section
   CreateShortcut "$SMPROGRAMS\OMGMedia\Uninstall OMGMedia.lnk" "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKCU "Software\OMGMedia" "Folder" "$INSTDIR"
+
+  ; Ask only once for each folder, so that no is an answer, and an update doesn't
+  ; open what someone has closed.
+  ReadRegStr $1 HKCU "Software\OMGMedia" "Firewall"
+  StrCmp $1 "$INSTDIR" firewall_done
+    WriteRegStr HKCU "Software\OMGMedia" "Firewall" "$INSTDIR"
+    MessageBox MB_YESNO|MB_ICONQUESTION "Should TVs, phones and other computers on private networks be able to reach OMGMedia?$\r$\n$\r$\nThis opens Windows' firewall for it, at TCP ports 8080 and 8200, and UDP ports 1900, 5353 and 8200. Windows asks for permission next." /SD IDYES IDNO firewall_done
+    DetailPrint "Opening the firewall"
+    !insertmacro AsAdministrator '${NETSH} ${ALLOW} protocol=TCP localport=8080,8200 & ${NETSH} ${ALLOW} protocol=UDP localport=1900,5353,8200'
+    !insertmacro FindRules
+    StrCmp $0 0 +2
+      DetailPrint "The firewall wasn't opened. Windows asks again when OMGMedia starts."
+  firewall_done:
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "OMGMedia"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}-${BUILD}"
   WriteRegStr HKCU "${UNINSTALL}" "Publisher" "OMG Software"
@@ -81,6 +110,9 @@ Section "Uninstall"
     MessageBox MB_OK|MB_ICONSTOP "OMGMedia is still running. Close it, and then try again." /SD IDOK
     SetErrorLevel 2
     Abort
+  !insertmacro FindRules
+  StrCmp $0 0 0 +2
+    !insertmacro AsAdministrator '${NETSH} delete rule ${RULE}'
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\THIRD-PARTY-LICENSES.txt"
