@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -79,6 +80,27 @@ func (s *Server) addLibrary(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 	return send(w, http.StatusCreated, out)
 }
 
+// folders lists the folders inside one on the server, for choosing a library's.
+func (s *Server) folders(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	path, names, err := library.Folders(r.URL.Query().Get("path"))
+	if err != nil {
+		return invalid("That folder can't be opened: %v", err)
+	}
+	type folderJSON struct {
+		Name string `json:"name"`
+		Path string `json:"path"`
+	}
+	out := struct {
+		Path    string       `json:"path"`
+		Parent  string       `json:"parent,omitempty"` // left out at the top
+		Folders []folderJSON `json:"folders"`
+	}{Path: path, Folders: convert(names, func(n string) folderJSON { return folderJSON{n, filepath.Join(path, n)} })}
+	if parent := filepath.Dir(path); parent != path {
+		out.Parent = parent
+	}
+	return send(w, http.StatusOK, out)
+}
+
 func (s *Server) library(r *http.Request) (store.Library, error) {
 	id, err := pathID(r)
 	if err != nil {
@@ -151,10 +173,12 @@ type containerJSON struct {
 	ParentID  int64               `json:"parent_id,omitempty"`
 	Kind      store.ContainerKind `json:"kind"`
 	Title     string              `json:"title"`
+
+	ParentTitle string `json:"parent_title,omitempty"`
 }
 
 func toContainer(c store.Container) containerJSON {
-	return containerJSON{c.ID, c.LibraryID, c.ParentID, c.Kind, c.Title}
+	return containerJSON{c.ID, c.LibraryID, c.ParentID, c.Kind, c.Title, c.ParentTitle}
 }
 
 type progressJSON struct {
@@ -272,7 +296,14 @@ func (s *Server) container(w http.ResponseWriter, r *http.Request, _ auth.Sessio
 	if err != nil {
 		return err
 	}
-	return send(w, http.StatusOK, toContainer(c))
+	above, err := s.Store.Ancestors(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	return send(w, http.StatusOK, struct {
+		containerJSON
+		Ancestors []containerJSON `json:"ancestors"` // outermost first
+	}{toContainer(c), convert(above, toContainer)})
 }
 
 func (s *Server) children(w http.ResponseWriter, r *http.Request, session auth.Session) error {
@@ -325,11 +356,15 @@ func (s *Server) itemFile(r *http.Request) (store.Library, store.File, *media.In
 	if err != nil {
 		return store.Library{}, store.File{}, nil, err
 	}
-	f, info, err := s.Store.ItemFile(r.Context(), id)
+	return s.fileOf(r.Context(), id)
+}
+
+func (s *Server) fileOf(ctx context.Context, itemID int64) (store.Library, store.File, *media.Info, error) {
+	f, info, err := s.Store.ItemFile(ctx, itemID)
 	if err != nil {
 		return store.Library{}, store.File{}, nil, err
 	}
-	lib, err := s.Store.Library(r.Context(), f.LibraryID)
+	lib, err := s.Store.Library(ctx, f.LibraryID)
 	return lib, f, info, err
 }
 
@@ -357,6 +392,33 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request, session auth.Sessi
 }
 
 func (s *Server) itemArtwork(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	return s.sendArtwork(w, r, id)
+}
+
+// containerArtwork uses the picture of something inside.
+func (s *Server) containerArtwork(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	items, err := s.Store.Representatives(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if err := s.sendArtwork(w, r, item); !errors.Is(err, artwork.ErrNone) {
+			return err
+		}
+	}
+	return artwork.ErrNone
+}
+
+// sendArtwork answers with an item's picture, in the size asked for.
+func (s *Server) sendArtwork(w http.ResponseWriter, r *http.Request, itemID int64) error {
 	sizes := map[string]artwork.Size{
 		"": artwork.Small, "thumbnail": artwork.Thumbnail, "small": artwork.Small, "medium": artwork.Medium,
 	}
@@ -364,7 +426,7 @@ func (s *Server) itemArtwork(w http.ResponseWriter, r *http.Request, _ auth.Sess
 	if !ok {
 		return invalid("The size must be thumbnail, small or medium.")
 	}
-	lib, f, info, err := s.itemFile(r)
+	lib, f, info, err := s.fileOf(r.Context(), itemID)
 	if err != nil {
 		return err
 	}

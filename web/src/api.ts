@@ -1,0 +1,152 @@
+// The server's JSON API: how to call it, and what it sends.
+
+export type MediaKind = 'video' | 'audio' | 'photo';
+export type LibraryKind = 'videos' | 'music' | 'photos';
+export type ContainerKind = 'folder' | 'artist' | 'album' | 'series' | 'season' | 'year' | 'month';
+export type Role = 'admin' | 'viewer';
+
+export interface User {
+  id: number;
+  name: string;
+  role: Role;
+}
+
+export interface Library {
+  id: number;
+  name: string;
+  kind: LibraryKind;
+  dlna_visible: boolean;
+  items: number;
+  // Only admins are sent these.
+  root?: string;
+  missing?: number;
+  unreadable?: number;
+}
+
+export interface Container {
+  id: number;
+  library_id: number;
+  parent_id?: number;
+  kind: ContainerKind;
+  title: string;
+  parent_title?: string;
+}
+
+export interface ContainerDetails extends Container {
+  ancestors: Container[]; // outermost first
+}
+
+export interface Progress {
+  position: number; // seconds
+  completed: boolean;
+}
+
+export interface Item {
+  id: number;
+  library_id: number;
+  kind: MediaKind;
+  title: string;
+  artist?: string;
+  album_artist?: string;
+  album?: string;
+  disc?: number;
+  track?: number;
+  series?: string;
+  season?: number;
+  episode?: number;
+  year?: number;
+  taken?: string; // local time at the camera
+  duration?: number; // seconds
+  progress?: Progress;
+}
+
+export interface Stream {
+  index: number;
+  type: 'video' | 'audio' | 'subtitle';
+  codec: string;
+  language?: string;
+  title?: string;
+  width?: number;
+  height?: number;
+  bit_depth?: number;
+  hdr?: string;
+  channels?: number;
+  cover?: boolean;
+}
+
+export interface ItemDetails extends Item {
+  file: { container: string; size: number; path?: string; streams: Stream[] };
+}
+
+export interface List {
+  containers: Container[];
+  items: Item[];
+  total: number;
+}
+
+export interface Decision {
+  method: 'direct' | 'none';
+  url?: string;
+  mime_type?: string;
+  reasons: string[];
+  position: number;
+}
+
+export interface Scan {
+  library_id: number;
+  scanning: boolean;
+  last_scan?: string;
+  failed: boolean;
+  unavailable: boolean;
+}
+
+export interface Folders {
+  path: string;
+  parent?: string;
+  folders: { name: string; path: string }[];
+}
+
+/** A request that failed. The message can be shown to people. */
+export class APIError extends Error {
+  constructor(
+    readonly status: number, // 0 if there was no answer
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export function loggedOut(error: unknown): boolean {
+  return error instanceof APIError && error.code === 'not_logged_in';
+}
+
+export async function call<T = void>(
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+  options: { signal?: AbortSignal; keepalive?: boolean } = {},
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch('/api/v1' + path, {
+      ...options,
+      method,
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? null : JSON.stringify(body),
+    });
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    throw new APIError(0, 'offline', "The server can't be reached. Check that it's running.");
+  }
+  const isJSON = response.headers.get('Content-Type')?.startsWith('application/json');
+  const data: unknown = isJSON ? await response.json() : undefined;
+  if (!response.ok) {
+    const { code, message } = (data as { error?: { code: string; message: string } } | undefined)?.error ?? {
+      code: 'unknown',
+      message: `The server answered with an error (${response.status}).`,
+    };
+    throw new APIError(response.status, code, message);
+  }
+  return data as T;
+}

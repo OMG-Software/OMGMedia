@@ -70,6 +70,9 @@ func (m *Manager) Run(ctx context.Context) error {
 	m.mu.Unlock()
 
 	libs, err := m.Scanner.Store.Libraries(ctx)
+	if ctx.Err() != nil {
+		return nil // told to stop while starting
+	}
 	if err != nil {
 		return err
 	}

@@ -145,7 +145,9 @@ func videoReasons(v media.Stream, caps Capabilities) []string {
 	var reasons []string
 	over := func(limit float64, value float64) bool { return limit > 0 && value > limit }
 	l := caps.Video[v.Codec]
-	if over(float64(l.Width), float64(v.Width)) || over(float64(l.Height), float64(v.Height)) {
+	// A decoder that manages 1920×1080 also manages 1080×1920.
+	long, short := max(v.Width, v.Height), min(v.Width, v.Height)
+	if over(float64(max(l.Width, l.Height)), float64(long)) || over(float64(min(l.Width, l.Height)), float64(short)) {
 		reasons = append(reasons, fmt.Sprintf("the picture is too large (%d×%d, at most %d×%d)", v.Width, v.Height, l.Width, l.Height))
 	}
 	if over(float64(l.BitDepth), float64(v.BitDepth)) {

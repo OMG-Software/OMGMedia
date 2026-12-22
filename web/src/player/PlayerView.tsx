@@ -1,0 +1,273 @@
+import { Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
+import { clock, subtitle } from '../format';
+import { Picture } from '../parts/Picture';
+import { player, type State } from './player';
+import { pageState, usePlayer } from './usePlayer';
+
+const hideAfter = 3000;
+
+/** Shows whatever is playing: films over the page, music along the bottom. */
+export function PlayerView() {
+  const state = usePlayer();
+  const covering = useVideoCover(state);
+  if (!state.item) return null;
+  return covering ? <Film state={state} /> : state.item.kind === 'audio' ? <MusicBar state={state} /> : null;
+}
+
+/** Reports whether a film covers the page, and stops it on leaving. */
+function useVideoCover(state: State): boolean {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { cover } = pageState(location);
+  const isVideo = state.item?.kind === 'video';
+  const was = useRef(false);
+  useEffect(() => {
+    if (cover === 'video') {
+      // After a reload nothing is playing, so there's nothing to show.
+      if (!player.current().item) {
+        void navigate(location, { replace: true, state: { ...pageState(location), cover: undefined }, preventScrollReset: true });
+      }
+    } else if (was.current && player.current().item?.kind === 'video') {
+      player.close();
+    }
+    was.current = cover === 'video';
+  }, [cover, location, navigate]);
+  return cover === 'video' && isVideo;
+}
+
+function Film({ state }: { state: State }) {
+  const navigate = useNavigate();
+  const box = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(true);
+  const [full, setFull] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const item = state.item;
+
+  const wake = useCallback(() => {
+    setVisible(true);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setVisible(false), hideAfter);
+  }, []);
+
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const before = document.activeElement;
+    element.prepend(player.media);
+    element.focus();
+    timer.current = setTimeout(() => setVisible(false), hideAfter);
+    const onChange = () => setFull(document.fullscreenElement === element);
+    document.addEventListener('fullscreenchange', onChange);
+    return () => {
+      clearTimeout(timer.current);
+      document.removeEventListener('fullscreenchange', onChange);
+      if (document.fullscreenElement) void document.exitFullscreen();
+      player.media.remove();
+      if (before instanceof HTMLElement) before.focus({ preventScroll: true });
+    };
+  }, []);
+
+  const toggleFull = useCallback(() => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else if (box.current?.requestFullscreen) void box.current.requestFullscreen().catch(() => undefined);
+    // An iPhone only lets the video itself fill the screen.
+    else (player.media as { webkitEnterFullscreen?: () => void }).webkitEnterFullscreen?.();
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      wake();
+      const target = event.target as HTMLElement;
+      const keys: Record<string, () => void> = {
+        ' ': () => player.toggle(),
+        k: () => player.toggle(),
+        ArrowLeft: () => player.skip(-1),
+        ArrowRight: () => player.skip(1),
+        ArrowUp: () => player.setVolume(Math.min(1, player.media.volume + 0.1)),
+        ArrowDown: () => player.setVolume(Math.max(0, player.media.volume - 0.1)),
+        m: () => player.toggleMute(),
+        f: toggleFull,
+        n: () => player.next(),
+        p: () => player.previous(),
+        Escape: () => void navigate(-1), // in full screen, the browser takes this first
+      };
+      const action = keys[event.key];
+      // Buttons and sliders have their own uses for these.
+      if (!action || (event.key === ' ' && target.closest('button, a')) || (event.key.startsWith('Arrow') && target.closest('input'))) return;
+      event.preventDefault();
+      action();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [navigate, toggleFull, wake]);
+
+  const onPicture = (event: PointerEvent) => {
+    if ((event.target as HTMLElement) !== player.media) return;
+    if (event.pointerType === 'mouse') player.toggle();
+    else if (visible) setVisible(false);
+    else wake();
+  };
+
+  if (!item) return null;
+  const showControls = visible || state.paused || state.problems.length > 0;
+  return (
+    <div
+      ref={box}
+      className={showControls ? 'film' : 'film idle'}
+      role="dialog"
+      aria-modal
+      aria-label={item.title}
+      tabIndex={-1}
+      onPointerMove={(e) => e.pointerType === 'mouse' && wake()}
+      onPointerUp={onPicture}
+      onFocus={wake}
+      onDoubleClick={(e) => e.target === player.media && toggleFull()}
+    >
+      <div className="film-top">
+        <button type="button" className="icon" onClick={() => void navigate(-1)} aria-label="Close">
+          <X aria-hidden />
+        </button>
+        <div>
+          <h2>{item.title}</h2>
+          <p>{subtitle(item)}</p>
+        </div>
+      </div>
+      {state.loading && !state.problems.length && <div className="spinner" role="status" aria-label="Loading" />}
+      <Problems state={state} />
+      <div className="film-controls">
+        <Position state={state} />
+        <div className="buttons">
+          <Transport state={state} skips />
+          <span className="spacer" />
+          <Volume state={state} />
+          <button type="button" className="icon" onClick={toggleFull} aria-label={full ? 'Leave full screen' : 'Full screen'}>
+            {full ? <Minimize aria-hidden /> : <Maximize aria-hidden />}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MusicBar({ state }: { state: State }) {
+  const { item } = state;
+  useEffect(() => {
+    document.body.classList.add('has-music');
+    return () => document.body.classList.remove('has-music');
+  }, []);
+  if (!item) return null;
+  return (
+    <section className="music-bar" aria-label="Now playing">
+      <Picture of={item} size="thumbnail" />
+      <div className="row-text">
+        <span className="card-title">{item.title}</span>
+        <span className="card-subtitle">{subtitle(item)}</span>
+      </div>
+      {state.problems.length > 0 ? <Problems state={state} /> : <Position state={state} />}
+      <div className="buttons">
+        <Transport state={state} />
+        <Volume state={state} />
+        <button type="button" className="icon" onClick={() => player.close()} aria-label="Stop">
+          <X aria-hidden />
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function Problems({ state }: { state: State }) {
+  const { item, problems } = state;
+  if (!problems.length || !item) return null;
+  return (
+    <div className="problems" role="alert">
+      <strong>This can't be played here</strong>
+      <ul>
+        {problems.map((problem) => (
+          <li key={problem}>{problem}</li>
+        ))}
+      </ul>
+      {item.kind === 'video' && (
+        <Link to={`/item/${item.id}`} replace>
+          About this file
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function Transport({ state, skips = false }: { state: State; skips?: boolean }) {
+  const { previous, next } = state.neighbours;
+  return (
+    <>
+      {(previous || next || !skips) && (
+        <button type="button" className="icon" onClick={() => player.previous()} aria-label="Previous">
+          <SkipBack aria-hidden />
+        </button>
+      )}
+      {skips && (
+        <button type="button" className="icon" onClick={() => player.skip(-1)} aria-label="Back 10 seconds">
+          <RotateCcw aria-hidden />
+        </button>
+      )}
+      <button type="button" className="icon main" onClick={() => player.toggle()} aria-label={state.paused ? 'Play' : 'Pause'}>
+        {state.paused ? <Play aria-hidden /> : <Pause aria-hidden />}
+      </button>
+      {skips && (
+        <button type="button" className="icon" onClick={() => player.skip(1)} aria-label="Forward 10 seconds">
+          <RotateCw aria-hidden />
+        </button>
+      )}
+      {(previous || next || !skips) && (
+        <button type="button" className="icon" onClick={() => player.next()} disabled={!next} aria-label="Next">
+          <SkipForward aria-hidden />
+        </button>
+      )}
+    </>
+  );
+}
+
+function Position({ state }: { state: State }) {
+  const { time, duration } = state;
+  return (
+    <div className="position">
+      <span>{clock(time)}</span>
+      <input
+        type="range"
+        min={0}
+        max={duration || 1}
+        step={duration > 60 ? 1 : 0.1}
+        value={Math.min(time, duration || 1)}
+        style={{ '--filled': `${duration ? (time / duration) * 100 : 0}%` }}
+        onChange={(e) => player.seek(Number(e.target.value))}
+        aria-label="Position"
+        aria-valuetext={`${clock(time)} of ${clock(duration)}`}
+      />
+      <span>{clock(duration)}</span>
+    </div>
+  );
+}
+
+function Volume({ state }: { state: State }) {
+  const volume = state.muted ? 0 : state.volume;
+  return (
+    <div className="volume">
+      <button type="button" className="icon" onClick={() => player.toggleMute()} aria-label={state.muted ? 'Unmute' : 'Mute'}>
+        {volume === 0 ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
+      </button>
+      <input
+        type="range"
+        min={0}
+        max={1}
+        step={0.05}
+        value={volume}
+        style={{ '--filled': `${volume * 100}%` }}
+        onChange={(e) => player.setVolume(Number(e.target.value))}
+        aria-label="Volume"
+        aria-valuetext={`${Math.round(volume * 100)}%`}
+      />
+    </div>
+  );
+}

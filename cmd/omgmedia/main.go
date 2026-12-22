@@ -26,6 +26,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
 	"github.com/OMG-Software/OMGMedia/internal/store"
+	"github.com/OMG-Software/OMGMedia/web"
 )
 
 func main() {
@@ -116,11 +117,11 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		Scanner:  &library.Scanner{Store: db, Prober: probe.Prober{Program: ffprobe}, Log: log},
 		Interval: cfg.Library.RescanInterval,
 	}
-	web := &api.Server{
+	server := &api.Server{
 		Store: db, Auth: accounts, Libraries: libraries, Artwork: pictures, Events: &events.Hub{},
-		Log: log, Hosts: cfg.Web.AllowedHosts, Stopping: ctx.Done(),
+		UI: web.Handler(), Log: log, Hosts: cfg.Web.AllowedHosts, Stopping: ctx.Done(),
 	}
-	libraries.Changed = web.PublishScan
+	libraries.Changed = server.PublishScan
 
 	log.Info("started", "version", version(), "web", listener.Addr().String(), "data_dir", cfg.DataDir)
 	if setup {
@@ -130,7 +131,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		lifecycle.Task{Name: "libraries", Run: libraries.Run},
 		lifecycle.Task{Name: "web", Run: func(ctx context.Context) error {
 			return httpserver.Run(ctx, httpserver.Config{
-				Listener: listener, Handler: web.Handler(), Log: log, TLSCert: cfg.Web.TLSCert, TLSKey: cfg.Web.TLSKey,
+				Listener: listener, Handler: server.Handler(), Log: log, TLSCert: cfg.Web.TLSCert, TLSKey: cfg.Web.TLSKey,
 			})
 		}},
 	)

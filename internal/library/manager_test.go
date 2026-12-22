@@ -163,3 +163,12 @@ func TestManagerStartsAndStopsLibraries(t *testing.T) {
 		t.Errorf("left behind: %v, %v", libs, err)
 	}
 }
+
+func TestManagerStoppedWhileStarting(t *testing.T) {
+	f := newFixture(t, media.Music)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := (&Manager{Scanner: f.scan, Interval: time.Hour}).Run(ctx); err != nil {
+		t.Errorf("got %v", err)
+	}
+}

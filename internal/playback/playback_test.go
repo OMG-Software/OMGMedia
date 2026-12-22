@@ -94,7 +94,7 @@ func TestLimits(t *testing.T) {
 	caps := Browser
 	caps.Video = map[string]VideoLimits{"h264": {Width: 1920, Height: 1080, BitDepth: 8, FrameRate: 30, Level: 41}}
 	for want, change := range map[string]func(*media.Stream){
-		"":                         func(*media.Stream) {},
+		"":                         func(v *media.Stream) { v.Width, v.Height = v.Height, v.Width },
 		"too large (3840×2160":     func(v *media.Stream) { v.Width, v.Height = 3840, 2160 },
 		"10-bit H.264":             func(v *media.Stream) { v.BitDepth = 10 },
 		"59.94 frames a second is": func(v *media.Stream) { v.FrameRate = 59.94 },

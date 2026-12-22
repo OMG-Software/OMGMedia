@@ -1,0 +1,52 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { createBrowserRouter } from 'react-router';
+import { RouterProvider } from 'react-router/dom';
+import { client } from './data';
+import { ContainerPage } from './pages/ContainerPage';
+import { Home } from './pages/Home';
+import { ItemPage } from './pages/ItemPage';
+import { LibraryPage } from './pages/LibraryPage';
+import { SearchPage } from './pages/SearchPage';
+import { Session } from './pages/Session';
+import { Settings } from './pages/Settings';
+import { Shell } from './pages/Shell';
+import { Crash, NotFound } from './parts/Message';
+import './styles.css';
+
+const router = createBrowserRouter([
+  {
+    element: <Session />,
+    errorElement: <Crash />,
+    children: [
+      {
+        element: <Shell />,
+        children: [
+          {
+            errorElement: <Crash />,
+            children: [
+              { index: true, element: <Home /> },
+              { path: 'library/:id/:view?', element: <LibraryPage /> },
+              { path: 'container/:id', element: <ContainerPage /> },
+              { path: 'item/:id', element: <ItemPage /> },
+              { path: 'search', element: <SearchPage /> },
+              { path: 'settings', element: <Settings /> },
+              { path: '*', element: <NotFound /> },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+]);
+
+const root = document.getElementById('root');
+if (!root) throw new Error('index.html has no root');
+createRoot(root).render(
+  <StrictMode>
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  </StrictMode>,
+);

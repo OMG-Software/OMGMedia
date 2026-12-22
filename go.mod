@@ -2,6 +2,9 @@ module github.com/OMG-Software/OMGMedia
 
 go 1.27.5
 
+// Some npm packages contain Go code.
+ignore ./web/node_modules
+
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/fsnotify/fsnotify v1.10.1

@@ -2,7 +2,7 @@
 
 A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs.
 
-**Status: M0 (foundations), M1 (library) and M2 (API and streaming) are built.** The server scans libraries and serves them through a JSON API with logins, but there is no web page and no DLNA yet. The next step is M3 (web UI) or M4 (DLNA server) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
+**Status: M0 (foundations), M1 (library), M2 (API and streaming) and M3 (web UI) are built.** You can set up the server, browse libraries and play files the browser supports. There is no DLNA yet. The next step is M4 (DLNA server) in [docs/implementation-plan.md](docs/implementation-plan.md). Update this line when that changes.
 
 ## Before you start work
 
@@ -14,11 +14,14 @@ A DLNA media server in Go with a web interface. Devices on the LAN find and brow
 
 | Target | Purpose |
 |---|---|
-| `make check` | Formatting, `go.mod`, vet, staticcheck and race tests. Must pass before work is called done |
+| `make check` | Formatting, `go.mod`, vet, staticcheck, race tests, and the web UI's types, lint and unit tests. Must pass before work is called done |
+| `make e2e` | Build, then try the server in a browser. Run it after changing the API or `web/` |
 | `make fmt` | Fix formatting |
 | `make dev` | Run the server with its data in `.dev/` |
+| `make web-dev` | Serve the web UI with live reloading on port 5173, alongside `make dev` |
 | `make samples` | Generate test media in `testdata/media/` (about a second) |
-| `make build` | Build the static binary, `bin/omgmedia` |
+| `make web` | Build the web UI into `web/dist`, which the server embeds |
+| `make build` | Build the static binary, `bin/omgmedia`, web UI included |
 
 To try the server, add a library, then start it:
 
@@ -26,9 +29,9 @@ To try the server, add a library, then start it:
 go run ./cmd/omgmedia -data-dir .dev library add -kind videos -dlna no testdata/media
 ```
 
-The API is on `:8080`. Creating the first account from another machine needs the `setup_code` in the log.
+The web UI and API are on `:8080`. A plain `go run` or `go build` includes the web UI only if `make web` has been run. Creating the first account from another machine needs the `setup_code` in the log.
 
-`make check` needs a C compiler for the race detector, and ffmpeg for the sample test, which is skipped without it except in CI.
+`make check` needs Node, a C compiler for the race detector, and ffmpeg for the sample test, which is skipped without it except in CI.
 
 ## Terms
 
@@ -149,6 +152,7 @@ Response headers: `contentFeatures.dlna.org` (when asked with `getcontentFeature
 ## Testing
 
 - Every bug found on a device gets a regression test built from its captured request.
+- Browser tests are in `web/e2e`, each with its own server and generated media. They also check accessibility, so call `checkAccessibility` on new screens.
 - Use `testing/synctest` for timers and expiry. No `time.Sleep` in tests.
 - Every `Renderer` implementation runs the shared contract tests.
 - Passing in VLC doesn't prove a TV works. Only record results in the plan's compatibility table after testing on that device, and say clearly what wasn't tested.
@@ -163,6 +167,9 @@ Response headers: `contentFeatures.dlna.org` (when asked with `getcontentFeature
 - Pass `context.Context` first. Every goroutine needs an owner that stops it.
 - Wrap errors with `%w` and useful context. Log with `log/slog`, once, where the error is handled.
 - Migrations are `internal/store/migrations/NNNN_name.sql`, numbered without gaps, and only go forward. Never edit one that has been released.
+- The web UI is in `web/`: React, TypeScript, Vite and plain CSS. Server data lives in the query cache (`data.ts`) and live events keep it fresh (`live.ts`). The player (`player/player.ts`) is outside React.
+- Lists can be huge, so refer to them by API path and index, as `Queue` does, and never load a whole one.
+- The web UI must work over plain HTTP on a LAN address, which browsers don't treat as secure: no service workers, `crypto.randomUUID` or clipboard. The content policy also forbids inline scripts, styles and `data:` addresses.
 - Describe the product as "DLNA-compatible", never "DLNA certified".
 
 ## Development machine

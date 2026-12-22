@@ -14,3 +14,11 @@
 
 # Local tool settings
 /.claude/settings.local.json
+
+# Web interface: packages, build output (make web) and test results
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+/web/test-results/
+/web/playwright-report/
+*.tsbuildinfo

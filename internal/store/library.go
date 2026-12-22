@@ -157,9 +157,12 @@ type Container struct {
 	ParentID  int64 // 0 at the top level
 	Kind      ContainerKind
 	Title     string
+	// ParentTitle tells apart albums with the same name, and months.
+	ParentTitle string
 }
 
-const containerColumns = `id, library_id, coalesce(parent_id, 0), kind, title`
+const containerColumns = `id, library_id, coalesce(parent_id, 0), kind, title,
+	coalesce((SELECT p.title FROM containers p WHERE p.id = containers.parent_id), '')`
 
 // Page selects part of a list. A Limit of 0 means no limit.
 type Page struct{ Offset, Limit int }
@@ -208,6 +211,30 @@ func (s *Store) Children(ctx context.Context, containerID int64, p Page) ([]Cont
 // played.
 func (s *Store) Container(ctx context.Context, id int64) (Container, error) {
 	return one(query(ctx, s.db, scanContainer, `SELECT `+containerColumns+` FROM containers WHERE id = ?`, id))
+}
+
+// Ancestors returns the containers that a container is inside, outermost
+// first.
+func (s *Store) Ancestors(ctx context.Context, id int64) ([]Container, error) {
+	return query(ctx, s.db, scanContainer, `
+		WITH RECURSIVE above (above_id, distance) AS (
+			SELECT parent_id, 1 FROM containers WHERE id = ? AND parent_id IS NOT NULL
+			UNION ALL
+			SELECT parent_id, distance + 1 FROM containers JOIN above ON id = above_id WHERE parent_id IS NOT NULL)
+		SELECT `+containerColumns+` FROM containers JOIN above ON id = above_id ORDER BY distance DESC`, id)
+}
+
+// Representatives returns a few playable items from a container, at any
+// depth, that could provide a picture for it.
+func (s *Store) Representatives(ctx context.Context, containerID int64) ([]int64, error) {
+	const enough = 4
+	return query(ctx, s.db, func(rows *sql.Rows, id *int64) error { return rows.Scan(id) }, `
+		WITH RECURSIVE inside (inside_id) AS (
+			SELECT ?
+			UNION ALL
+			SELECT id FROM containers JOIN inside ON parent_id = inside_id)
+		SELECT v.id FROM inside JOIN container_items ci ON ci.container_id = inside_id JOIN visible_items v ON v.id = ci.item_id
+		ORDER BY ci.position, v.sort_title, v.id LIMIT ?`, containerID, enough)
 }
 
 // Listing is part of a container's contents. Containers come before items.
@@ -275,7 +302,7 @@ func (s *Store) libraryOf(ctx context.Context, containerID int64) (id int64) {
 }
 
 func scanContainer(rows *sql.Rows, c *Container) error {
-	return rows.Scan(&c.ID, &c.LibraryID, &c.ParentID, &c.Kind, &c.Title)
+	return rows.Scan(&c.ID, &c.LibraryID, &c.ParentID, &c.Kind, &c.Title, &c.ParentTitle)
 }
 
 // ContainerItems returns the playable items directly inside a container, in

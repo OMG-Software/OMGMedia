@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0, M1 and M2 are built; M3 and M4 are next, in either order**. Last updated 2026-12-22.
+Status: **M0 to M3 are built; M4 is next**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -34,7 +34,7 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | ID | Decision | Default | Why | Needed by |
 |---|---|---|---|---|
 | D1 | Go module path | `github.com/OMG-Software/OMGMedia` | Matches the sibling projects. Confirmed by the owner | Settled |
-| D2 | Web UI stack | **Open.** React, TypeScript, Vite, embedded with `go:embed` | The player, queue and live cast state suit a client-side app; embedding keeps one binary | M3 |
+| D2 | Web UI stack | React, TypeScript, Vite, embedded with `go:embed` | The player, queue and live cast state suit a client-side app; embedding keeps one binary. Accepted by the owner | Settled |
 | D3 | Target devices | **Open.** No physical devices named yet | Decides which workarounds matter | M4 exit |
 | D4 | Changing files on disk | **Open.** Libraries are read-only unless write access is enabled for that library | Rename and delete bugs destroy user data | M8 |
 | D5 | Libraries visible over DLNA | Explicit choice when a library is created | DLNA has no login, so shared means visible to the whole LAN | M4 |
@@ -114,7 +114,7 @@ internal/auth/        users, sessions, signed media URLs
 internal/api/         JSON API, SSE and the web listener's protections
 internal/events/      passes news to connected browsers
 internal/httpserver/  runs a listener as a lifecycle task
-web/                  frontend source; build output is embedded
+web/                  web UI source, embed.go and browser tests; dist/ is embedded
 testdata/             generated samples and captured device traffic
 ```
 
@@ -183,8 +183,8 @@ All under `/api/v1`, on the web listener.
 | Area | Endpoints |
 |---|---|
 | Auth | `/setup`, `POST /login`, `POST /logout`, `GET /me`, `PUT /me/password`, `/users` |
-| Libraries | `/libraries`, `POST /libraries/{id}/scan` |
-| Browse | `GET /libraries/{id}/items`, `GET /libraries/{id}/containers?kind=`, `GET /containers/{id}`, `GET /containers/{id}/children`, `GET /items/{id}`, `GET /items/{id}/artwork`, `GET /search` |
+| Libraries | `/libraries`, `POST /libraries/{id}/scan`, `GET /folders` |
+| Browse | `GET /libraries/{id}/items`, `GET /libraries/{id}/containers?kind=`, `GET /containers/{id}`, `GET /containers/{id}/children`, `GET /containers/{id}/artwork`, `GET /items/{id}`, `GET /items/{id}/artwork`, `GET /search` |
 | Manage | `PATCH /items/{id}`, `POST /items/{id}/move`, `DELETE /items/{id}`, `/uploads`, `/trash`, `/playlists` |
 | Play | `POST /items/{id}/playback` (browser sends capabilities, gets a decision and URL), `GET /items/{id}/stream`, `PUT /items/{id}/progress` |
 | Cast | `GET /renderers`, `/cast/sessions`, `POST /cast/sessions/{id}/commands` |
@@ -275,7 +275,7 @@ Notes:
 
 **Exit check:** log in with `curl`, browse, and seek within a file using range requests. *Passed on 2026-12-22.*
 
-### M3: Web UI
+### M3: Web UI (built)
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
@@ -286,7 +286,14 @@ Notes:
 | M3.5 | Send real browser capabilities to the server | M2.5 | Decisions use `mediaCapabilities` results, not user-agent guesses |
 | M3.6 | Browser end-to-end tests | M3.4 | Login, browse, play and resume run in CI |
 
-**Exit check:** first-run setup to watching a film using only the browser.
+Notes:
+
+- TypeScript stays at 6 until typescript-eslint supports 7.
+- Adding a library uses `GET /folders`, which lets an admin look through the server's folders.
+- A queue is a place in a list, not a copy of one. M5 moves queues for casting to the server.
+- Chrome plays H.264 in MKV itself, so many MKV films work before M6.
+
+**Exit check:** first-run setup to watching a film using only the browser. *Passed on 2026-12-22 in Chromium, as an automated test.* Firefox and WebKit are run by CI only. Real Safari and a real phone haven't been tried.
 
 ### M4: DLNA media server
 

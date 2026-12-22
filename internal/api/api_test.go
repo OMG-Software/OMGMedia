@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -182,12 +183,12 @@ func TestWhoMayDoWhat(t *testing.T) {
 	viewer := f.viewer(admin)
 	nobody := f.client()
 	forAdmins := []string{
-		"GET /users", "POST /users", "PATCH /users/1", "DELETE /users/1", "POST /libraries",
+		"GET /users", "GET /folders", "POST /users", "PATCH /users/1", "DELETE /users/1", "POST /libraries",
 		"PATCH /libraries/1", "DELETE /libraries/1", "POST /libraries/1/scan",
 	}
 	forAll := []string{
 		"GET /me", "PUT /me/password", "GET /libraries", "GET /libraries/1/items", "GET /libraries/1/containers",
-		"GET /containers/1", "GET /containers/1/children", "GET /search", "GET /items/1", "GET /items/1/artwork",
+		"GET /containers/1", "GET /containers/1/children", "GET /containers/1/artwork", "GET /search", "GET /items/1", "GET /items/1/artwork",
 		"GET /items/1/stream", "HEAD /items/1/stream", "POST /items/1/playback", "PUT /items/1/progress", "GET /events", "POST /logout",
 	}
 	for _, route := range append(slices.Clone(forAdmins), forAll...) {
@@ -430,6 +431,10 @@ func TestBrowseAndPlay(t *testing.T) {
 		t.Errorf("unchanged artwork: %d", w.Code)
 	}
 	c.want(400, "GET", picture+"?size=huge", "", nil)
+	if w := c.do("GET", fmt.Sprintf("/api/v1/containers/%d/artwork", top.Containers[0].ID), ""); w.Code != 200 || w.Header().Get("Content-Type") != "image/jpeg" {
+		t.Errorf("folder artwork: %d %v", w.Code, w.Header())
+	}
+	c.want(404, "GET", "/api/v1/containers/999/artwork", "", nil)
 
 	// Only admins are told where files are.
 	var full struct{ File fileJSON }
@@ -453,6 +458,51 @@ func TestBrowseAndPlay(t *testing.T) {
 	}
 }
 
+func TestContainerDetails(t *testing.T) {
+	f := newFixture(t)
+	c := f.admin()
+	id, root := c.addSamples("music", "tone.mp3")
+	var albums listJSON
+	c.want(200, "GET", fmt.Sprintf("/api/v1/libraries/%d/containers?kind=album", id), "", &albums)
+	if len(albums.Containers) != 1 || albums.Containers[0].ParentTitle == "" {
+		t.Fatalf("albums are %+v", albums)
+	}
+	var album struct {
+		Title     string
+		Ancestors []containerJSON
+	}
+	c.want(200, "GET", fmt.Sprintf("/api/v1/containers/%d", albums.Containers[0].ID), "", &album)
+	if len(album.Ancestors) != 1 || album.Ancestors[0].Kind != store.Artist || album.Ancestors[0].Title != albums.Containers[0].ParentTitle {
+		t.Errorf("got %+v", album)
+	}
+
+	var folders struct {
+		Path, Parent string
+		Folders      []struct{ Name, Path string }
+	}
+	c.want(200, "GET", "/api/v1/folders?path="+url.QueryEscape(filepath.Dir(root)), "", &folders)
+	if len(folders.Folders) != 1 || folders.Folders[0].Path != root || folders.Parent == "" {
+		t.Errorf("got %+v", folders)
+	}
+	c.want(400, "GET", "/api/v1/folders?path=nowhere", "", nil)
+}
+
+func TestInterface(t *testing.T) {
+	f := newFixture(t)
+	f.server.UI = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "page") })
+	f.handler = f.server.Handler()
+	c := f.client()
+	if w := c.do("GET", "/library/1", ""); w.Body.String() != "page" {
+		t.Errorf("got %d %s", w.Code, w.Body)
+	}
+	if w := c.do("GET", "/api/v2/me", ""); w.Code != 404 || w.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("got %d %s", w.Code, w.Body)
+	}
+	if w := c.do("GET", "/", "", "Host", "evil.example"); w.Code != 421 {
+		t.Errorf("foreign host: %d", w.Code)
+	}
+}
+
 func TestProgress(t *testing.T) {
 	f := newFixture(t)
 	jo := f.admin()
@@ -461,17 +511,17 @@ func TestProgress(t *testing.T) {
 	var list listJSON
 	jo.want(200, "GET", fmt.Sprintf("/api/v1/libraries/%d/items", id), "", &list)
 	item := list.Items[0]
-	url := fmt.Sprintf("/api/v1/items/%d", item.ID)
+	path := fmt.Sprintf("/api/v1/items/%d", item.ID)
 	saved := func(c *client) *progressJSON {
 		t.Helper()
 		var got itemJSON
-		c.want(200, "GET", url, "", &got)
+		c.want(200, "GET", path, "", &got)
 		return got.Progress
 	}
 	if saved(jo) != nil {
 		t.Error("progress before playing")
 	}
-	jo.want(200, "PUT", url+"/progress", `{"position":0.5}`, nil)
+	jo.want(200, "PUT", path+"/progress", `{"position":0.5}`, nil)
 	if saved(sam) != nil {
 		t.Error("someone else's progress is showing")
 	}
@@ -481,7 +531,7 @@ func TestProgress(t *testing.T) {
 		t.Errorf("after a restart: %+v", p)
 	}
 	var d struct{ Position float64 }
-	jo.want(200, "POST", url+"/playback", `{}`, &d)
+	jo.want(200, "POST", path+"/playback", `{}`, &d)
 	if d.Position != 0.5 {
 		t.Errorf("resuming from %v", d.Position)
 	}
@@ -492,13 +542,13 @@ func TestProgress(t *testing.T) {
 		`{"position":0.25,"completed":true}`: {Position: 0.25, Completed: true},
 	} {
 		var got progressJSON
-		jo.want(200, "PUT", url+"/progress", body, &got)
+		jo.want(200, "PUT", path+"/progress", body, &got)
 		if p := saved(jo); got != want || p == nil || *p != want {
 			t.Errorf("%s: answered %+v and saved %+v, want %+v", body, got, p, want)
 		}
 	}
 	for _, bad := range []string{`{}`, `{"position":-1}`, `{"position":1e300}`, `{"position":"x"}`} {
-		jo.want(400, "PUT", url+"/progress", bad, nil)
+		jo.want(400, "PUT", path+"/progress", bad, nil)
 	}
 	jo.want(404, "PUT", "/api/v1/items/999/progress", `{"position":1}`, nil)
 }

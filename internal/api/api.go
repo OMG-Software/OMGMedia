@@ -38,6 +38,8 @@ type Server struct {
 	Artwork   *artwork.Cache
 	Events    *events.Hub
 	Log       *slog.Logger
+	// UI serves everything that isn't the API. It may be nil.
+	UI http.Handler
 	// Hosts are extra names the server may be reached by.
 	Hosts []string
 	// Stopping is closed when the server is shutting down, to end requests
@@ -88,6 +90,7 @@ func (s *Server) Handler() http.Handler {
 	route(store.Admin, "DELETE "+v1+"/users/{id}", s.deleteUser)
 
 	route(store.Viewer, "GET "+v1+"/libraries", s.libraries)
+	route(store.Admin, "GET "+v1+"/folders", s.folders)
 	route(store.Admin, "POST "+v1+"/libraries", s.addLibrary)
 	route(store.Admin, "PATCH "+v1+"/libraries/{id}", s.updateLibrary)
 	route(store.Admin, "DELETE "+v1+"/libraries/{id}", s.deleteLibrary)
@@ -97,6 +100,7 @@ func (s *Server) Handler() http.Handler {
 
 	route(store.Viewer, "GET "+v1+"/containers/{id}", s.container)
 	route(store.Viewer, "GET "+v1+"/containers/{id}/children", s.children)
+	route(store.Viewer, "GET "+v1+"/containers/{id}/artwork", s.containerArtwork)
 	route(store.Viewer, "GET "+v1+"/search", s.search)
 	route(store.Viewer, "GET "+v1+"/items/{id}", s.item)
 	route(store.Viewer, "GET "+v1+"/items/{id}/artwork", s.itemArtwork)
@@ -106,7 +110,10 @@ func (s *Server) Handler() http.Handler {
 
 	route(store.Viewer, "GET "+v1+"/events", s.events)
 
-	public("/", func(http.ResponseWriter, *http.Request) error { return store.ErrNotFound })
+	public("/api/", func(http.ResponseWriter, *http.Request) error { return store.ErrNotFound })
+	if s.UI != nil {
+		mux.Handle("/", s.UI)
+	}
 	return s.protect(mux)
 }
 
