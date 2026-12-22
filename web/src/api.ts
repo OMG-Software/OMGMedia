@@ -21,6 +21,7 @@ export interface Library {
   items: number;
   prepare: Prepare;
   public: boolean; // whether guests may see it
+  online_pictures: boolean; // whether it gets pictures from the internet
   // Only admins are sent these.
   root?: string;
   missing?: number;
@@ -29,6 +30,22 @@ export interface Library {
 
 /** Which films get a copy by themselves: none, those that had to be converted, or all that need it. */
 export type Prepare = 'off' | 'played' | 'all';
+
+/** How it's going with pictures from the internet, which only admins are told. */
+export interface Online {
+  key: boolean; // whether there's one for TMDB, which is never sent
+  problems: string[];
+  libraries: { id: number; found: number; none: number; refused: number; failed: number; waiting: number; need_key: number }[];
+}
+
+/** What came of looking for a picture of one thing. */
+export interface OnlineState {
+  state: '' | 'waiting' | 'found' | 'none' | 'unsure' | 'refused' | 'failed'; // empty if it wasn't looked for
+  kind: '' | 'album' | 'series' | 'film';
+  picture: boolean; // whether there's one now
+  error: string;
+  need_key: boolean;
+}
 
 export interface Container {
   id: number;

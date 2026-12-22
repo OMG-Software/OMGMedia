@@ -101,5 +101,6 @@ function ViewList({ library, view }: { library: Library; view: View }) {
       {view.kind === 'series' && <p>Episodes are recognised by names such as “Show S01E02”.</p>}
     </Message>
   );
-  return <EntryList path={path} layout={view.layout} libraryID={library.id} empty={empty} />;
+  const posters = view.kind === 'series' && library.online_pictures;
+  return <EntryList path={path} layout={posters ? 'tall' : view.layout} libraryID={library.id} empty={empty} />;
 }

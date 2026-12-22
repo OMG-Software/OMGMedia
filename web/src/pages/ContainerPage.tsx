@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, ListPlus, Play } from 'lucide-react';
+import { ChevronRight, Image, ListPlus, Play } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { APIError } from '../api';
 import { containerQuery, librariesQuery, pageQuery, useGuest } from '../data';
 import { count } from '../format';
 import { AddToPlaylist } from '../manage/AddToPlaylist';
+import { ContainerPicture, useOnlinePicture } from '../manage/OnlinePicture';
 import { PlayList } from '../manage/PlayList';
 import { EntryList, type Layout } from '../parts/EntryList';
 import { Message, NotFound, Problem } from '../parts/Message';
@@ -23,6 +24,8 @@ export function ContainerPage() {
   const open = useOpen();
   const guest = useGuest();
   const [adding, setAdding] = useState(false);
+  const changeable = useOnlinePicture(container.data);
+  const [picturing, setPicturing] = useState(false);
   useTitle(container.data?.title);
   if (container.error && !container.data) {
     const gone = container.error instanceof APIError && container.error.status === 404;
@@ -32,6 +35,7 @@ export function ContainerPage() {
 
   const { kind, title, ancestors } = container.data;
   const isAlbum = kind === 'album';
+  const pictured = isAlbum || (kind === 'series' && library?.online_pictures);
   const layout: Layout = isAlbum || (kind === 'folder' && library?.kind === 'music') ? 'rows' : library?.kind === 'videos' ? 'wide' : 'square';
   const index = first?.entries.findIndex((e) => e.type === 'item' && e.item.kind === 'audio') ?? -1;
   const start = first?.entries[index];
@@ -48,8 +52,8 @@ export function ContainerPage() {
             </span>
           ))}
       </nav>
-      <div className={isAlbum ? 'heading with-picture' : 'heading'}>
-        {isAlbum && <Picture of={container.data} size="medium" />}
+      <div className={pictured ? 'heading with-picture' : 'heading'}>
+        {pictured && <Picture of={container.data} size="medium" />}
         <div>
           <h1>{title}</h1>
           {isAlbum && first && (
@@ -69,11 +73,17 @@ export function ContainerPage() {
                 <ListPlus aria-hidden /> Add to playlist
               </button>
             )}
+            {changeable && (
+              <button type="button" onClick={() => setPicturing(true)}>
+                <Image aria-hidden /> Picture
+              </button>
+            )}
             {library?.kind === 'music' && kind !== 'folder' && <StarButton path={`/containers/${id}`} starred={container.data.starred} />}
           </div>
         </div>
       </div>
       {adding && <AddToPlaylist add={{ container_id: id }} onClose={() => setAdding(false)} />}
+      {picturing && <ContainerPicture of={container.data} onClose={() => setPicturing(false)} />}
       <EntryList path={path} layout={layout} numbered={isAlbum} libraryID={container.data.library_id} empty={<Message title="Nothing here now" />} />
     </>
   );

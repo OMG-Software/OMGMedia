@@ -1,5 +1,6 @@
 // The browser keeps showing a picture for as long as its address stays the
-// same. So once someone has chosen another here, all of them get new ones.
+// same. So once someone has chosen another here, or the server has found some,
+// all of them get new ones.
 
 import { useSyncExternalStore } from 'react';
 

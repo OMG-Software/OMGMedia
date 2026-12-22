@@ -15,7 +15,7 @@ const libraryKinds: Partial<Record<Kind, Kind>> = { samples: 'videos', talks: 'm
 const expected: Record<Kind, number> = { videos: 6, music: 3, photos: 230, samples: 16, talks: 1, voices: 1 };
 
 /** Waits for a program to print something, and returns the part in brackets. */
-function said(child: ChildProcess, what: RegExp): Promise<string> {
+export function said(child: ChildProcess, what: RegExp): Promise<string> {
   let output = '';
   return new Promise((found, failed) => {
     const read = (data: Buffer) => {
@@ -30,7 +30,7 @@ function said(child: ChildProcess, what: RegExp): Promise<string> {
   });
 }
 
-async function end(child?: ChildProcess) {
+export async function end(child?: ChildProcess) {
   if (!child || child.exitCode !== null) return;
   const stopped = new Promise((done) => child.on('exit', done));
   child.kill('SIGTERM');
@@ -89,13 +89,15 @@ export class Server {
   constructor(
     readonly data: string,
     readonly media: Record<Kind, string>,
+    private program = resolve('../bin/omgmedia'),
+    private env: Record<string, string> = {},
   ) {}
 
   async start(listen = '127.0.0.1:0') {
     // Listening only on this machine also keeps its search for TVs here.
     // However full this machine's drive is, copies of these films fit.
     const args = ['-data-dir', this.data, '-prepared-leave-gb', '0', '-web-listen', listen, '-dlna-listen', '127.0.0.1:0', '-log-format', 'json'];
-    const child = spawn(resolve('../bin/omgmedia'), args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(this.program, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...this.env } });
     this.child = child;
     const started = await said(child, /("msg":"started".*)"data_dir"/);
     const [, web, dlna] = /"web":"([^"]+)","dlna":"([^"]+)"/.exec(started) ?? [];

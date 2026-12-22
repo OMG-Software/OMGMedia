@@ -54,6 +54,10 @@ h1 {
 h2 {
   font-size: 1.1rem;
 }
+h3 {
+  margin: 0;
+  font-size: 1rem;
+}
 ul {
   list-style: none;
 }
@@ -462,6 +466,11 @@ main {
   padding-top: 20px;
   border-top: 1px solid var(--line);
 }
+.credits {
+  display: grid;
+  gap: 6px;
+  color: var(--quiet);
+}
 .settings-list {
   width: 100%;
 }
@@ -582,8 +591,12 @@ main {
 .square .card-picture {
   aspect-ratio: 1;
 }
+.tall .card-picture {
+  aspect-ratio: 2 / 3;
+}
 .picture {
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr); /* or a tall picture would stick out */
   place-items: center;
   width: 100%;
   height: 100%;
@@ -594,6 +607,12 @@ main {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+/* A poster among wide pictures is shown whole, and so is a wide one among posters. */
+.entries:not(.square, .tall) .card-picture .picture.tall img,
+.item .card-picture .picture.tall img,
+.entries.tall .picture:not(.tall) img {
+  object-fit: contain;
 }
 .picture svg {
   width: 34%;
@@ -730,6 +749,9 @@ svg.starred {
   overflow: hidden;
   border-radius: var(--radius);
 }
+.heading > .picture.tall {
+  aspect-ratio: 2 / 3;
+}
 .heading p {
   color: var(--quiet);
 }
@@ -854,6 +876,15 @@ svg.starred {
   height: 72px;
   overflow: hidden;
   border-radius: var(--radius);
+}
+.picture-choice .picture.tall {
+  height: 144px;
+}
+.online-picture {
+  display: grid;
+  flex: 1 1 200px;
+  justify-items: start;
+  gap: 8px;
 }
 .cards {
   display: grid;

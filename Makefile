@@ -25,6 +25,7 @@ tidy-check:
 vet:
 	go vet ./...
 	go vet -tags loadtest ./cmd/omgmedia
+	go vet -tags pretendonline ./internal/online
 
 lint:
 	go run $(STATICCHECK) ./...

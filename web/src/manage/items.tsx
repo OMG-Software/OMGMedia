@@ -12,6 +12,7 @@ import { Picture } from '../parts/Picture';
 import { picturesChanged } from '../parts/pictures';
 import { BulkDialog } from './BulkDialog';
 import { LibraryFolders, pathOf, type Destination } from './LibraryFolders';
+import { OnlinePicture } from './OnlinePicture';
 
 const change = (action: string, more?: object) => (ids: number[]) => call<BulkResult>('POST', '/items/bulk', { action, ids, ...more });
 
@@ -230,6 +231,7 @@ function PictureChoice({ item, chosen }: { item: Item; chosen: boolean }) {
         )}
       </div>
       {set.error && <p role="alert">{set.error.message}</p>}
+      {!chosen && <OnlinePicture path={`/items/${item.id}`} libraryID={item.library_id} />}
     </div>
   );
 }

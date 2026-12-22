@@ -4,7 +4,8 @@ import { useEffect } from 'react';
 import type { Cast, CastEnd, Progress, Renderers, Scan } from './api';
 import { explainEnd, renderersQuery, setCasts } from './cast/cast';
 import { setNotice } from './cast/notice';
-import { appsQuery, client, meQuery, refreshCopies, refreshMedia, refreshPlaylists, refreshStars, scansQuery, setProgress } from './data';
+import { appsQuery, client, meQuery, refreshCopies, refreshMedia, refreshOnline, refreshPlaylists, refreshStars, scansQuery, setProgress } from './data';
+import { picturesChanged } from './parts/pictures';
 import { player } from './player/player';
 
 const retryAfter = 5000;
@@ -18,10 +19,13 @@ export function useLiveUpdates() {
     let missedSome = false;
     let changes: ReturnType<typeof setTimeout> | undefined;
     let copies: ReturnType<typeof setTimeout> | undefined;
+    let pictures = false; // whether they changed too
 
     const refresh = () => {
       changes = undefined;
       refreshMedia();
+      if (pictures) picturesChanged();
+      pictures = false;
       player.lookAround();
     };
 
@@ -37,6 +41,8 @@ export function useLiveUpdates() {
         if (missedSome) {
           refreshMedia();
           refreshCopies();
+          void refreshOnline();
+          picturesChanged();
           void client.invalidateQueries({ queryKey: appsQuery.queryKey });
         }
         missedSome = false;
@@ -45,9 +51,11 @@ export function useLiveUpdates() {
         client.setQueryData(scansQuery.queryKey, (all) => ({ ...all, [scan.library_id]: scan }));
         if (!scan.scanning) refresh();
       });
-      on('items', () => {
+      on<{ pictures: boolean }>('items', (what) => {
+        pictures ||= what.pictures;
         changes ??= setTimeout(refresh, gather);
       });
+      on('online', () => void refreshOnline());
       on('prepared', () => {
         copies ??= setTimeout(() => {
           copies = undefined;

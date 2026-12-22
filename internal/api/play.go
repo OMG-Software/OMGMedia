@@ -303,6 +303,11 @@ const (
 // itemsChanged is the type of the event that says to look at all items again.
 const itemsChanged = "items"
 
+// itemsJSON goes with it. Guests get it too, so it can't say which items.
+type itemsJSON struct {
+	Pictures bool `json:"pictures"` // whether they may have other pictures now, too
+}
+
 // events sends news as it happens, as server-sent events. The first is always
 // "state", with everything a browser needs to start, or start again, from.
 func (s *Server) events(w http.ResponseWriter, r *http.Request, session auth.Session) error {

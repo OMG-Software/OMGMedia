@@ -5,6 +5,7 @@ import { call, type Folders, type Library, type LibraryKind } from '../api';
 import { refreshMedia } from '../data';
 import { Dialog } from './Dialog';
 import { Field } from './Field';
+import { OnlineChoice } from './OnlineChoice';
 import { PublicChoice } from './PublicChoice';
 
 const kinds: [LibraryKind, string][] = [
@@ -19,9 +20,10 @@ export function AddLibrary({ onDone }: { onDone?: () => void }) {
   const [name, setName] = useState('');
   const [visible, setVisible] = useState<boolean>();
   const [open, setOpen] = useState(false);
+  const [online, setOnline] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const add = useMutation({
-    mutationFn: () => call<Library>('POST', '/libraries', { kind, root: root.trim(), name: name.trim(), dlna_visible: visible, public: open }),
+    mutationFn: () => call<Library>('POST', '/libraries', { kind, root: root.trim(), name: name.trim(), dlna_visible: visible, public: open, online_pictures: online && kind !== 'photos' }),
     onSuccess: () => {
       refreshMedia();
       onDone?.();
@@ -74,6 +76,7 @@ export function AddLibrary({ onDone }: { onDone?: () => void }) {
         <small>TVs can't log in, so sharing means anyone on your network can open it.</small>
       </fieldset>
       <PublicChoice value={open} onChange={setOpen} />
+      <OnlineChoice kind={kind} value={online} onChange={setOnline} />
       {add.error && <p role="alert">{add.error.message}</p>}
       <div className="actions">
         <button type="submit" className="primary" disabled={add.isPending}>

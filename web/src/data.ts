@@ -15,6 +15,8 @@ import {
   type Edits,
   type Library,
   type List,
+  type Online,
+  type OnlineState,
   type Playlist,
   type Profiles,
   type Progress,
@@ -121,6 +123,22 @@ export const copiesQuery = queryOptions({
   queryFn: ({ signal }) => call<Copies>('GET', '/prepared', undefined, { signal }),
   staleTime: 0,
 });
+
+export const onlineQuery = queryOptions({
+  queryKey: ['online'],
+  queryFn: ({ signal }) => call<Online>('GET', '/online', undefined, { signal }),
+  staleTime: 0,
+});
+
+/** What came of looking for a picture. The path is that of an item or a container. */
+export const onlineStateQuery = (path: string) =>
+  queryOptions({
+    queryKey: ['online', path],
+    queryFn: ({ signal }) => call<OnlineState>('GET', `${path}/online`, undefined, { signal }),
+    staleTime: 0,
+  });
+
+export const refreshOnline = () => client.invalidateQueries({ queryKey: onlineQuery.queryKey });
 
 export const uploadsQuery = queryOptions({
   queryKey: ['uploads'],

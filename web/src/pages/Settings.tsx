@@ -10,12 +10,14 @@ import { Dialog } from '../parts/Dialog';
 import { Field } from '../parts/Field';
 import { Confirm, FormDialog } from '../parts/FormDialog';
 import { Problem } from '../parts/Message';
+import { OnlineChoice } from '../parts/OnlineChoice';
 import { PrepareChoice } from '../parts/PrepareChoice';
 import { PublicChoice } from '../parts/PublicChoice';
 import { useTitle } from '../parts/useTitle';
 import { Converting } from './Converting';
 import { CopiesSummary } from './Copies';
 import { Guests } from './Guests';
+import { OnlinePictures } from './OnlinePictures';
 
 export function Settings() {
   useTitle('Settings');
@@ -30,6 +32,7 @@ export function Settings() {
       {me.role === 'admin' && <Libraries />}
       {me.role === 'admin' && <People me={me} />}
       {me.role === 'admin' && <Guests />}
+      {me.role === 'admin' && <OnlinePictures />}
       {me.role === 'admin' && <Converting />}
       {me.role === 'admin' && <CopiesSummary />}
       {me.role === 'admin' && <DevicesLink />}
@@ -136,6 +139,7 @@ function state(library: Library, scan: Scan | undefined): string {
   if (library.unreadable) facts.push(`${library.unreadable.toLocaleString()} unreadable`);
   facts.push(library.dlna_visible ? 'shared with devices' : 'not shared with devices');
   if (library.public) facts.push('public');
+  if (library.online_pictures) facts.push(library.kind === 'music' ? 'gets album covers from the internet' : 'gets posters from the internet');
   facts.push(library.writable ? 'admins can change its files' : 'read-only');
   if (library.kind !== 'music') facts.push({ off: 'makes no copies of films', played: 'copies films that had to be converted', all: 'copies every film that needs it' }[library.prepare]);
   if (scan?.scanning) facts.push('scanning…');
@@ -151,11 +155,12 @@ function EditLibrary({ library, onClose }: { library: Library; onClose: () => vo
   const [writable, setWritable] = useState(library.writable);
   const [prepare, setPrepare] = useState(library.prepare);
   const [open, setOpen] = useState(library.public);
+  const [online, setOnline] = useState(library.online_pictures);
   return (
     <FormDialog
       title={`Edit ${library.name}`}
       action="Save"
-      run={() => call('PATCH', `/libraries/${library.id}`, { name, dlna_visible: visible, ...(writable !== library.writable && { writable }), ...(prepare !== library.prepare && { prepare }), ...(open !== library.public && { public: open }) })}
+      run={() => call('PATCH', `/libraries/${library.id}`, { name, dlna_visible: visible, ...(writable !== library.writable && { writable }), ...(prepare !== library.prepare && { prepare }), ...(open !== library.public && { public: open }), ...(online !== library.online_pictures && { online_pictures: online }) })}
       onDone={refreshMedia}
       onClose={onClose}
     >
@@ -165,6 +170,7 @@ function EditLibrary({ library, onClose }: { library: Library; onClose: () => vo
         Share with every device on the network
       </label>
       <PublicChoice value={open} onChange={setOpen} />
+      <OnlineChoice kind={library.kind} value={online} onChange={setOnline} />
       <label className="check">
         <input type="checkbox" checked={writable} onChange={(e) => setWritable(e.target.checked)} aria-describedby="writable-hint" />
         Let admins change the files

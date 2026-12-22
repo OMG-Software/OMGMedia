@@ -17,7 +17,10 @@ const captionHeight = 54;
 export type Layout =
   | 'wide' // cards with film-shaped pictures
   | 'square' // cards with square pictures
+  | 'tall' // cards with poster-shaped pictures
   | 'rows'; // one line each, such as songs
+
+const shapes = { wide: 9 / 16, square: 1, tall: 3 / 2 }; // height for a width of 1
 
 /** Changes the list itself. Only rows can be. */
 export interface Changes {
@@ -112,7 +115,7 @@ function Entries({ path, total, layout, numbered, selecting, changes }: EntriesP
   const smallest = width < 500 ? 140 : layout === 'wide' ? 240 : 170;
   const columns = rows ? 1 : Math.max(1, Math.floor((width + gap) / (smallest + gap)));
   const cell = (width - gap * (columns - 1)) / columns;
-  const height = rows ? rowHeight : Math.round(layout === 'wide' ? (cell * 9) / 16 : cell) + captionHeight + gap;
+  const height = rows ? rowHeight : Math.round(cell * shapes[layout]) + captionHeight + gap;
 
   const [drag, setDrag] = useState<{ from: number; to: number }>();
   const dragged = drag?.from;

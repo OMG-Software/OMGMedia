@@ -15,8 +15,8 @@ import (
 // online.Manager's Changed.
 func (s *Server) PublishOnline(pictures bool) {
 	s.Events.Publish(events.Event{Type: "online", Data: struct{}{}})
-	if pictures {
-		s.PublishItems() // which everyone hears
+	if pictures { // which everyone hears, guests included
+		s.Events.Publish(events.Event{Type: itemsChanged, Data: itemsJSON{Pictures: true}})
 	}
 }
 
