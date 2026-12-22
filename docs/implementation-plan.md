@@ -954,7 +954,7 @@ Built last, after M12, M13 and M14, although its number is lower.
 | The service had more rights than it needs (D89). `systemd-analyze security` gave it 7.3, and now 2.2, where less is better | Low |
 | A folder for copies that everyone may write to wasn't mentioned. Now the log warns | Low |
 
-Found on the way, and not about security: the list under **Play on…** moved when a device came or went. Whoever pressed a device at that moment started the film on another one. Two browser tests failed now and then because of it. Now everything in the list keeps its place while it's open.
+Found on the way, and not about security: the list under **Play on…** moved when a device came or went. Whoever pressed a device at that moment started the film on another one. That fits two browser tests that failed now and then: in both, another test's device went away just as this one was pressed. Now everything in the list keeps its place while it's open.
 
 What's accepted, and why:
 
@@ -986,7 +986,18 @@ go run ./internal/loadtest -time 72h -dir /var/tmp/omgmedia-load
 
 It needs Linux and ffmpeg, stays on `127.0.0.1`, and can be stopped with Ctrl+C. The folder must be new, and can be deleted afterwards. `samples.csv` in it has the measurements, and `server.log` the log. Put the last lines of what it says here.
 
-@@LOAD@@
+Run so far, on 2026-12-22, for 30 minutes (`-time 30m -round 150s -songs 10000`), while the computer was also busy with other tests: 159,407 requests from 40 TVs, 12 browsers and a cast, in 5 rounds. No request went wrong, and it passed.
+
+| | At rest, after rounds 1 to 5 | The most at once |
+|---|---|---|
+| Goroutines | 41, 41, 41, 41, 41 | 166 |
+| Open files | 34, 34, 34, 34, 34 | 118 |
+| Memory of the server, in MB | 61, 49, 51, 48, 48 | 119 |
+| Heap, in MB | 2, 3, 3, 3, 3 | 4 |
+| ffmpeg and ffprobe | none | 5, with 475 MB |
+| Caches, in MB | 20, 20, 20, 20, 20 | 36 |
+
+The slowest answer for browsing took 1.1 s, and a TV waited 2.8 s at most for a converted film to start. Browsers only fetched 39 pieces of converted films, as most films had a copy by then, so that part has had little load. No leak was found.
 
 **Upgrades.** `TestUpgrades` fills a database of each earlier version with the SQL in `internal/store/testdata/upgrade`, brings it up to date, and compares every row. A new migration needs a file there too.
 
