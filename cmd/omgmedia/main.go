@@ -9,10 +9,12 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/OMG-Software/OMGMedia/internal/api"
@@ -21,12 +23,14 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/config"
 	"github.com/OMG-Software/OMGMedia/internal/events"
 	"github.com/OMG-Software/OMGMedia/internal/httpserver"
+	"github.com/OMG-Software/OMGMedia/internal/lan"
 	"github.com/OMG-Software/OMGMedia/internal/library"
 	"github.com/OMG-Software/OMGMedia/internal/lifecycle"
 	"github.com/OMG-Software/OMGMedia/internal/manage"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
+	"github.com/OMG-Software/OMGMedia/internal/subsonic"
 	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 	"github.com/OMG-Software/OMGMedia/internal/transcode"
 	"github.com/OMG-Software/OMGMedia/internal/version"
@@ -118,6 +122,10 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		return fmt.Errorf("prepare to convert media: %w", err)
 	}
 	accounts := auth.New(db)
+	apps, err := openApps(ctx, cfg, db, log)
+	if err != nil {
+		return fmt.Errorf("open the key for app passwords: %w", err)
+	}
 	setup, err := accounts.NeedsSetup(ctx)
 	if err != nil {
 		return err
@@ -154,6 +162,14 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) (err error)
 		Store: db, Auth: accounts, Libraries: libraries, Artwork: pictures, Events: &events.Hub{},
 		Convert: converter, Subtitles: texts, Manage: manager, Uses: uses, UI: web.Handler(), Log: log, Hosts: cfg.Web.AllowedHosts, Stopping: ctx.Done(),
 	}
+	server.Apps, server.Addresses = apps, func() []string { return addresses(listener.Addr(), cfg.Web.TLSCert != "") }
+	server.Music = &subsonic.Server{
+		Store: db, Apps: apps, Artwork: pictures, Convert: converter, Uses: uses, Version: version.Version, Log: log,
+		Scanning: func() bool {
+			return slices.ContainsFunc(libraries.Status(), func(s library.Status) bool { return s.Scanning })
+		},
+		Progress: server.PublishProgress, Playlist: server.PublishPlaylist, Stars: server.PublishStars, Used: server.PublishApps,
+	}
 	libraries.Changed, manager.Changed = server.PublishScan, server.PublishItems
 	devices.connect(server)
 
@@ -181,6 +197,50 @@ func openStore(ctx context.Context, cfg config.Config) (*store.Store, error) {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
 	return store.Open(ctx, filepath.Join(cfg.DataDir, "omgmedia.db"))
+}
+
+// openApps opens the passwords of music apps. Their key isn't in the database,
+// so that a copy of that alone lets nobody in.
+func openApps(ctx context.Context, cfg config.Config, db *store.Store, log *slog.Logger) (*auth.Apps, error) {
+	path := filepath.Join(cfg.DataDir, "app-passwords.key")
+	key, made, err := auth.LoadAppKey(path)
+	if err != nil {
+		return nil, err
+	}
+	if made {
+		if has, err := db.HasAppPasswords(ctx); err != nil {
+			return nil, err
+		} else if has {
+			log.Warn("the key for app passwords was gone, so music apps need new passwords", "file", path)
+		}
+	}
+	return auth.NewApps(db, key)
+}
+
+// addresses returns where a listener can be reached from elsewhere on the
+// network. There are none if it only listens to this machine.
+func addresses(at net.Addr, tls bool) []string {
+	a := at.(*net.TCPAddr).AddrPort()
+	ip := a.Addr().Unmap()
+	scheme := "http://"
+	if tls {
+		scheme = "https://"
+	}
+	switch {
+	case ip.IsLoopback():
+		return nil
+	case !ip.IsUnspecified():
+		return []string{scheme + netip.AddrPortFrom(ip, a.Port()).String()}
+	}
+	networks, err := lan.Announceable(nil, netip.Addr{})
+	if err != nil {
+		return nil // it's only a hint
+	}
+	var all []string
+	for _, n := range networks {
+		all = append(all, scheme+netip.AddrPortFrom(n.Addr.Addr(), a.Port()).String())
+	}
+	return all
 }
 
 func newLogger(cfg config.Log, w io.Writer) *slog.Logger {

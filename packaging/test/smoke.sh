@@ -2,10 +2,11 @@
 # Checks that an installed omgmedia works with this system's own ffmpeg: it
 # starts, has its web interface, and converts a film.
 #
-#   packaging/test/smoke.sh PROGRAM VERSION [basic]
+#   packaging/test/smoke.sh PROGRAM VERSION [basic|none]
 #
 # With "basic", ffmpeg has no libx264, as in some systems' own packages. Then it
-# checks that the film is found, and that the log says what's missing.
+# checks that the film is found, and that the log says what's missing. With
+# "none", there's no ffmpeg at all, and the program has to say so.
 #
 # It needs curl, and only uses this computer's own address.
 set -euo pipefail
@@ -23,6 +24,11 @@ trap finish EXIT
 
 "$program" -version
 [[ $("$program" -version) == "omgmedia $version "* ]]
+if [[ $ffmpeg == none ]]; then
+    "$program" -data-dir "$work/data" -dlna-listen 127.0.0.1:18200 -web-listen 127.0.0.1:18080 >"$work/log" 2>&1 && exit 1
+    grep 'ffprobe is needed' "$work/log"
+    exit 0
+fi
 ffmpeg -version | sed -n 1p
 
 # Old formats, which have to be converted for a TV.

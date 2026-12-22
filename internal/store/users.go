@@ -200,6 +200,7 @@ func (s *Store) SetSoundChoice(ctx context.Context, userID int64, language strin
 type Progress struct {
 	Position  time.Duration // where to resume, or 0
 	Completed bool          // played to the end at least once since last reset
+	Plays     int           // how often it was played; only AddPlay changes it
 }
 
 // finished is how much of an item counts as all of it, allowing for credits.
@@ -209,19 +210,36 @@ const finished = 0.95
 // length, which may be 0 if it isn't known.
 func (p Progress) At(position, length time.Duration) Progress {
 	if length > 0 && position.Seconds() >= length.Seconds()*finished {
-		return Progress{Completed: true}
+		p.Position, p.Completed = 0, true
+		return p
 	}
 	p.Position = position.Round(time.Millisecond)
 	return p
 }
 
-// SetProgress saves a user's progress. It fails with ErrNotFound if there is
-// no such item or user.
+// SetProgress saves a user's progress, apart from Plays. It fails with
+// ErrNotFound if there is no such item or user.
 func (s *Store) SetProgress(ctx context.Context, userID, itemID int64, p Progress) error {
 	result, err := s.db.ExecContext(ctx, `INSERT INTO watch_state (user_id, item_id, position_ms, completed, updated_at)
 		SELECT u.id, i.id, ?, ?, ? FROM users u, items i WHERE u.id = ? AND i.id = ?
 		ON CONFLICT DO UPDATE SET position_ms = excluded.position_ms, completed = excluded.completed, updated_at = excluded.updated_at`,
 		p.Position.Milliseconds(), p.Completed, time.Now().Unix(), userID, itemID)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(err, ErrNotFound)
+	}
+	return nil
+}
+
+// AddPlay records that a user has played an item, and when. It fails with
+// ErrNotFound if there is no such item or user.
+func (s *Store) AddPlay(ctx context.Context, userID, itemID int64, when time.Time) error {
+	result, err := s.db.ExecContext(ctx, `INSERT INTO watch_state (user_id, item_id, position_ms, completed, updated_at, plays, played_at)
+		SELECT u.id, i.id, 0, 0, ?, 1, ? FROM users u, visible_items i WHERE u.id = ? AND i.id = ?
+		ON CONFLICT DO UPDATE SET plays = plays + 1, played_at = max(played_at, excluded.played_at)`,
+		time.Now().Unix(), when.Unix(), userID, itemID)
 	if err != nil {
 		return err
 	}
@@ -246,10 +264,10 @@ func (s *Store) Progress(ctx context.Context, userID int64, itemIDs []int64) (ma
 	}
 	rows, err := query(ctx, s.db, func(rows *sql.Rows, r *row) error {
 		var ms int64
-		err := rows.Scan(&r.id, &ms, &r.p.Completed)
+		err := rows.Scan(&r.id, &ms, &r.p.Completed, &r.p.Plays)
 		r.p.Position = time.Duration(ms) * time.Millisecond
 		return err
-	}, `SELECT item_id, position_ms, completed FROM watch_state WHERE user_id = ? AND item_id IN (?`+
+	}, `SELECT item_id, position_ms, completed, plays FROM watch_state WHERE user_id = ? AND item_id IN (?`+
 		strings.Repeat(", ?", len(itemIDs)-1)+`)`, args...)
 	if err != nil {
 		return nil, err

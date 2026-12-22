@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -251,6 +252,9 @@ func TestMoveTakesEverythingAlong(t *testing.T) {
 		{"not text", []string{"\xff.mkv", "\xff.srt"}, "\xff.mkv", to("dir", ""), map[string]string{"dir/\xff.mkv": "\xff.mkv", "dir/\xff.srt": "\xff.srt"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.name == "not text" && runtime.GOOS == "windows" {
+				t.Skip("every name there is text")
+			}
 			f := newFixture(t, media.Videos, tt.files...)
 			id := f.item(tt.item)
 			before, _, err := f.Store.ItemFile(t.Context(), id)

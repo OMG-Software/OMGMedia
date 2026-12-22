@@ -10,6 +10,7 @@ import { PlayList } from '../manage/PlayList';
 import { EntryList, type Layout } from '../parts/EntryList';
 import { Message, NotFound, Problem } from '../parts/Message';
 import { Picture } from '../parts/Picture';
+import { StarButton } from '../parts/StarButton';
 import { useTitle } from '../parts/useTitle';
 import { useOpen } from '../player/usePlayer';
 
@@ -65,6 +66,7 @@ export function ContainerPage() {
             <button type="button" onClick={() => setAdding(true)}>
               <ListPlus aria-hidden /> Add to playlist
             </button>
+            {library?.kind === 'music' && kind !== 'folder' && <StarButton path={`/containers/${id}`} starred={container.data.starred} />}
           </div>
         </div>
       </div>

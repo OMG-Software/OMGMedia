@@ -585,7 +585,7 @@ func TestSearch(t *testing.T) {
 		{"0", `upnp:class = "object.item.imageItem.photo"`, 3, 0},
 		{"0", `upnp:class = "object.item.imageItem"`, 0, 0},
 		{"0", `upnp:class derivedfrom "object.item" and dc:title contains "PILOT"`, 1, 0},
-		{"0", "\tdc:title\n=\"film & \\\"friends\\\"\"", 1, 0},
+		{"0", "\tdc:title\n=\"" + strings.ReplaceAll(strings.ToLower(friends), `"`, `\"`) + `"`, 1, 0},
 		{"0", `dc:title = "Pilot" or dc:title = "Episode 2" and upnp:class = "nothing"`, 1, 0}, // "and" comes first
 		{"0", `(dc:title = "Pilot" or dc:title = "Episode 2") and upnp:class derivedfrom "object.item"`, 2, 0},
 		{"0", `upnp:class derivedfrom "object.item" and upnp:album = "` + tagged.Album + `"`, 2, 0},
@@ -985,7 +985,7 @@ func TestOnlyForTheLocalNetwork(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/api/v1/libraries", "/api/v1/setup", "/healthz", "/index.html"} {
+	for _, path := range []string{"/api/v1/libraries", "/api/v1/setup", "/healthz", "/index.html", "/rest/ping", "/rest/getOpenSubsonicExtensions.view", "//rest/ping"} {
 		if resp, _ := f.do("GET", path, ""); resp.StatusCode != 404 {
 			t.Errorf("%s: status %d", path, resp.StatusCode)
 		}

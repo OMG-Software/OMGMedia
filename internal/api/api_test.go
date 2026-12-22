@@ -28,6 +28,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/probe"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
+	"github.com/OMG-Software/OMGMedia/internal/subsonic"
 	"github.com/OMG-Software/OMGMedia/internal/testmedia"
 )
 
@@ -74,6 +75,15 @@ func (f *fixture) open() {
 	f.server = &Server{
 		Store: db, Auth: auth.New(db), Libraries: manager, Artwork: cache, Events: &events.Hub{},
 		Manage: files, Uses: uses, Log: log, Hosts: []string{"media.example"},
+	}
+	apps, err := auth.NewApps(db, make([]byte, 32))
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.server.Apps = apps
+	f.server.Music = &subsonic.Server{
+		Store: db, Apps: apps, Artwork: cache, Uses: uses, Version: "test", Log: log,
+		Progress: f.server.PublishProgress, Playlist: f.server.PublishPlaylist, Stars: f.server.PublishStars, Used: f.server.PublishApps,
 	}
 	manager.Changed, manager.Prepare, files.Changed = f.server.PublishScan, files.Prepare, f.server.PublishItems
 	f.handler = f.server.Handler()
@@ -201,7 +211,7 @@ func TestWhoMayDoWhat(t *testing.T) {
 		"GET /uploads", "POST /uploads", "GET /uploads/x", "PUT /uploads/x", "POST /uploads/x/finish", "DELETE /uploads/x",
 	}
 	forAll := []string{
-		"GET /me", "PUT /me/password", "GET /libraries", "GET /libraries/1/items", "GET /libraries/1/containers",
+		"GET /me", "PUT /me/password", "GET /me/apps", "POST /me/apps", "DELETE /me/apps/1", "PUT /items/1/star", "PUT /containers/1/star", "GET /libraries", "GET /libraries/1/items", "GET /libraries/1/containers",
 		"GET /containers/1", "GET /containers/1/children", "GET /containers/1/artwork", "GET /search", "GET /items/1", "GET /items/1/artwork",
 		"GET /items/1/stream", "HEAD /items/1/stream", "POST /items/1/playback", "PUT /items/1/progress", "GET /events",
 		"GET /items/1/subtitles/e1", "PUT /me/subtitles", "PUT /me/sound", "GET /streams/x/index.m3u8", "GET /streams/x/0.m4s", "DELETE /players/x", "PATCH /renderers/x",

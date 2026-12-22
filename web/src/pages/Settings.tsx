@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2, Tv } from 'lucide-react';
+import { Plus, Smartphone, Trash2, Tv } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { call, type Library, type Role, type Scan, type User } from '../api';
@@ -24,8 +24,23 @@ export function Settings() {
       {me.role === 'admin' && <People me={me} />}
       {me.role === 'admin' && <Converting />}
       {me.role === 'admin' && <DevicesLink />}
+      <AppsLink />
       <Account me={me} />
     </div>
+  );
+}
+
+function AppsLink() {
+  return (
+    <section>
+      <h2>Music apps</h2>
+      <p>Listen to the music here with an app on your phone or computer.</p>
+      <div className="actions">
+        <Link className="button" to="/apps">
+          <Smartphone aria-hidden /> Music apps
+        </Link>
+      </div>
+    </section>
   );
 }
 

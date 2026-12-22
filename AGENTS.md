@@ -1,8 +1,8 @@
 # OMGMedia
 
-A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs and Chromecasts.
+A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs and Chromecasts. Music apps can use it too.
 
-**Status: M0 to M10 are built**: libraries, API, web UI, DLNA server, "Play to", converting, subtitles, media management, device profiles and Chromecast. No real TV or Chromecast has been tried. The next steps are M12 (OpenSubsonic), M13 (FCast) and then M11 (hardening and release) in [docs/implementation-plan.md](docs/implementation-plan.md). AirPlay was looked into and left out ([docs/airplay.md](docs/airplay.md)). Update this line when that changes.
+**Status: M0 to M10 and M12 are built**: libraries, API, web UI, DLNA server, "Play to", converting, subtitles, media management, device profiles, Chromecast, and OpenSubsonic for music apps. No real TV, Chromecast or music app has been tried. The next steps are M13 (FCast) and then M11 (hardening and release) in [docs/implementation-plan.md](docs/implementation-plan.md). AirPlay was looked into and left out ([docs/airplay.md](docs/airplay.md)). Update this line when that changes.
 
 ## Before you start work
 
@@ -51,6 +51,9 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 
 - **Two listeners.** Web (`:8080`) needs a login. DLNA (`:8200`) is plain HTTP, LAN only, with no login. Never put admin routes, API routes or permissive CORS on the DLNA listener. The one exception to the last is what's at `/cast/<token>/` once the token has been found valid, through `openToPages`, as Chromecasts play things in a web page.
 - **Every API route needs a login** unless `api.Handler` lists it as public. Changes need the admin role, apart from a user's own password, progress, choice of sound and subtitles, and playlists. Add new routes to `TestWhoMayDoWhat`.
+- **Music apps only get in with app passwords,** and those only work at `/rest/` (`internal/subsonic`), on the web listener. A user's own password must never work there, nor an app password anywhere else. Add nothing to `/rest/` that isn't about music, and give nobody admin rights there.
+- **Never change what an ID at `/rest/` means.** Apps keep them. `ids.go` in `internal/subsonic` lists them.
+- **Sending a song isn't playing it.** Only `scrobble` counts.
 - **Devices only see `store.Shared`.** `internal/mediaserver` must never be given a `*store.Store`. Every query in `Shared` goes through the `shared_items`, `shared_containers` and `shared_playlists` views, so guessing an ID finds nothing.
 - **Say when shared things change.** A write that alters what devices can see must call `sharedChanged` in the same transaction. It raises `SystemUpdateID`.
 - **One decision point.** Only `playback.Decide` chooses between direct play, remux and transcode, which sound track is played, and how subtitles are shown. It does no I/O. Don't add format checks elsewhere. Its reasons are shown to people, so they must match what happens.
@@ -80,6 +83,9 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - Treat everything from the network as hostile, LAN included: SSDP packets, `LOCATION` URLs, SOAP bodies, device descriptions, event callbacks. Cap sizes, set timeouts, and only contact LAN addresses.
 - Accept a GENA callback only if it points back to the subscriber's own LAN address (CallStranger, CVE-2020-12695).
 - Media URLs for casting are signed and expire. Never log the full URL: a new secret in a path on the DLNA listener must go through `loggable`.
+- Music apps put their login in the address. Log a request to `/rest/` only by `subsonic.Name`, and never put a parameter in an error or a message. Methods get a request without them.
+- Any website may use `/rest/`, and none may use `/api/`. That's safe only while `/rest/` ignores cookies.
+- The key for app passwords (`app-passwords.key`) stays out of the database, the log and the API.
 - Contact DLNA renderers only through the client in `internal/upnp`, and Chromecasts only through `internal/castv2`. They keep to the device's own LAN address and limit size and time.
 - A Chromecast's certificate can't be checked, so `castv2.Dial` doesn't. That's the only place with `InsecureSkipVerify`. Never make it a setting or share its TLS configuration.
 - Never search for, or send commands to, real devices from tests or experiments. Listening on `127.0.0.1` keeps discovery on this machine; `unshare -rn` gives a private network.
@@ -178,6 +184,16 @@ Checked against Google's documents (supported media, media messages), pychromeca
 - HLS with fMP4 needs `hlsSegmentFormat` and `hlsVideoSegmentFormat` set to `fmp4`. HEVC doesn't work in MPEG-TS.
 - `IDLE` comes with a reason: `FINISHED`, `CANCELLED`, `INTERRUPTED` (something else was loaded) or `ERROR`.
 - Files, playlists, segments and subtitles need CORS headers. Subtitles have to be WebVTT.
+
+### OpenSubsonic
+
+Checked against the [OpenSubsonic documentation](https://opensubsonic.netlify.app/docs/) and the [Subsonic API](https://www.subsonic.org/pages/api.jsp). No app has been tried.
+
+- `/rest/<method>`, with or without `.view`, as `GET` or as a form with `POST`. `v` and `c` are required. The answer is XML unless `f=json`.
+- Logins: `u` and `p` (plain, or `enc:` and hex), `u`, `t` and `s` where `t` is `md5(password + s)`, or `apiKey` without `u`.
+- An error has HTTP status 200. Codes: `0` any, `10` missing parameter, `20` and `30` versions, `40` wrong login, `43` more than one kind of login, `44` wrong API key, `50` not allowed, `70` not found.
+- `getOpenSubsonicExtensions` works without a login. List only what's built.
+- In JSON, a list that's empty is `[]`, never `null` or missing.
 
 ### Events (GENA)
 

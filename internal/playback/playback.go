@@ -106,6 +106,16 @@ type Preferences struct {
 	// Sound is the sound track that someone wants to hear, or nil for the one
 	// that plays by itself.
 	Sound *media.Stream
+
+	// What a music app asked for. It plays the original if none of this is
+	// set, as an app that can't play something asks for something else.
+
+	// Format is the container that it wants, or "" for any.
+	Format string
+	// SoundBitRate is the most that it wants, in bits a second, or 0.
+	SoundBitRate int64
+	// InMiddle means that it wants a stream that doesn't start at the start.
+	InMiddle bool
 }
 
 // Spoken returns the language of the sound that someone wants, as in the file.
@@ -258,6 +268,9 @@ var (
 // and only then converting the picture. A track that the device can play is
 // never converted, except to draw subtitles that it can't show.
 func Decide(m Media, caps Capabilities, prefs Preferences) Decision {
+	if m.Kind == media.Audio && (prefs.Format != "" || prefs.SoundBitRate > 0 || prefs.InMiddle) {
+		return asked(m, caps, prefs)
+	}
 	d := withSubtitles(m, caps, prefs)
 	own, ok := m.Info.Main(media.AudioStream)
 	if !ok {
@@ -278,6 +291,52 @@ func Decide(m Media, caps Capabilities, prefs Preferences) Decision {
 	}
 	d.Sound = prefs.Sound
 	return d
+}
+
+// asked is Decide for a song that an app wants in a certain way.
+func asked(m Media, caps Capabilities, prefs Preferences) Decision {
+	d := decide(m, caps, prefs, "")
+	a, ok := m.Info.Main(media.AudioStream)
+	if ok {
+		d.Sound = &a
+	}
+	same := d.Audio != nil && d.Audio.Copy && d.Container == m.Container && !prefs.InMiddle // which is no use
+	if d.Method == None || same {
+		// What it can play is better than nothing, though not what it wants.
+		prefs.Format, prefs.SoundBitRate, prefs.InMiddle = "", 0, false
+		if plain := decide(m, caps, prefs, ""); plain.Method == Direct {
+			plain.Sound = d.Sound
+			return plain
+		}
+	}
+	return d
+}
+
+// wishes returns the reasons that an app has for not wanting the original.
+func wishes(m Media, prefs Preferences) []string {
+	if m.Kind != media.Audio {
+		return nil
+	}
+	var reasons []string
+	if prefs.Format != "" && prefs.Format != m.Container {
+		reasons = append(reasons, fmt.Sprintf("the app asked for %s", strings.ToUpper(prefs.Format)))
+	}
+	if a, ok := m.Info.Main(media.AudioStream); ok && tooMuch(a, m.Info, prefs) {
+		reasons = append(reasons, fmt.Sprintf("the app asked for at most %d kbit/s", prefs.SoundBitRate/1000))
+	}
+	if prefs.InMiddle {
+		reasons = append(reasons, "the app asked for a part of it")
+	}
+	return reasons
+}
+
+// tooMuch reports whether the sound has a higher bit rate than an app wants.
+func tooMuch(a media.Stream, info *media.Info, prefs Preferences) bool {
+	rate := a.BitRate
+	if rate == 0 {
+		rate = info.BitRate // which has the pictures in it too
+	}
+	return prefs.SoundBitRate > 0 && rate > prefs.SoundBitRate*21/20
 }
 
 // withSubtitles is Decide, but for what it says about the sound.
@@ -352,6 +411,7 @@ func decide(m Media, caps Capabilities, prefs Preferences, drawing string) Decis
 	if video, ok := m.Info.Main(media.VideoStream); ok && m.Kind == media.Video && exceeds(video, m.Info, prefs.Quality) {
 		reasons = append(reasons, "you chose at most "+prefs.Quality.Name)
 	}
+	reasons = append(reasons, wishes(m, prefs)...)
 	if len(reasons) == 0 && !prefs.Failed {
 		return Decision{Method: Direct}
 	}
@@ -547,7 +607,7 @@ func sound(a media.Stream, m Media, caps Capabilities, prefs Preferences, output
 		return limit == 0 || channels <= limit
 	}
 	ok, reason := original(a, m.Container, caps, prefs, output)
-	if ok && fits(a.Codec, a.Channels) && !(prefs.Failed && a.Channels > 2) {
+	if ok && fits(a.Codec, a.Channels) && !(prefs.Failed && a.Channels > 2) && !(m.Kind == media.Audio && tooMuch(a, m.Info, prefs)) {
 		return &Track{Index: a.Index, Copy: true, Codec: a.Codec, Channels: a.Channels, BitRate: a.BitRate}, ""
 	}
 	stereo := 2
@@ -568,6 +628,9 @@ func sound(a media.Stream, m Media, caps Capabilities, prefs Preferences, output
 		t := &Track{Index: a.Index, Codec: choice.codec, Channels: choice.channels, BitRate: choice.bitRate}
 		if m.Kind == media.Audio {
 			t.BitRate = max(t.BitRate, 256_000) // music deserves it
+			if most := prefs.SoundBitRate; most > 0 {
+				t.BitRate = min(max(most, 32_000), 320_000) // as far as MP3 goes
+			}
 		}
 		if a.SampleRate > 48_000 || (choice.codec == "ac3" && !slices.Contains([]int{32_000, 44_100, 48_000}, a.SampleRate)) {
 			t.SampleRate = 48_000

@@ -3,9 +3,12 @@ package store
 import (
 	"database/sql/driver"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
+	"golang.org/x/text/unicode/norm"
 	"modernc.org/sqlite"
 )
 
@@ -30,9 +33,45 @@ func init() {
 			return shuffle(seed, id), nil
 		})
 	}
+	if err == nil {
+		err = sqlite.RegisterDeterministicScalarFunction("has_words", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			text, ok := args[0].(string)
+			words, ok2 := args[1].(string)
+			return ok && ok2 && hasWords(text, words), nil
+		})
+	}
 	if err != nil {
 		panic(err) // only if it's registered twice
 	}
+}
+
+// hasWords reports whether every word in a search is in some text, or is how
+// one of its words begins. It's how items_fts matches too.
+func hasWords(text, search string) bool {
+	have, want := wordsOf(plain(text)), wordsOf(plain(search))
+	for _, w := range want {
+		if !slices.ContainsFunc(have, func(h string) bool { return strings.HasPrefix(h, w) }) {
+			return false
+		}
+	}
+	return len(want) > 0
+}
+
+// plain takes away case and accents.
+func plain(s string) string {
+	return casefold(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		return r
+	}, norm.NFD.String(s)))
+}
+
+// wordsOf separates the words in a text.
+func wordsOf(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+	})
 }
 
 // shuffle returns where something goes in the random order that belongs to a

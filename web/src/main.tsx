@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { createBrowserRouter } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { client } from './data';
+import { Apps } from './pages/Apps';
 import { ContainerPage } from './pages/ContainerPage';
 import { Devices } from './pages/Devices';
 import { Home } from './pages/Home';
@@ -39,6 +40,7 @@ const router = createBrowserRouter([
               { path: 'playlist/:id', element: <PlaylistPage /> },
               { path: 'upload', element: <UploadPage /> },
               { path: 'trash', element: <Trash /> },
+              { path: 'apps', element: <Apps /> },
               { path: 'devices', element: <Devices /> },
               { path: 'settings', element: <Settings /> },
               { path: '*', element: <NotFound /> },

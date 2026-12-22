@@ -200,13 +200,13 @@ function Film({ state }: { state: State }) {
 function Music({ state, item }: { state: State; item: Item }) {
   return (
     <section className="bar music-bar" aria-label="Now playing">
-      <div className="bar-title">
+      <Link className="bar-title" to={`/item/${item.id}`}>
         <Picture of={item} size="thumbnail" />
-        <div className="row-text">
+        <span className="row-text">
           <span className="card-title">{item.title}</span>
           <span className="card-subtitle">{subtitle(item)}</span>
-        </div>
-      </div>
+        </span>
+      </Link>
       {state.problems.length > 0 ? <Problems state={state} /> : <Position state={state} />}
       <div className="buttons">
         <Transport state={state} />

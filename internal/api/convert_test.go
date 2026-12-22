@@ -25,7 +25,7 @@ func (f *fixture) converting() {
 		f.Fatal(err)
 	}
 	f.run(m.Run)
-	f.server.Convert = m
+	f.server.Convert, f.server.Music.Convert = m, m
 }
 
 // run runs part of the server until the end of the test.

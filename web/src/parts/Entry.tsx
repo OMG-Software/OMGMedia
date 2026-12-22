@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Square, SquareCheck, Volume2 } from 'lucide-react';
+import { Check, ChevronRight, Square, SquareCheck, Star, Volume2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Item, Progress } from '../api';
@@ -94,6 +94,7 @@ export function EntryRow({ entry, place, numbered, selecting }: Props & { number
         <span className="card-title">{item.title}</span>
         <span className="card-subtitle">{numbered ? item.artist : subtitle(item)}</span>
       </span>
+      {item.starred && <Star className="starred" aria-label="Starred" />}
       {item.duration ? <span className="row-length">{clock(item.duration)}</span> : null}
     </Opener>
   );

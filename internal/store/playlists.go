@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
 )
 
 // MaxEntries is how much a playlist can hold.
@@ -24,14 +27,27 @@ type Playlist struct {
 	// it that's in a shared library.
 	Shared bool
 	Items  int // that can be played now
+
+	Created, Changed time.Time
 }
 
 const playlistColumns = `p.id, p.user_id, u.name, p.name, p.shared,
-	(SELECT count(*) FROM playlist_items e JOIN visible_items i ON i.id = e.item_id WHERE e.playlist_id = p.id)
+	(SELECT count(*) FROM playlist_items e JOIN visible_items i ON i.id = e.item_id WHERE e.playlist_id = p.id), p.created_at, p.changed_at
 	FROM playlists p JOIN users u ON u.id = p.user_id`
 
 func scanPlaylist(rows *sql.Rows, p *Playlist) error {
-	return rows.Scan(&p.ID, &p.OwnerID, &p.Owner, &p.Name, &p.Shared, &p.Items)
+	var created, changed int64
+	err := rows.Scan(&p.ID, &p.OwnerID, &p.Owner, &p.Name, &p.Shared, &p.Items, &created, &changed)
+	p.Created, p.Changed = time.Unix(created, 0), time.Unix(changed, 0)
+	return err
+}
+
+// PlaylistName tidies up a name that someone chose for a playlist. It returns
+// false if it can't be used.
+func PlaylistName(name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	n := utf8.RuneCountInString(name)
+	return name, n > 0 && n <= 100
 }
 
 // Playlists returns the playlists that a user can play: their own, and then
@@ -49,9 +65,14 @@ func (s *Store) Playlist(ctx context.Context, userID, id int64) (Playlist, error
 // AddPlaylist makes an empty playlist and returns its ID.
 func (s *Store) AddPlaylist(ctx context.Context, userID int64, name string) (id int64, err error) {
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `INSERT INTO playlists (user_id, name) VALUES (?, ?) RETURNING id`, userID, name).Scan(&id)
+		return addPlaylist(ctx, tx, userID, name, &id)
 	})
 	return id, err
+}
+
+func addPlaylist(ctx context.Context, tx *sql.Tx, userID int64, name string, id *int64) error {
+	return tx.QueryRowContext(ctx, `INSERT INTO playlists (user_id, name, created_at, changed_at) VALUES (?1, ?2, ?3, ?3) RETURNING id`,
+		userID, name, time.Now().Unix()).Scan(id)
 }
 
 // UpdatePlaylist changes a playlist's name and sharing.
@@ -74,7 +95,11 @@ func (s *Store) DeletePlaylist(ctx context.Context, id int64) error {
 // playlist either before or after.
 func (s *Store) changePlaylist(ctx context.Context, id int64, change func(*sql.Tx) error) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		return errors.Join(playlistChanged(ctx, tx, `id = ?`, id), change(tx), playlistChanged(ctx, tx, `id = ?`, id))
+		if err := errors.Join(playlistChanged(ctx, tx, `id = ?`, id), change(tx), playlistChanged(ctx, tx, `id = ?`, id)); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE playlists SET changed_at = ? WHERE id = ?`, time.Now().Unix(), id)
+		return err
 	})
 }
 

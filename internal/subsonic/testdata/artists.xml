@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<subsonic-response xmlns="http://subsonic.org/restapi" status="ok" version="1.16.1" type="OMGMedia" serverVersion="test" openSubsonic="true"><artists ignoredArticles="The A An"><index name="#"><artist id="c6" name="2raumwohnung"></artist></index><index name="B"><artist id="c5" name="The Beatles"></artist><artist id="c2" name="Björk" coverArt="c2" albumCount="2"></artist></index></artists></subsonic-response>

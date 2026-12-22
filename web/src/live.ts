@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import type { Cast, CastEnd, Progress, Renderers, Scan } from './api';
 import { explainEnd, renderersQuery, setCasts } from './cast/cast';
 import { setNotice } from './cast/notice';
-import { client, meQuery, refreshMedia, refreshPlaylists, scansQuery, setProgress } from './data';
+import { appsQuery, client, meQuery, refreshMedia, refreshPlaylists, refreshStars, scansQuery, setProgress } from './data';
 import { player } from './player/player';
 
 const retryAfter = 5000;
@@ -33,7 +33,10 @@ export function useLiveUpdates() {
         client.setQueryData(scansQuery.queryKey, Object.fromEntries(scans.map((s) => [s.library_id, s])));
         client.setQueryData(renderersQuery.queryKey, renderers);
         setCasts(casts);
-        if (missedSome) refreshMedia();
+        if (missedSome) {
+          refreshMedia();
+          void client.invalidateQueries({ queryKey: appsQuery.queryKey });
+        }
         missedSome = false;
       });
       on<Scan>('scan', (scan) => {
@@ -47,8 +50,12 @@ export function useLiveUpdates() {
         void refreshPlaylists();
         player.lookAround();
       });
-      on<Progress & { item_id: number }>('progress', ({ item_id, position, completed }) => {
-        setProgress(item_id, { position, completed });
+      on<Progress & { item_id: number }>('progress', ({ item_id, ...progress }) => {
+        setProgress(item_id, progress);
+      });
+      on('stars', refreshStars);
+      on('apps', () => {
+        void client.invalidateQueries({ queryKey: appsQuery.queryKey });
       });
       on<Renderers>('renderers', (renderers) => {
         client.setQueryData(renderersQuery.queryKey, renderers);

@@ -35,11 +35,13 @@ export interface Container {
 
 export interface ContainerDetails extends Container {
   ancestors: Container[]; // outermost first
+  starred: boolean;
 }
 
 export interface Progress {
   position: number; // seconds
   completed: boolean;
+  plays?: number; // in music apps
 }
 
 export interface Item {
@@ -59,6 +61,7 @@ export interface Item {
   taken?: string; // local time at the camera
   duration?: number; // seconds
   progress?: Progress;
+  starred?: boolean;
 }
 
 export interface Stream {
@@ -149,6 +152,21 @@ export interface Playlist {
   mine: boolean; // only its owner can change it
   shared: boolean; // with everyone here, and with devices
   items: number;
+}
+
+/** A password for a music app. */
+export interface App {
+  id: number;
+  name: string;
+  created: number; // Unix seconds, as are all times here
+  used?: number; // to within an hour
+  used_by?: string; // what the app calls itself
+  works: boolean; // it doesn't once the server has lost its key
+}
+
+export interface Apps {
+  apps: App[];
+  addresses: string[]; // the server's own on the network
 }
 
 /** Something about an item that can be changed. */
