@@ -27,6 +27,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/session"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
+	"github.com/OMG-Software/OMGMedia/internal/subsonic"
 	"github.com/OMG-Software/OMGMedia/internal/subtitle"
 	"github.com/OMG-Software/OMGMedia/internal/transcode"
 )
@@ -66,7 +67,14 @@ type Server struct {
 	Manage *manage.Manager
 	// Uses records which files are being played. It may be nil.
 	Uses *stream.Uses
-	Log  *slog.Logger
+	// Apps manages the passwords of music apps, and Music answers the apps.
+	// Without Music, there's nothing for them.
+	Apps  *auth.Apps
+	Music *subsonic.Server
+	// Addresses returns where the server can be reached from elsewhere on the
+	// network. It may be nil.
+	Addresses func() []string
+	Log       *slog.Logger
 	// UI serves everything that isn't the API. It may be nil.
 	UI http.Handler
 	// Hosts are extra names the server may be reached by.
@@ -117,6 +125,9 @@ func (s *Server) Handler() http.Handler {
 	route(store.Viewer, "PUT "+v1+"/me/password", s.changePassword)
 	route(store.Viewer, "PUT "+v1+"/me/subtitles", s.setSubtitles)
 	route(store.Viewer, "PUT "+v1+"/me/sound", s.setSound)
+	route(store.Viewer, "GET "+v1+"/me/apps", s.apps)
+	route(store.Viewer, "POST "+v1+"/me/apps", s.addApp)
+	route(store.Viewer, "DELETE "+v1+"/me/apps/{id}", s.removeApp)
 	route(store.Admin, "GET "+v1+"/users", s.users)
 	route(store.Admin, "POST "+v1+"/users", s.addUser)
 	route(store.Admin, "PATCH "+v1+"/users/{id}", s.updateUser)
@@ -135,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 	route(store.Viewer, "GET "+v1+"/containers/{id}", s.container)
 	route(store.Viewer, "GET "+v1+"/containers/{id}/children", s.children)
 	route(store.Viewer, "GET "+v1+"/containers/{id}/artwork", s.containerArtwork)
+	route(store.Viewer, "PUT "+v1+"/containers/{id}/star", s.starContainer)
 	route(store.Viewer, "GET "+v1+"/search", s.search)
 	route(store.Viewer, "GET "+v1+"/items/{id}", s.item)
 	route(store.Viewer, "GET "+v1+"/items/{id}/artwork", s.itemArtwork)
@@ -143,6 +155,7 @@ func (s *Server) Handler() http.Handler {
 	route(store.Viewer, "POST "+v1+"/items/{id}/playback", s.playback)
 	route(store.Viewer, "PUT "+v1+"/items/{id}/progress", s.setProgress)
 	route(store.Viewer, "PUT "+v1+"/items/{id}/playing", s.setPlaying)
+	route(store.Viewer, "PUT "+v1+"/items/{id}/star", s.starItem)
 
 	route(store.Admin, "GET "+v1+"/items/{id}/edits", s.edits)
 	route(store.Admin, "PATCH "+v1+"/items/{id}", s.updateItem)

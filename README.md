@@ -96,6 +96,7 @@ Find the server's address first. On the server, `hostname -I` shows it, for exam
 | Chromecast, Google TV | [Send to it from the browser](#send-it-to-a-tv-speaker-or-chromecast) |
 | Games console, streaming stick or box | [An app that supports DLNA](#tvs-consoles-and-media-players) |
 | Network speaker or receiver | [Send to it from the browser](#send-it-to-a-tv-speaker-or-chromecast), if it supports DLNA or Google Cast |
+| Music app on a phone or computer | [Apps for Subsonic servers](#music-apps) |
 | Apple TV | [An app that supports DLNA](#tvs-consoles-and-media-players), such as VLC. AirPlay [isn't supported](docs/airplay.md) |
 
 ### Computers, phones and tablets
@@ -139,6 +140,17 @@ You can close the browser, and it plays on. Anyone who's logged in can control i
 
 Chromecasts need an internet connection to start, because they load their player from Google. The media itself stays on your network. Photos can't be sent to a device yet.
 
+### Music apps
+
+Apps made for Subsonic, OpenSubsonic or Navidrome servers can play your music, with your playlists and stars, and most can save songs for when you're away. No real app has been tried with OMGMedia yet, so [tell us](https://github.com/OMG-Software/OMGMedia/issues) how yours does.
+
+1. In the browser, open **Settings → Music apps**, and choose **Make an app password**. Your own password doesn't work in apps.
+2. In the app, add a server of the kind OpenSubsonic, Subsonic or Navidrome. Type the address of the web page, such as `http://192.168.1.20:8080`, your user name, and the app password.
+
+Make a password for each app. If you lose a phone, remove its password on the same page, and it's cut off at once. An app password opens your music, playlists and stars, but not the web page, your films or your settings.
+
+With an address that starts with `http`, the app password isn't encrypted on its way, so only use apps on a network that you trust.
+
 ### Manage your media
 
 Titles, tags and pictures can be edited at once, and your files aren't touched by that.
@@ -154,7 +166,7 @@ To upload, rename, move or delete files, an admin has to edit the library under 
 - **Everyone on your network can open what you share with devices**, because TVs can't log in. Keep a library private if that's not what you want. It then only shows to people who log in.
 - **The web page uses plain HTTP** unless you give it a certificate, so passwords could be read by others on the network. Set `web.tls_cert` and `web.tls_key` to use HTTPS.
 - **Libraries are read-only** until an admin says otherwise.
-- **Backups:** the accounts, edits, playlists and history are in the data directory. Stop the server before you copy it. Your media isn't in there.
+- **Backups:** the accounts, edits, playlists and history are in the data directory. Stop the server before you copy it. Your media isn't in there. Anyone who gets a copy can use your app passwords for music, so keep it safe.
 
 ## Settings
 

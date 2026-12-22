@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/OMG-Software/OMGMedia/internal/media"
 )
@@ -485,9 +484,7 @@ func (s *Store) CountSearch(ctx context.Context, text string) (n int, err error)
 // matchExpression quotes each word, so that nothing the user types is read as
 // FTS5 query syntax.
 func matchExpression(text string) string {
-	words := strings.FieldsFunc(text, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
-	})
+	words := wordsOf(text)
 	for i, w := range words {
 		words[i] = `"` + w + `"*`
 	}

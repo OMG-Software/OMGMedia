@@ -302,6 +302,26 @@ dialog > h2 {
   margin-bottom: 16px;
   font-size: 1.25rem;
 }
+.secret {
+  font-family: ui-monospace, monospace;
+  font-size: 1.25rem;
+  user-select: all;
+}
+.warning {
+  padding: 10px 14px;
+  border-left: 3px solid var(--problem);
+  background: var(--sunken);
+}
+/* Spaces that aren't copied. */
+.secret span + span {
+  margin-left: 0.5em;
+}
+.steps {
+  display: grid;
+  gap: 12px;
+  padding-left: 1.4em;
+  list-style: decimal;
+}
 .path {
   font-family: ui-monospace, monospace;
   font-size: 0.85rem;
@@ -663,6 +683,13 @@ main {
 }
 .row-number svg {
   color: var(--accent);
+}
+svg.starred {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+  fill: currentColor;
 }
 .row-length {
   color: var(--quiet);

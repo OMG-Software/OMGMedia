@@ -5,6 +5,7 @@ import {
   APIError,
   call,
   loggedOut,
+  type Apps,
   type Container,
   type ContainerDetails,
   type Devices,
@@ -99,6 +100,11 @@ export const playlistQuery = (id: number) =>
     queryFn: ({ signal }) => call<Playlist>('GET', `/playlists/${id}`, undefined, { signal }),
   });
 
+export const appsQuery = queryOptions({
+  queryKey: ['apps'],
+  queryFn: ({ signal }) => call<Apps>('GET', '/me/apps', undefined, { signal }),
+});
+
 export const uploadsQuery = queryOptions({
   queryKey: ['uploads'],
   queryFn: async ({ signal }) => (await call<{ uploads: Upload[] }>('GET', '/uploads', undefined, { signal })).uploads,
@@ -162,6 +168,11 @@ export function refreshMedia() {
   for (const key of ['libraries', 'list', 'container', 'item', 'neighbours', 'playlists', 'trash']) {
     void client.invalidateQueries({ queryKey: [key] });
   }
+}
+
+/** Refetches whatever can show a star. */
+export function refreshStars() {
+  for (const key of ['list', 'container', 'item']) void client.invalidateQueries({ queryKey: [key] });
 }
 
 /** Refetches what's known about playlists. */

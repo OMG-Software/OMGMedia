@@ -130,6 +130,9 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, _ auth.Sessi
 	if err := s.Store.DeleteUser(r.Context(), id); err != nil {
 		return err
 	}
+	if s.Music != nil {
+		s.Music.DisconnectUser(id)
+	}
 	return done(w)
 }
 

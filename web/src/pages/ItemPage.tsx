@@ -6,12 +6,13 @@ import { APIError, call, type Item, type Progress } from '../api';
 import { castTo } from '../cast/cast';
 import { CastButton } from '../cast/CastButton';
 import { itemQuery, meQuery, setProgress } from '../data';
-import { clock, describeStream, episodeNumber, fileSize, length, subtitleNames, takenOn } from '../format';
+import { clock, count, describeStream, episodeNumber, fileSize, length, subtitleNames, takenOn } from '../format';
 import { AddToPlaylist } from '../manage/AddToPlaylist';
 import { DeleteItems, EditItem, RenameItem, useManageable } from '../manage/items';
 import { ProgressBar } from '../parts/Entry';
 import { NotFound, Problem } from '../parts/Message';
 import { Picture } from '../parts/Picture';
+import { StarButton } from '../parts/StarButton';
 import { useTitle } from '../parts/useTitle';
 import { resumePosition } from '../player/player';
 import { pageState, useOpen } from '../player/usePlayer';
@@ -35,7 +36,8 @@ export function ItemPage() {
 
   const resume = resumePosition(item);
   const watched = item.progress?.completed ?? false;
-  const facts = [item.series, episodeNumber(item), item.artist, item.album, item.year, item.duration && length(item.duration), item.taken && takenOn(item.taken)];
+  const plays = item.progress?.plays ?? 0;
+  const facts = [item.series, episodeNumber(item), item.artist, item.album, item.year, item.duration && length(item.duration), item.taken && takenOn(item.taken), plays > 0 && `played ${count(plays, 'time')} in apps`];
   const streams = item.file.streams.filter((s) => !s.cover);
   return (
     <article className="item">
@@ -61,6 +63,7 @@ export function ItemPage() {
               <Check aria-hidden /> {watched ? 'Watched' : 'Mark as watched'}
             </button>
           )}
+          {item.kind === 'audio' && <StarButton path={`/items/${id}`} starred={item.starred ?? false} />}
           <Managing item={item} />
         </div>
         {mark.error && <p role="alert">{mark.error.message}</p>}

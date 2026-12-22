@@ -1,4 +1,5 @@
-// Package auth manages accounts and logins for the web interface.
+// Package auth manages accounts, and logins for the web interface and for music
+// apps.
 package auth
 
 import (

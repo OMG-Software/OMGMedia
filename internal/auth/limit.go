@@ -50,6 +50,17 @@ func (l *limiter) refund(addr netip.Addr) {
 	l.full[key] = l.full[key].Add(-failureRecover)
 }
 
+// wait returns how long an address has to wait before its next attempt.
+func (l *limiter) wait(addr netip.Addr) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	full, ok := l.full[network(addr)]
+	if !ok {
+		return 0
+	}
+	return max(0, time.Until(full)-(freeFailures-1)*failureRecover)
+}
+
 func (l *limiter) forget(now time.Time) {
 	kept := map[netip.Prefix]time.Time{}
 	for k, full := range l.full {

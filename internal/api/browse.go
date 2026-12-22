@@ -196,10 +196,11 @@ func toContainer(c store.Container) containerJSON {
 type progressJSON struct {
 	Position  float64 `json:"position"` // seconds
 	Completed bool    `json:"completed"`
+	Plays     int     `json:"plays,omitempty"` // in music apps
 }
 
 func toProgress(p store.Progress) progressJSON {
-	return progressJSON{p.Position.Seconds(), p.Completed}
+	return progressJSON{p.Position.Seconds(), p.Completed, p.Plays}
 }
 
 type itemJSON struct {
@@ -219,9 +220,10 @@ type itemJSON struct {
 	Taken       string        `json:"taken,omitempty"`    // local time at the camera
 	Duration    float64       `json:"duration,omitempty"` // seconds
 	Progress    *progressJSON `json:"progress,omitempty"`
+	Starred     bool          `json:"starred,omitempty"`
 }
 
-// toItem converts an item, leaving out any progress.
+// toItem converts an item, leaving out what's different for each user.
 func toItem(i store.Item) itemJSON {
 	out := itemJSON{
 		ID: i.ID, LibraryID: i.LibraryID, Kind: i.Kind, Title: i.Title, Artist: i.Artist, AlbumArtist: i.AlbumArtist,
@@ -234,16 +236,21 @@ func toItem(i store.Item) itemJSON {
 	return out
 }
 
-// toItems converts items, adding the user's progress with each.
+// toItems converts items, adding the user's progress with each, and stars.
 func (s *Server) toItems(ctx context.Context, userID int64, items []store.Item) ([]itemJSON, error) {
 	ids := convert(items, func(i store.Item) int64 { return i.ID })
 	progress, err := s.Store.Progress(ctx, userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	starred, err := s.Store.StarredItems(ctx, userID, ids)
 	return convert(items, func(i store.Item) itemJSON {
 		out := toItem(i)
 		if p, ok := progress[i.ID]; ok {
 			j := toProgress(p)
 			out.Progress = &j
 		}
+		out.Starred = starred[i.ID]
 		return out
 	}), err
 }
@@ -316,7 +323,7 @@ func (s *Server) libraryContainers(w http.ResponseWriter, r *http.Request, sessi
 	return s.sendList(w, r, session, store.Listing{Containers: containers, Total: total})
 }
 
-func (s *Server) container(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+func (s *Server) container(w http.ResponseWriter, r *http.Request, who auth.Session) error {
 	id, err := pathID(r)
 	if err != nil {
 		return err
@@ -329,10 +336,15 @@ func (s *Server) container(w http.ResponseWriter, r *http.Request, _ auth.Sessio
 	if err != nil {
 		return err
 	}
+	starred, err := s.Store.ContainerStarred(r.Context(), who.User.ID, id)
+	if err != nil {
+		return err
+	}
 	return send(w, http.StatusOK, struct {
 		containerJSON
 		Ancestors []containerJSON `json:"ancestors"` // outermost first
-	}{toContainer(c), convert(above, toContainer)})
+		Starred   bool            `json:"starred"`
+	}{toContainer(c), convert(above, toContainer), starred})
 }
 
 func (s *Server) children(w http.ResponseWriter, r *http.Request, session auth.Session) error {

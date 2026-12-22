@@ -1,4 +1,5 @@
-# Requests as they were on the wire, with their line endings.
+# Requests and answers as they are on the wire, with their line endings.
 internal/mediaserver/testdata/captures/* -text
 internal/mediaserver/testdata/devices/** -text
 internal/ssdp/testdata/*.txt -text
+internal/subsonic/testdata/* -text

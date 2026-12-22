@@ -976,7 +976,7 @@ func TestOnlyForTheLocalNetwork(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/api/v1/libraries", "/api/v1/setup", "/healthz", "/index.html"} {
+	for _, path := range []string{"/api/v1/libraries", "/api/v1/setup", "/healthz", "/index.html", "/rest/ping", "/rest/getOpenSubsonicExtensions.view", "//rest/ping"} {
 		if resp, _ := f.do("GET", path, ""); resp.StatusCode != 404 {
 			t.Errorf("%s: status %d", path, resp.StatusCode)
 		}

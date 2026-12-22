@@ -181,8 +181,9 @@ type Owner struct {
 	// Jobs is how many it may have at once. Another takes the place of the
 	// oldest.
 	Jobs int
-	// Guest means that anyone on the network can be one. Guests always leave
-	// room for someone who has logged in.
+	// Guest means that anyone on the network can be one, or that it's a music
+	// app, which fetches songs before they're played. Guests always leave room
+	// for someone who's waiting for a film.
 	Guest bool
 	// Keep means to carry on until Release, even if nothing is asked for.
 	Keep bool

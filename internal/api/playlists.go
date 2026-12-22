@@ -4,8 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/OMG-Software/OMGMedia/internal/artwork"
 	"github.com/OMG-Software/OMGMedia/internal/auth"
@@ -45,9 +43,9 @@ func (s *Server) ownPlaylist(r *http.Request, who auth.Session) (store.Playlist,
 	return p, err
 }
 
-// publishPlaylist tells the browsers of those who can see a playlist that it
+// PublishPlaylist tells the browsers of those who can see a playlist that it
 // has changed.
-func (s *Server) publishPlaylist(p store.Playlist, everyone bool) {
+func (s *Server) PublishPlaylist(p store.Playlist, everyone bool) {
 	e := events.Event{Type: "playlist", UserID: p.OwnerID, Data: map[string]int64{"playlist_id": p.ID}}
 	if everyone {
 		e.UserID = 0
@@ -56,8 +54,8 @@ func (s *Server) publishPlaylist(p store.Playlist, everyone bool) {
 }
 
 func playlistName(name string) (string, error) {
-	name = strings.TrimSpace(name)
-	if n := utf8.RuneCountInString(name); n == 0 || n > 100 {
+	name, ok := store.PlaylistName(name)
+	if !ok {
 		return "", invalid("Give the playlist a name of up to 100 characters.")
 	}
 	return name, nil
@@ -96,7 +94,7 @@ func (s *Server) addPlaylist(w http.ResponseWriter, r *http.Request, who auth.Se
 	if err != nil {
 		return err
 	}
-	s.publishPlaylist(store.Playlist{ID: id, OwnerID: who.User.ID}, false)
+	s.PublishPlaylist(store.Playlist{ID: id, OwnerID: who.User.ID}, false)
 	return s.sendPlaylist(w, r, who, http.StatusCreated, id)
 }
 
@@ -132,7 +130,7 @@ func (s *Server) updatePlaylist(w http.ResponseWriter, r *http.Request, who auth
 	if err := s.Store.UpdatePlaylist(r.Context(), p); err != nil {
 		return err
 	}
-	s.publishPlaylist(p, before || p.Shared)
+	s.PublishPlaylist(p, before || p.Shared)
 	return s.sendPlaylist(w, r, who, http.StatusOK, p.ID)
 }
 
@@ -144,7 +142,7 @@ func (s *Server) deletePlaylist(w http.ResponseWriter, r *http.Request, who auth
 	if err := s.Store.DeletePlaylist(r.Context(), p.ID); err != nil {
 		return err
 	}
-	s.publishPlaylist(p, p.Shared)
+	s.PublishPlaylist(p, p.Shared)
 	return done(w)
 }
 
@@ -209,7 +207,7 @@ func (s *Server) addToPlaylist(w http.ResponseWriter, r *http.Request, who auth.
 	if err != nil {
 		return err
 	}
-	s.publishPlaylist(p, p.Shared)
+	s.PublishPlaylist(p, p.Shared)
 	return send(w, http.StatusOK, map[string]int{"added": added})
 }
 
@@ -229,7 +227,7 @@ func (s *Server) removeFromPlaylist(w http.ResponseWriter, r *http.Request, who 
 	if err := s.Store.RemoveFromPlaylist(r.Context(), p.ID, in.Entries); err != nil {
 		return err
 	}
-	s.publishPlaylist(p, p.Shared)
+	s.PublishPlaylist(p, p.Shared)
 	return done(w)
 }
 
@@ -248,7 +246,7 @@ func (s *Server) moveInPlaylist(w http.ResponseWriter, r *http.Request, who auth
 	if err := s.Store.MoveInPlaylist(r.Context(), p.ID, in.Entry, in.Before); err != nil {
 		return err
 	}
-	s.publishPlaylist(p, p.Shared)
+	s.PublishPlaylist(p, p.Shared)
 	return done(w)
 }
 

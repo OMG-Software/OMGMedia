@@ -1,9 +1,7 @@
 package mediaserver
 
 import (
-	"context"
 	"errors"
-	"io"
 	"net/http"
 	"net/netip"
 	"path"
@@ -149,28 +147,8 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request, q transcode.Reques
 		return
 	}
 	began(job.Start) // which is a little earlier if the picture isn't converted
-	in, err := job.Read(r.Context())
-	if err != nil {
+	if err := job.Send(w, r, status); err != nil {
 		s.fail(w, r, err)
-		return
-	}
-	defer in.Close()
-	// A device that's paused doesn't read, so that writing to it waits. If the
-	// job ends, that has to end too.
-	control := http.NewResponseController(w)
-	stop := context.AfterFunc(job.Context(), func() { _ = control.SetWriteDeadline(time.Now()) })
-	defer func() {
-		if !stop() {
-			_ = control.SetWriteDeadline(time.Time{}) // or it would cut off what's sent next
-		}
-	}()
-	w.WriteHeader(status)
-	_ = control.Flush()
-	if _, err := io.CopyBuffer(struct{ io.Writer }{w}, in, make([]byte, 64<<10)); err != nil {
-		if r.Context().Err() == nil {
-			s.Log.Info("stopped sending a converted item to a device", "item", q.Source.ItemID, "error", err)
-		}
-		panic(http.ErrAbortHandler) // or it would seem to be complete
 	}
 }
 

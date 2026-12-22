@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **M0 to M10 are built, though nothing since M4 has been tried on a real TV or Chromecast, and the profiles for real devices (M9.2) wait for some; M12 is next, then M13, and M11 last**. Last updated 2026-12-22.
+Status: **M0 to M10 and M12 are built, though nothing since M4 has been tried on a real TV or Chromecast, nor M12 with a real music app, and the profiles for real devices (M9.2) wait for some; M13 is next, and M11 last**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -88,6 +88,12 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D53 | AirPlay | No, for video and for sound | Not documented by Apple, changed in tvOS 26 with no released open-source sender that keeps up, and no device to test with. [airplay.md](airplay.md) has the details, and when to look again | When its conditions are met |
 | D54 | Logging in from music apps (OpenSubsonic) | Generated passwords, one for each app, that only work there and can be revoked | Many apps send a hash that can only be checked by someone who has the password itself. Users' own are only kept as Argon2id hashes, and that must stay so | Settled |
 | D55 | Order of the last milestones | M12 and M13 before M11 | The owner asked for both after M10. The security review and the soak test then cover them too | Settled |
+| D56 | Keeping app passwords | 20 random characters (100 bits), encrypted with AES-256-GCM and found by an HMAC. The key is in `app-passwords.key` in the data directory, not in the database. A user can have 50, and they survive a change of the user's own password | The server has to know them (D54). A copy of the database alone lets nobody in. Whoever can read both files can read them, and then gets at that user's music, playlists and stars, but not at the web interface. If the key is lost, apps need new passwords | Settled |
+| D57 | Wrong logins from music apps | Counted by address with the rules of the web login, but apart from it. Only failures count | An app with an old password tries again and again, and mustn't lock its owner out of the web interface | Settled |
+| D58 | Web pages from other sites at `/rest/` | Any may ask and read the answer (`Access-Control-Allow-Origin: *`, never with credentials). Nothing changes for `/api/`, and the `Host` check covers both. No JSONP | Many music apps are web pages. The login is always in the request, never in a cookie, so a page can't use a visitor's. JSONP runs an answer as a program, and isn't needed with this | Settled |
+| D59 | What music apps see | Songs in libraries of the kind music, whether or not devices may see them. Nobody is an admin there. Of a playlist, they see the songs that can be played, and leave the rest as it is | It's all that these apps are for, and a lost phone gives away the least | Settled |
+| D60 | What songs are converted to for apps | MP3 or AAC (ADTS), at 32 to 320 kbit/s, and only if the app asks for a format or a limit. Any other format becomes MP3. Two at once for each app password, and films go first | An app doesn't say what it plays, and asks if it can't. Both can be sent as they're made | Settled |
+| D61 | What counts as playing a song | `scrobble` from an app adds to a count for each user, which the song's page shows. It doesn't mark the song as watched | Apps fetch songs early and keep copies, so sending one means nothing | Settled |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -117,7 +123,7 @@ sequenceDiagram
 
 | Listener | Default | Serves | Protection |
 |---|---|---|---|
-| Web | `:8080` | UI, JSON API, browser streams | Login, cross-origin checks, `Host` allowlist, optional TLS |
+| Web | `:8080` | UI, JSON API, browser streams, and `/rest/` for music apps | Login, cross-origin checks, `Host` allowlist, optional TLS. `/rest/` takes app passwords only, and web pages from anywhere may use it (D58) |
 | DLNA | `:8200`, plain HTTP | Device description, SOAP, events, media for devices | LAN source addresses only, no admin routes, no CORS except for signed cast addresses (D50) |
 
 They are separate because TVs can't log in and usually can't use HTTPS. SSDP uses UDP 1900. Looking for Chromecasts uses UDP 5353 (mDNS), which is shared with other programs, and TCP 8009 to reach them.
@@ -157,7 +163,8 @@ internal/session/     cast sessions, queue, handoff
 internal/device/      device profiles, profiles/, and the book of devices that we've met
 internal/diagnostics/ recordings of one device, and taking out what's private
 internal/testmedia/   generates the media samples (make samples)
-internal/auth/        users, sessions, signed media URLs
+internal/auth/        users, sessions, app passwords, signed media URLs
+internal/subsonic/    the OpenSubsonic API for music apps, at /rest/
 internal/api/         JSON API, SSE and the web listener's protections
 internal/events/      passes news to connected browsers
 internal/httpserver/  runs a listener as a lifecycle task
@@ -231,7 +238,10 @@ type Renderer interface {
 | `trash` | What's in the trash, and where it was. Its rows in `files` count as missing |
 | `uploads` | Files that are being sent to us, and how much of them has arrived |
 | `users`, `web_sessions` | Accounts, with the subtitles and the language of the sound that each user chose last, and logins |
-| `watch_state` | Position and completion, per user and item |
+| `watch_state` | Position and completion, per user and item, and how often and when apps played it |
+| `app_passwords` | For music apps: name, encrypted password, and when which app last used it (D56) |
+| `item_stars`, `container_stars` | What each user has given a star |
+| `play_queues`, `play_queue_items` | What each user last played in an app, to go on with in another |
 | `devices` | Renderers, and devices that have browsed: what they say about themselves, their address, and when they were last seen. And what was chosen for each: name, profile, whether it's blocked, the most to send to it, and whether to draw subtitles onto the picture |
 | `server_state` | Device UUID, `SystemUpdateID`, URL signing key |
 | `items_fts` | FTS5 search index |
@@ -252,11 +262,14 @@ All under `/api/v1`, on the web listener.
 | Playlists | `/playlists`, `/playlists/{id}`, `GET /playlists/{id}/artwork`, `GET` and `POST /playlists/{id}/items`, `POST /playlists/{id}/remove`, `POST /playlists/{id}/move` |
 | Play | `POST /items/{id}/playback` (browser sends capabilities, quality, sound track, subtitles and position, gets a decision and URL), `GET /items/{id}/stream`, `GET /items/{id}/subtitles/{track}` (lines as JSON, and whether there'll be more), `GET /streams/{id}/{name}` (HLS), `DELETE /players/{player}` (done with it), `PUT /items/{id}/playing` (so that nobody deletes it), `PUT /items/{id}/progress`. Lists of a library, container or playlist take `?shuffle=<number>` |
 | Cast | `GET /renderers` (with `kind`, and `sound_only` for speakers), `PATCH /renderers/{id}` (quality, drawing subtitles), `GET /cast/sessions`, `POST /cast/sessions`, `GET /cast/sessions/{id}`, `POST /cast/sessions/{id}/commands` |
-| Live | `GET /events` (SSE: scans, renderers, cast state, changed items and playlists) |
+| Music apps | `GET` and `POST /me/apps` (the password is only in the answer to `POST`), `DELETE /me/apps/{id}`, `PUT /items/{id}/star`, `PUT /containers/{id}/star` |
+| Live | `GET /events` (SSE: scans, renderers, cast state, changed items and playlists, stars, app passwords) |
 | Devices | `GET /devices`, `PATCH` and `DELETE /devices/{id}`, `POST /devices/{id}/recording`, `POST /recording/stop`, `GET /recording/bundle`, `DELETE /recording`, `GET /profiles`, `POST /profiles/reload`. For admins only |
 | Admin | `GET /transcodes`, `DELETE /transcodes/{id}`, `/settings`, `GET /healthz` |
 
 What users play on devices is on the DLNA listener, at `/cast/<token>/`: the file (`media.<ending>` or `converted.<ending>`), or `index.m3u8` with its parts beside it; `subtitles.srt`, `.vtt` and others; and `art.jpg`. `GET`, `HEAD` and `OPTIONS` only.
+
+Music apps use `/rest/` on the same listener, as OpenSubsonic has it. See M12 for what's there.
 
 ## 4. Milestones
 
@@ -717,7 +730,36 @@ Notes:
 - `stream` doesn't count as playing a song. `scrobble` does.
 - Sources: the [OpenSubsonic documentation](https://opensubsonic.github.io/docs/) and the [original API](https://www.subsonic.org/pages/api.jsp), read on 2026-12-22. The licence of the documentation isn't stated on those pages, so take facts from it, not text.
 
-**Exit check:** connect an app we didn't write, browse, search, play, seek, make a playlist, and see it in the web UI.
+**Exit check:** connect an app we didn't write, browse, search, play, seek, make a playlist, and see it in the web UI. *(Built 2026-12-22. All of it works with requests written from the documentation, but **no real app has been tried**, so this check is still open.)*
+
+What's there:
+
+- `ping`, `getLicense`, `getUser`, `tokenInfo`, `getOpenSubsonicExtensions`, `getScanStatus`
+- `getMusicFolders`, `getIndexes`, `getMusicDirectory`, `getArtists`, `getArtist`, `getAlbum`, `getSong`, `getGenres`, `getAlbumList`, `getAlbumList2`, `getRandomSongs`, `getSongsByGenre`, `search2`, `search3`
+- `stream`, `download`, `getCoverArt`
+- The five for playlists, `star`, `unstar`, `getStarred`, `getStarred2`, `scrobble`, `getNowPlaying`, and saving and getting the play queue, also by index
+- The extensions `apiKeyAuthentication`, `formPost`, `indexBasedQueue`, and `transcodeOffset` if converting is on
+
+An empty answer, as some apps show an error without one: information about artists and albums, similar and top songs, lyrics, videos, bookmarks, podcasts, radio stations and shares.
+
+- IDs are database keys with a letter in front. `ids.go` in `internal/subsonic` lists them. `getArtists` and `getAlbum` go by tags, and `getIndexes` and `getMusicDirectory` by real folders.
+- `path` is made up from the artist, album and title. Apps name their copies after it, and it doesn't give away where files are.
+- With no format and no limit, a song is sent as it is. An answer to a wrong login has status 200 and an error code, as the API has it. If too much is being converted, it's 503, so that a player doesn't take it for music.
+- Removing an app password, or its user, ends what's being sent at once.
+
+- **Tested by ourselves only:** golden answers in XML and JSON; every way to log in, wrong ones and too many; that logins never reach the log, an error or another request; other websites and other names for the server; films, private playlists and other users staying out of sight; IDs after a rename and a rescan; ranges, converted songs from the middle, and a stream that ends when its password is removed; that `/rest/` isn't on the DLNA listener; and fuzzing of IDs and whole requests. In a browser, on a desktop and a phone's size: connecting, playlists and stars in both directions without a refresh, and removing. By hand with `curl` against the finished program: the same journey, with FLAC files. An upgrade of a database made by M10 keeps its playlists and progress.
+- With 50,000 generated songs, every list took 0.11 s or less.
+- **Not tested:** any real music app, HTTPS, and a proxy in front.
+
+**To try a real one:** make an app password under Settings → Music apps, and follow that page. Browse by artist, album and folder; search; play a FLAC file and move about in it; do the same with a limit such as 128 kbit/s; make a playlist and give a star, and watch the web interface; save something for offline; and remove the password while it plays. If something fails, `-log-level debug` shows what the app asked for, without its login.
+
+Known limits:
+
+- No ratings, comments, lyrics, bookmarks, shares, podcasts, zip files of albums, videos, or starting a scan. Lists sorted by rating are empty.
+- Songs are only converted to MP3 and AAC, and `estimateContentLength` is ignored.
+- Only apps count plays. The web player and casts don't.
+- Everyone behind one address shares the allowance for wrong logins, so an app with an old password can briefly keep out others there. A proxy makes that everyone.
+- A proxy in front may write app passwords to a log of its own, as they're in the address. We can't prevent that.
 
 ### M13: FCast
 
@@ -788,6 +830,7 @@ Fill in with observed results only. Never infer a pass from a spec sheet.
 | Multicast blocked by VLANs, guest Wi-Fi, containers or firewalls | Server is invisible | Startup diagnostics, host networking docs, adding a renderer by address |
 | Transcoding overloads the machine | Stuttering for everyone | Job limits, hardware encoding, prefer remuxing |
 | File operations lose data | Unrecoverable | Read-only by default, trash, `os.Root`, fault-injection tests |
+| Music apps send their login in the address, often without encryption | Someone on the network, or a proxy's log, gets an app password | It only opens music, playlists and stars, can be removed by itself, and the page for apps says so. Our own logs never have it |
 | DLNA has no authentication | Anyone on the LAN can browse shared libraries | Per-library visibility, separate listener, LAN filter. Blocking a device helps too, but goes by address (D44) |
 | Google changes its player, or what it accepts | Casting to Chromecasts stops working for everyone at once | Only documented messages are used, and the protocol is behind `renderer.Renderer`. A player of our own would need an account with Google |
 | Malicious media exploits ffmpeg | Code execution or file disclosure | Separate process, allowed formats and protocols only, timeouts, systemd sandboxing |
@@ -803,6 +846,7 @@ Checked on 2026-12-22:
 - [async-upnp-client DLNA constants](https://github.com/StevenLooman/async_upnp_client/blob/development/async_upnp_client/profiles/dlna.py), for flag and seek bits
 - [MiniDLNA](https://sourceforge.net/projects/minidlna/) (as copied at [azatoth/minidlna](https://github.com/azatoth/minidlna), commit eff7761) and [Gerbera](https://github.com/gerbera/gerbera) (commit c175b48), for how servers that work with TVs behave. Only facts were taken from them, no code
 - Google's [supported media](https://developers.google.com/cast/docs/media) and [media messages](https://developers.google.com/cast/docs/media/messages) for Cast, [openscreen](https://chromium.googlesource.com/openscreen/) for the limit on messages, and [pychromecast](https://github.com/home-assistant-libs/pychromecast) for how a sender that works behaves. Only facts were taken from them, no code
+- The [OpenSubsonic documentation](https://opensubsonic.netlify.app/docs/) and the [Subsonic API](https://www.subsonic.org/pages/api.jsp), for M12
 - [CallStranger, CVE-2020-12695](https://github.com/yunuscadirci/CallStranger), for event callback abuse
 
 The full DLNA guidelines are a paid standard and weren't consulted. DLNA-specific values in this project come from open-source implementations and general knowledge, so confirm them against real devices.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -138,6 +139,34 @@ func (j *Job) Read(ctx context.Context) (io.ReadCloser, error) {
 	j.readers++
 	j.used = time.Now()
 	return &reader{j: j, ctx: ctx}, nil
+}
+
+// Send answers a request with the whole result, as it's made. An error means
+// that nothing has been sent yet. The caller sets the headers.
+func (j *Job) Send(w http.ResponseWriter, r *http.Request, status int) error {
+	in, err := j.Read(r.Context())
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	// A device that's paused doesn't read, so that writing to it waits. If the
+	// job ends, that has to end too.
+	control := http.NewResponseController(w)
+	stop := context.AfterFunc(j.ctx, func() { _ = control.SetWriteDeadline(time.Now()) })
+	defer func() {
+		if !stop() {
+			_ = control.SetWriteDeadline(time.Time{}) // or it would cut off what's sent next
+		}
+	}()
+	w.WriteHeader(status)
+	_ = control.Flush()
+	if _, err := io.CopyBuffer(struct{ io.Writer }{w}, in, make([]byte, 64<<10)); err != nil {
+		if r.Context().Err() == nil {
+			j.m.Log.Info("stopped sending a converted item", "item", j.source.ItemID, "error", err)
+		}
+		panic(http.ErrAbortHandler) // or it would seem to be complete
+	}
+	return nil
 }
 
 type reader struct {
