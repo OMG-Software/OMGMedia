@@ -27,7 +27,8 @@ const (
 
 	// Anyone on the network can make up devices.
 	maxDevices = 64
-	maxChecks  = 4 // at once
+	maxEach    = 16 // at one address
+	maxChecks  = 4  // at once
 )
 
 // Finder keeps a registry up to date with the renderers on the network.
@@ -121,7 +122,7 @@ func (f *Finder) Run(ctx context.Context) error {
 			}
 			p := place{a.Location, a.From}
 			if d == nil {
-				if len(known) >= maxDevices {
+				if !makeRoom(known, a.From) {
 					continue
 				}
 				d = &candidate{id: a.ID, place: p}
@@ -153,6 +154,32 @@ func (f *Finder) Run(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// makeRoom reports whether there's room for a device at an address. If there
+// are too many, it forgets the one that has gone longest without an answer, as
+// made-up devices would otherwise keep real ones out.
+func makeRoom(known map[string]*candidate, at netip.Addr) bool {
+	there := 0
+	oldest := ""
+	for id, d := range known {
+		if d.place.from == at {
+			there++
+		}
+		if d.renderer == nil && !d.checking && (oldest == "" || d.heard.Before(known[oldest].heard)) {
+			oldest = id
+		}
+	}
+	switch {
+	case there >= maxEach:
+		return false
+	case len(known) < maxDevices:
+		return true
+	case oldest == "":
+		return false
+	}
+	delete(known, oldest)
+	return true
 }
 
 // found deals with the result of checking a device.

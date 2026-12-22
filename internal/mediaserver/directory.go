@@ -22,6 +22,9 @@ const (
 	// maxObjects limits one answer, even if everything was asked for. The
 	// total tells a device that there's more to ask for.
 	maxObjects = 5000
+	// maxAnswer is how large that may become. It's more than 5000 ordinary
+	// objects take.
+	maxAnswer = 8 << 20
 
 	rootID = "0" // UPnP decides this
 )
@@ -102,8 +105,8 @@ func (s *Server) browse(r *http.Request, in map[string]string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	ctx, urls := r.Context(), s.urlsFor(r)
-	return s.answer(r, in, func(p store.Page) (listing, error) {
+	urls := s.urlsFor(r)
+	return s.answer(r, in, func(ctx context.Context, p store.Page) (listing, error) {
 		if in["BrowseFlag"] == browseMetadata {
 			o, err := s.object(ctx, in["ObjectID"], urls)
 			return listing{[]upnp.Object{o}, 1}, err
@@ -114,7 +117,7 @@ func (s *Server) browse(r *http.Request, in map[string]string) ([]string, error)
 
 // answer runs a query, and puts what it finds in the form that Browse and
 // Search return.
-func (s *Server) answer(r *http.Request, in map[string]string, list func(store.Page) (listing, error)) ([]string, error) {
+func (s *Server) answer(r *http.Request, in map[string]string, list func(context.Context, store.Page) (listing, error)) ([]string, error) {
 	page := store.Page{Limit: maxObjects}
 	// These are known to be numbers.
 	page.Offset, _ = strconv.Atoi(in["StartingIndex"])
@@ -122,18 +125,20 @@ func (s *Server) answer(r *http.Request, in map[string]string, list func(store.P
 		page.Limit = min(n, maxObjects)
 	}
 	var out []string
-	err := s.limited(r.Context(), func() error {
+	err := s.limited(r.Context(), from(r), func(ctx context.Context) error {
 		// Reading this first means that a change in the meantime makes the
 		// device look again, rather than miss it.
-		update, err := s.Library.UpdateID(r.Context())
+		update, err := s.Library.UpdateID(ctx)
 		if err != nil {
 			return err
 		}
-		l, err := list(page)
+		l, err := list(ctx, page)
 		if err != nil {
 			return err
 		}
-		out = []string{upnp.DIDL(l.objects, upnp.ParseFilter(in["Filter"])), number(len(l.objects)), number(l.total), number(update)}
+		var text string
+		text, l.objects = fitting(l.objects, upnp.ParseFilter(in["Filter"]))
+		out = []string{text, number(len(l.objects)), number(l.total), number(update)}
 		return nil
 	})
 	return out, err
@@ -410,4 +415,16 @@ func containerObject(c store.SharedContainer, parent string, u urls) upnp.Object
 		o.Art = u.art(id)
 	}
 	return o
+}
+
+// fitting writes as many objects as an answer has room for, and at least one.
+// It returns those too.
+func fitting(all []upnp.Object, f upnp.Filter) (string, []upnp.Object) {
+	for {
+		text := upnp.DIDL(all, f)
+		if len(text) <= maxAnswer || len(all) < 2 {
+			return text, all
+		}
+		all = all[:len(all)/2]
+	}
 }

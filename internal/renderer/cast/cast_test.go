@@ -195,11 +195,14 @@ func TestDevicesComeAndGo(t *testing.T) {
 		}
 		renamed := about(tvAddress)
 		renamed.Text["fn"] = "Kitchen"
+		time.Sleep(nearby.AgainAfter)
 		h.announce(renamed)
 		expect("renamed", "Kitchen")
 		renamed.Text["fn"] = ""
+		time.Sleep(nearby.AgainAfter)
 		h.announce(renamed)
 		expect("without a name", "Unnamed device")
+		time.Sleep(nearby.AgainAfter)
 		h.announce(about(tvAddress))
 
 		goodbye("192.168.1.66")
@@ -279,6 +282,48 @@ func TestTooManyDevices(t *testing.T) {
 		h.announce(about(tvAddress))
 		if got := h.names(); got != "Living room" {
 			t.Errorf("then found %q", got)
+		}
+	})
+}
+
+// Made-up devices must not keep a real one out until they're forgotten.
+func TestMadeUpDevicesMakeWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHome(t)
+		for n := range 150 {
+			i := about(fmt.Sprintf("192.168.1.%d", 100+n%20)) // there's nothing there
+			i.Text["id"] = fmt.Sprintf("%032d", n)
+			h.announce(i)
+		}
+		time.Sleep(time.Minute)
+		h.announce(about(tvAddress))
+		if got := h.names(); got != "Living room" {
+			t.Errorf("found %q", got)
+		}
+	})
+}
+
+// Anyone can say that a device has another name, so that must not be news to
+// everyone as often as they like.
+func TestManyNames(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHome(t)
+		h.announce(about(tvAddress))
+		time.Sleep(time.Minute)
+		changes := 0
+		h.registry.Changed = func() { changes++ }
+		for n := range 1000 {
+			i := about(tvAddress)
+			i.Text["fn"] = fmt.Sprint("Name ", n)
+			h.announce(i)
+		}
+		if changes > 1 {
+			t.Errorf("there was news %d times", changes)
+		}
+		time.Sleep(nearby.AgainAfter)
+		h.announce(about(tvAddress))
+		if got := h.names(); got != "Living room" {
+			t.Errorf("then it's called %q", got)
 		}
 	})
 }

@@ -1,6 +1,7 @@
 package mediaserver
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -60,8 +61,8 @@ func (s *Server) search(r *http.Request, in map[string]string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	ctx, urls := r.Context(), s.urlsFor(r)
-	return s.answer(r, in, func(p store.Page) (listing, error) {
+	urls := s.urlsFor(r)
+	return s.answer(r, in, func(ctx context.Context, p store.Page) (listing, error) {
 		q := store.Query{Where: where, Sort: sort, Page: p}
 		if id := in["ContainerID"]; id != rootID {
 			if id == playlistsID {
@@ -97,7 +98,7 @@ func (s *Server) search(r *http.Request, in map[string]string) ([]string, error)
 
 const (
 	maxCriteria = 2048 // bytes
-	maxTerms    = 50
+	maxTerms    = 20   // each can mean looking at everything there is
 	maxNesting  = 20
 )
 

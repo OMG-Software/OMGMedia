@@ -29,8 +29,11 @@ const (
 	ForgetAfter   = 10 * time.Minute // if it was never of any use
 
 	maxDevices = 64
-	MaxChecks  = 4 // at once
-	maxName    = 100
+	// maxEach is how many can be at one address. A Chromecast announces the
+	// groups that it leads as well.
+	maxEach   = 16
+	MaxChecks = 4 // at once
+	maxName   = 100
 )
 
 // Device is what one says about itself, and where. It can be compared.
@@ -153,7 +156,7 @@ func (f *Finder) Run(ctx context.Context) error {
 			}
 			d := known[here.Info.ID]
 			if d == nil {
-				if len(known) >= maxDevices {
+				if !makeRoom(known, here.At.Addr()) {
 					continue
 				}
 				d = &candidate{Device: here}
@@ -166,7 +169,7 @@ func (f *Finder) Run(ctx context.Context) error {
 				look(d, here)
 			case d.samePlace(here):
 				if d.instance = i.Name; d.Device != here {
-					f.found(d, checked{Device: here}) // it has another name now
+					look(d, here) // it has another name now, if it's really there
 				}
 			default:
 				// It has moved or started again, or it's on two networks, or
@@ -190,6 +193,32 @@ func (f *Finder) Run(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// makeRoom reports whether there's room for a device at an address. If there
+// are too many, it forgets the one that has gone longest without an answer, as
+// made-up devices would otherwise keep real ones out.
+func makeRoom(known map[string]*candidate, at netip.Addr) bool {
+	there := 0
+	oldest := ""
+	for id, d := range known {
+		if d.At.Addr() == at {
+			there++
+		}
+		if d.renderer == nil && !d.checking && (oldest == "" || d.heard.Before(known[oldest].heard)) {
+			oldest = id
+		}
+	}
+	switch {
+	case there >= maxEach:
+		return false
+	case len(known) < maxDevices:
+		return true
+	case oldest == "":
+		return false
+	}
+	delete(known, oldest)
+	return true
 }
 
 // found deals with the result of checking a device.

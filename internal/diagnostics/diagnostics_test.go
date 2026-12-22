@@ -298,6 +298,31 @@ func TestLimits(t *testing.T) {
 	})
 }
 
+// A device can fill a recording with what looks like serial numbers. Ten times as
+// many may take about ten times as long, but not a hundred times.
+func TestManySerialNumbers(t *testing.T) {
+	redact := func(n int) time.Duration {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "%08dab ", i)
+		}
+		start := time.Now()
+		out, _ := newRedactor().xml("<modelName>"+b.String()+"</modelName>", 0)
+		if strings.Contains(out, "00000042ab") {
+			t.Fatalf("they're still there: %.100s", out)
+		}
+		return time.Since(start)
+	}
+	var few, many time.Duration
+	for range 4 { // as something else may keep the computer busy
+		few, many = redact(4000), redact(40_000)
+		if many < 35*few {
+			return
+		}
+	}
+	t.Errorf("4000 took %s, and ten times as many %s", few, many)
+}
+
 // Whatever a device puts in a place that isn't known mustn't come through.
 func FuzzRedact(f *testing.F) {
 	f.Add("Ann's <film>", "x")

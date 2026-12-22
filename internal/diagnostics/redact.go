@@ -42,12 +42,13 @@ const (
 
 type redactor struct {
 	given  map[kind]map[string]string
+	made   map[string]bool // every replacement in given
 	known  map[string]kind // things to look for anywhere, in lower case
 	search *regexp.Regexp  // finds them; nil if it has to be made
 }
 
 func newRedactor() *redactor {
-	return &redactor{given: map[kind]map[string]string{}, known: map[string]kind{}}
+	return &redactor{given: map[kind]map[string]string{}, made: map[string]bool{}, known: map[string]kind{}}
 }
 
 // generic words can be the name of a library or a film, but give nothing away.
@@ -113,6 +114,7 @@ func (r *redactor) replace(k kind, original string) string {
 		s = fmt.Sprintf("%s-%d", k, n)
 	}
 	r.given[k][key] = s
+	r.made[s] = true
 	return s
 }
 
@@ -182,14 +184,7 @@ func outside(e *regexp.Regexp, s string, in, out func(string) string) string {
 
 // ours reports whether something is a replacement.
 func (r *redactor) ours(s string) bool {
-	for _, given := range r.given {
-		for _, g := range given {
-			if g == s {
-				return true
-			}
-		}
-	}
-	return false
+	return r.made[s]
 }
 
 func (r *redactor) mac(m string) string {
@@ -206,7 +201,7 @@ func (r *redactor) ip(m string) string {
 	case a.Is4() && (a.IsUnspecified() || a.IsLoopback() || a.IsMulticast()), a.Is6() && a.IsUnspecified():
 		return m
 	case a.Is4():
-		if slices.ContainsFunc(slices.Collect(mapValues(r.given[ipv4])), func(s string) bool { return s == m }) {
+		if r.ours(m) {
 			return m
 		}
 		return r.replace(ipv4, m)
@@ -214,16 +209,6 @@ func (r *redactor) ip(m string) string {
 		return m
 	}
 	return r.replace(ipv6, a.String())
-}
-
-func mapValues(m map[string]string) func(func(string) bool) {
-	return func(yield func(string) bool) {
-		for _, v := range m {
-			if !yield(v) {
-				return
-			}
-		}
-	}
 }
 
 // random reports whether a word looks made up by a program, such as a serial

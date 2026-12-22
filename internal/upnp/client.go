@@ -142,6 +142,12 @@ func (c *Client) Describe(ctx context.Context, location, id string, from netip.A
 	if err != nil {
 		return Description{}, err
 	}
+	return parseDescription(body, at, from, id)
+}
+
+// parseDescription reads the part of a description that's about the device with
+// an ID.
+func parseDescription(body []byte, at *url.URL, from netip.Addr, id string) (Description, error) {
 	var root struct {
 		XMLName xml.Name     `xml:"root"`
 		Base    string       `xml:"URLBase"`
@@ -305,6 +311,10 @@ func (c *Client) Maximum(ctx context.Context, s *RemoteService, variable string)
 	if err != nil {
 		return 0, err
 	}
+	return parseMaximum(body, variable)
+}
+
+func parseMaximum(body []byte, variable string) (int, error) {
 	var scpd struct {
 		Variables []struct {
 			Name    string `xml:"name"`

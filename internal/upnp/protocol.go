@@ -146,7 +146,8 @@ func ParseTime(s string) (time.Duration, bool) {
 		total += time.Duration(n) * unit
 	}
 	// The other way to write a fraction, F0/F1, is so rare that it's ignored.
-	if f, err := strconv.ParseFloat("0."+fraction, 64); err == nil {
+	// Only digits will do, or it could be 1e300.
+	if f, err := strconv.ParseFloat("0."+fraction, 64); err == nil && strings.Trim(fraction, "0123456789") == "" {
 		total += time.Duration(f * float64(time.Second)).Round(time.Millisecond)
 	}
 	return total, true
@@ -163,7 +164,7 @@ func ParseTimeSeek(s string) (time.Duration, bool) {
 	if strings.Contains(from, ":") {
 		return ParseTime(from)
 	}
-	f, err := strconv.ParseFloat(from, 64)
+	f, err := strconv.ParseFloat(from, 64) // 1e3 is unusual, but harmless
 	if err != nil || !(f >= 0 && f < 1e7) {
 		return 0, false
 	}

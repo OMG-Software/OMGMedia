@@ -1,6 +1,7 @@
 package ssdp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -285,6 +286,31 @@ func TestFloodOfSearches(t *testing.T) {
 		time.Sleep(4 * time.Second)
 		if n := len(a.take()); n == 0 || n > maxPending {
 			t.Errorf("sent %d answers", n)
+		}
+	})
+}
+
+// Whoever sends searches in someone else's name mustn't get us to flood them,
+// or to forget the searches of others.
+func TestFloodFromOneAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, stop := run(t, ethernet(2, "192.168.1.5/24"))
+		defer stop()
+		time.Sleep(time.Second)
+		a.take()
+		for i := range 10 * maxPending {
+			for _, mx := range []string{"0", "5"} {
+				a.in <- packet{data: bytes.Replace(searchFor("ssdp:all"), []byte("MX: 3"), []byte("MX: "+mx), 1), from: netip.AddrPortFrom(netip.MustParseAddr("192.168.1.66"), uint16(50000+i%2)), index: 2}
+			}
+		}
+		a.in <- packet{data: searchFor("ssdp:all"), from: netip.MustParseAddrPort("192.168.1.20:50000"), index: 2}
+		time.Sleep(6 * time.Second)
+		sent := map[string]int{}
+		for _, s := range a.take() {
+			sent[s.to.Addr().String()]++
+		}
+		if all := sent["192.168.1.20"]; all == 0 || sent["192.168.1.66"] != 2*all {
+			t.Errorf("sent %v", sent)
 		}
 	})
 }

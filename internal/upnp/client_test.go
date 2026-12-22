@@ -254,7 +254,7 @@ func TestParseFormats(t *testing.T) {
 func TestTimes(t *testing.T) {
 	for text, want := range map[string]time.Duration{
 		"0:01:02": 62 * time.Second, "00:01:02.500": 62*time.Second + 500*time.Millisecond, " 12:00:00 ": 12 * time.Hour,
-		"0:00:00.": 0, "0:00:01.F1/2": time.Second,
+		"0:00:00.": 0, "0:00:01.5e300": time.Second, "0:00:01.5e9": time.Second, "0:00:01.F1/2": time.Second,
 		"NOT_IMPLEMENTED": -1, "": -1, "1:02": -1, "-1:00:00": -1, "0:99999999:00": -1, "1:2:3:4": -1,
 	} {
 		got, ok := ParseTime(text)

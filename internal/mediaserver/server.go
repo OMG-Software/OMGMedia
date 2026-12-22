@@ -33,8 +33,12 @@ const (
 	// hear about. UPnP allows no more than one event in this time.
 	checkInterval = 2 * time.Second
 
-	// maxQueries limits how many lists are being put together at once.
-	maxQueries = 4
+	// maxQueries limits how many lists are being put together at once, and
+	// queryTimeout how long one may take. Each device gets one at a time.
+	maxQueries   = 4
+	queryTimeout = 15 * time.Second
+	// maxCalls limits how many answers one device can be sent at once.
+	maxCalls = 4
 )
 
 // The icons are the web interface's, in the sizes and formats DLNA asks for.
@@ -105,6 +109,8 @@ type Server struct {
 	Config
 	device  *upnp.Device
 	queries chan struct{}
+	turns   shares // to ask for a list
+	calls   shares
 
 	directory, connections *gena.Publisher
 	visits                 visits
@@ -114,7 +120,7 @@ type Server struct {
 
 // New makes a server. Subscriptions only work while Run does.
 func New(c Config) *Server {
-	s := &Server{Config: c, queries: make(chan struct{}, maxQueries)}
+	s := &Server{Config: c, queries: make(chan struct{}, maxQueries), turns: shares{each: 1}, calls: shares{each: maxCalls}}
 	s.directory = &gena.Publisher{Log: c.Log, HTTP: c.Events, State: func(ctx context.Context) ([]gena.Variable, error) {
 		id, err := s.Library.UpdateID(ctx)
 		return updateID(id), err
@@ -190,7 +196,7 @@ func (s *Server) Handler() http.Handler {
 	if s.Notify != nil {
 		mux.Handle("NOTIFY "+gena.NotifyPath, s.Notify)
 	}
-	h := s.welcome(mux)
+	h := s.welcome(s.fairly(mux))
 	if s.Record != nil {
 		h = s.Record(h) // what a blocked device tries is worth knowing too
 	}
@@ -213,6 +219,10 @@ func loggable(r *http.Request) string {
 func (s *Server) protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.Log.Debug("request from a device", "method", r.Method, "path", loggable(r), "from", r.RemoteAddr)
+		h := w.Header()
+		h.Set("Server", upnp.Product)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin") // only browsers look at this
 		from, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err != nil || !lan.IsLocal(from.Addr()) {
 			http.Error(w, "only for the local network", http.StatusForbidden)
@@ -223,21 +233,41 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
 			return
 		}
-		h := w.Header()
-		h.Set("Server", upnp.Product)
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Cross-Origin-Resource-Policy", "same-origin") // only browsers look at this
+		// A page couldn't read the answer, but it could keep us busy. Browsers
+		// don't always say where a request comes from, so this isn't certain.
+		if !strings.HasPrefix(r.URL.Path, CastPath) && fromPage(r) {
+			http.Error(w, "not for web pages", http.StatusForbidden)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// limited runs something that uses the database heavily once there's room.
-func (s *Server) limited(ctx context.Context, do func() error) error {
+// fromPage reports whether a browser says that a web page from elsewhere made
+// it send a request.
+func fromPage(r *http.Request) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site == "cross-site" || site == "same-site" { // which other ports are
+		return true
+	}
+	origin := r.Header.Get("Origin")
+	return origin != "" && origin != "http://"+r.Host
+}
+
+// limited runs something that uses the database heavily for a device, once it's
+// that device's turn and there's room. It has to stop when its context ends.
+func (s *Server) limited(ctx context.Context, device netip.Addr, do func(context.Context) error) error {
+	done, err := s.turns.take(ctx, device)
+	if err != nil {
+		return err
+	}
+	defer done()
 	select {
 	case s.queries <- struct{}{}:
 		defer func() { <-s.queries }()
-		return do()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	return do(ctx)
 }

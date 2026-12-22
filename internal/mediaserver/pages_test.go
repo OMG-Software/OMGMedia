@@ -123,9 +123,29 @@ func TestPagesFromElsewhere(t *testing.T) {
 	} {
 		for _, method := range []string{"GET", "HEAD", "OPTIONS"} {
 			resp, _ := f.do(method, path, "", "Origin", origin)
-			if !slices.Equal(cors(resp.Header), closed) || (method == "OPTIONS" && resp.StatusCode/100 != 4) {
+			want := 403
+			if strings.HasPrefix(path, "/cast/") {
+				want = 404
+			}
+			if !slices.Equal(cors(resp.Header), closed) || resp.StatusCode != want {
 				t.Errorf("%s %s: status %d, %q", method, path, resp.StatusCode, cors(resp.Header))
 			}
+		}
+	}
+
+	// Without reading the answer, a page could still have us search or convert.
+	for name, tt := range map[string]struct {
+		header []string
+		want   int
+	}{
+		"a frame or picture": {[]string{"Sec-Fetch-Site", "cross-site"}, 403},
+		"our own web page":   {[]string{"Sec-Fetch-Site", "same-site"}, 403},
+		"no origin":          {[]string{"Origin", "null"}, 403},
+		"typed in":           {[]string{"Sec-Fetch-Site", "none"}, 200},
+		"our own address":    {[]string{"Origin", f.http.URL}, 200},
+	} {
+		if resp, _ := f.do("GET", "/device.xml", "", tt.header...); resp.StatusCode != tt.want {
+			t.Errorf("%s: status %d", name, resp.StatusCode)
 		}
 	}
 

@@ -30,6 +30,9 @@ const (
 	// maxPending limits the answers waiting to be sent, so that a flood of
 	// searches can't use up memory.
 	maxPending = 256
+	// maxPendingEach is the same for one address. It's enough for a few programs
+	// on one computer that search at once.
+	maxPendingEach = 32
 
 	// searchInterval is how often to look for devices. They also announce
 	// themselves, but some rarely do, and packets get lost.
@@ -141,7 +144,8 @@ type outgoing struct {
 	to   netip.AddrPort
 	data []byte
 
-	search bool
+	search  bool
+	answers string // the type that a search was for
 }
 
 // check brings things in line with the networks there are now.
@@ -395,15 +399,25 @@ func (r *running) receive(p packet) {
 		if s.target != "ssdp:all" && s.target != t.kind {
 			continue
 		}
-		if len(r.pending) >= maxPending {
+		// Answers are longer than searches, and the sender's address may be
+		// someone else's, who shouldn't be flooded with them. So one that's on
+		// its way already isn't sent twice, and none goes at once.
+		waiting, same := 0, false
+		for _, o := range r.pending {
+			if o.to.Addr() == p.from.Addr() {
+				waiting++
+				same = same || (o.to == p.from && o.answers == t.kind)
+			}
+		}
+		if len(r.pending) >= maxPending || waiting >= maxPendingEach {
 			return
 		}
-		var delay time.Duration
-		if s.wait > 0 {
-			delay = rand.N(s.wait)
+		if same {
+			continue
 		}
+		delay := rand.N(max(s.wait, time.Second))
 		r.pending = append(r.pending, outgoing{
-			due: time.Now().Add(delay), via: n, to: p.from, data: found(t, r.Location(n.Addr.Addr()), r.Product, r.now()),
+			due: time.Now().Add(delay), via: n, to: p.from, answers: t.kind, data: found(t, r.Location(n.Addr.Addr()), r.Product, r.now()),
 		})
 	}
 }

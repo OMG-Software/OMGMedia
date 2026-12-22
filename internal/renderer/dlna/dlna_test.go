@@ -237,6 +237,22 @@ func TestTooManyDevices(t *testing.T) {
 	})
 }
 
+// Made-up devices must not keep a real one out until they're forgotten.
+func TestMadeUpDevicesMakeWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHome(t)
+		for i := range 2 * maxDevices {
+			from := fmt.Sprintf("192.168.1.%d", 100+i%20)
+			h.announce(fmt.Sprint(i), "http://"+from+"/", from) // there's nothing there
+		}
+		time.Sleep(10 * checkTimeout)
+		h.announce(tvUUID, "http://"+tvAddress+"/device.xml", tvAddress)
+		if got := h.names(); got != "Living room" {
+			t.Errorf("found %q", got)
+		}
+	})
+}
+
 func TestLoading(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHome(t)
