@@ -250,7 +250,7 @@ func fromPage(r *http.Request) bool {
 		return true
 	}
 	origin := r.Header.Get("Origin")
-	return origin != "" && origin != "http://"+r.Host
+	return origin != "" && origin != "http://"+r.Host // NOSONAR: DLNA has no HTTPS, and this only compares
 }
 
 // limited runs something that uses the database heavily for a device, once it's

@@ -140,23 +140,23 @@ func public(a netip.Addr) bool {
 }
 
 var (
-	nat64     = netip.MustParsePrefix("64:ff9b::/96")
-	internet6 = netip.MustParsePrefix("2000::/3") // all that has been given out so far
+	nat64     = netip.MustParsePrefix("64:ff9b::/96") // NOSONAR: only compared with
+	internet6 = netip.MustParsePrefix("2000::/3")     // NOSONAR: only compared with. It has all that has been given out so far
 	// From IANA's lists of addresses for special purposes. Those that netip knows
 	// about aren't here.
 	notPublic = []netip.Prefix{
-		netip.MustParsePrefix("0.0.0.0/8"),
-		netip.MustParsePrefix("100.64.0.0/10"), // shared by an internet provider's customers
-		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("0.0.0.0/8"),     // NOSONAR: never connected to
+		netip.MustParsePrefix("100.64.0.0/10"), // NOSONAR: never connected to. Shared by an internet provider's customers
+		netip.MustParsePrefix("192.0.0.0/24"),  // NOSONAR: never connected to
 		netip.MustParsePrefix("192.0.2.0/24"),
-		netip.MustParsePrefix("192.88.99.0/24"),
-		netip.MustParsePrefix("198.18.0.0/15"),
+		netip.MustParsePrefix("192.88.99.0/24"), // NOSONAR: never connected to
+		netip.MustParsePrefix("198.18.0.0/15"),  // NOSONAR: never connected to
 		netip.MustParsePrefix("198.51.100.0/24"),
 		netip.MustParsePrefix("203.0.113.0/24"),
-		netip.MustParsePrefix("240.0.0.0/4"),
-		netip.MustParsePrefix("2001::/23"), // Teredo and others
+		netip.MustParsePrefix("240.0.0.0/4"), // NOSONAR: never connected to
+		netip.MustParsePrefix("2001::/23"),   // NOSONAR: never connected to. Teredo and others
 		netip.MustParsePrefix("2001:db8::/32"),
-		netip.MustParsePrefix("2002::/16"), // 6to4
+		netip.MustParsePrefix("2002::/16"), // NOSONAR: never connected to. 6to4
 		netip.MustParsePrefix("3fff::/20"),
 	}
 )

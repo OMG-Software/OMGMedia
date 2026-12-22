@@ -348,7 +348,7 @@ const (
 // was so.
 func (s *Store) CancelCopy(ctx context.Context, id int64) (cancelled bool, err error) {
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, notWantedUnready, id)
+		result, err := tx.ExecContext(ctx, notWantedUnready, id) // NOSONAR: only constants are put together, and values are bound
 		if err != nil {
 			return err
 		}
@@ -362,7 +362,7 @@ func (s *Store) CancelCopy(ctx context.Context, id int64) (cancelled bool, err e
 // CancelCopies is CopyNotWanted for all that are waiting.
 func (s *Store) CancelCopies(ctx context.Context) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, notWantedWaiting)
+		_, err := tx.ExecContext(ctx, notWantedWaiting) // NOSONAR: only constants are put together, and values are bound
 		return err
 	})
 }

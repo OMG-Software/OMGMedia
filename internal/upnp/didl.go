@@ -135,10 +135,10 @@ func DIDL(objects []Object, f Filter) string {
 	for _, o := range objects {
 		forms := o.forms(f)
 		if forms.Samsung {
-			samsung = "http://www.sec.co.kr/dlna"
+			samsung = "http://www.sec.co.kr/dlna" // NOSONAR: this is a name, and nothing connects to it
 		}
 		if forms.PV {
-			pv = "http://www.pv.com/pvns/"
+			pv = "http://www.pv.com/pvns/" // NOSONAR: this is a name, and nothing connects to it
 		}
 	}
 	w.open("DIDL-Lite",

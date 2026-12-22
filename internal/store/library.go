@@ -241,7 +241,7 @@ func (s *Store) CountContainers(ctx context.Context, libraryID int64, kind Conta
 		WITH RECURSIVE used (id) AS (` + usedContainers + `)
 		SELECT count(*) FROM containers
 		WHERE library_id = ? AND kind = ? AND id IN used AND (kind != 'folder' OR parent_id IS NULL)`
-	err = s.db.QueryRowContext(ctx, count, libraryID, libraryID, kind).Scan(&n)
+	err = s.db.QueryRowContext(ctx, count, libraryID, libraryID, kind).Scan(&n) // NOSONAR: only constants are put together, and values are bound
 	return n, err
 }
 
@@ -312,7 +312,7 @@ func (s *Store) Browse(ctx context.Context, containerID int64, p Page) (Listing,
 		WITH RECURSIVE used (id) AS (` + usedContainers + `)
 		SELECT (SELECT count(*) FROM containers WHERE parent_id = ? AND id IN used),
 			(SELECT count(*) FROM container_items ci JOIN visible_items i ON i.id = ci.item_id WHERE ci.container_id = ?)`
-	err = s.db.QueryRowContext(ctx, count, c.LibraryID, c.ID, c.ID).Scan(&containers, &items)
+	err = s.db.QueryRowContext(ctx, count, c.LibraryID, c.ID, c.ID).Scan(&containers, &items) // NOSONAR: only constants are put together, and values are bound
 	if err != nil {
 		return Listing{}, err
 	}

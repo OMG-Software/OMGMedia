@@ -522,7 +522,7 @@ func setCookie(w http.ResponseWriter, r *http.Request, token string, age time.Du
 	if token == "" {
 		c.MaxAge = -1
 	}
-	http.SetCookie(w, c)
+	http.SetCookie(w, c) // NOSONAR: Secure is set with HTTPS; without it, no browser would send the cookie back
 }
 
 func clientAddr(r *http.Request) netip.Addr {

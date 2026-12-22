@@ -1036,7 +1036,7 @@ Tested:
 2. **Run the 72 hours,** as described above.
 3. **Make the container image public.** It's published, but on 2026-12-22 nobody could fetch it without logging in. [How](container.md#for-the-owner-of-the-repository).
 4. **Decide about signing** the packages and the Windows installer, which needs keys and a certificate that only the owner can have.
-5. **Judge what SonarCloud still reports.** Why it's accepted is above.
+5. **Judge what SonarCloud reports from now on.** On 2026-12-22 the owner accepted what it reported until then. Each such line says why, after `NOSONAR`, and SQL is left out, as it takes that for Oracle's.
 6. **Try posters with a real key** for TMDB, on a real collection: get one as the README says, tick the box for a library, and see how many posters are right (D98).
 7. **Decide about TMDB's logo.** Its terms ask for the logo in the credits, less prominent than ours. For now they have only its name, as we didn't want to add someone's logo without the owner's say. It's on [TMDB's page for logos](https://www.themoviedb.org/about/logos-attribution).
 8. **Read [TMDB's terms](https://www.themoviedb.org/api-terms-of-use)** before earning anything with OMGMedia. The free key is only for uses that don't. The terms have a longer sentence for the credits than its FAQ, whose sentence is used here.

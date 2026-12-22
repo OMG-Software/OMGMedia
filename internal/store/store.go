@@ -190,7 +190,7 @@ func apply(ctx context.Context, db *sql.DB, migrations fs.FS, name string, versi
 		return err
 	}
 	// PRAGMA takes no bound parameters.
-	if _, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.Itoa(version)); err != nil {
+	if _, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.Itoa(version)); err != nil { // NOSONAR: PRAGMA takes no bound values, and this is a number
 		return err
 	}
 	return tx.Commit()

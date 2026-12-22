@@ -35,7 +35,7 @@ func (s *Server) urlsFor(r *http.Request) urls {
 	if addr == nil {
 		return urls{profile: visitor(r).Profile}
 	}
-	u := urls{base: "http://" + addr.String(), profile: visitor(r).Profile}
+	u := urls{base: "http://" + addr.String(), profile: visitor(r).Profile} // NOSONAR: DLNA has no HTTPS
 	if s.Subtitles != nil {
 		forms := captionForms(u.profile)
 		u.captions = &forms

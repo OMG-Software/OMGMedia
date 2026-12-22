@@ -98,7 +98,7 @@ func Dial(ctx context.Context, dial Dialer, to netip.AddrPort, heard func(Event)
 		return nil, err
 	}
 	// Nothing else may use this configuration, so it's made here.
-	secure := tls.Client(plain, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12})
+	secure := tls.Client(plain, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) // NOSONAR: Chromecasts make their own certificates; see above
 	if err := secure.HandshakeContext(ctx); err != nil {
 		plain.Close()
 		return nil, fmt.Errorf("no TLS: %w", err)

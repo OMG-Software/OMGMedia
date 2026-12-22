@@ -165,7 +165,7 @@ func (c *Conn) agree(ctx context.Context, key Key) error {
 	// Receivers make their own certificates, so who signed one means nothing,
 	// and its key has to be right instead. Nothing else may use this
 	// configuration, so it's made here.
-	secure := tls.Client(c.raw, &tls.Config{
+	secure := tls.Client(c.raw, &tls.Config{ // NOSONAR: VerifyConnection compares the key instead
 		InsecureSkipVerify: true, MinVersion: tls.VersionTLS13,
 		VerifyConnection: func(s tls.ConnectionState) error {
 			if len(s.PeerCertificates) == 0 {

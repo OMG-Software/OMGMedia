@@ -291,7 +291,7 @@ func apart(s string, from, to int) bool {
 var secretAfter = []string{"cast", "notify"}
 
 // namespaces are addresses that only name something.
-var namespaces = []string{"http://schemas.xmlsoap.org/", "http://purl.org/", "http://www.w3.org/", "http://www.sec.co.kr", "http://www.pv.com/"}
+var namespaces = []string{"http://schemas.xmlsoap.org/", "http://purl.org/", "http://www.w3.org/", "http://www.sec.co.kr", "http://www.pv.com/"} // NOSONAR: these are names, and nothing connects to them
 
 var (
 	// homes finds the paths of files on someone's computer.

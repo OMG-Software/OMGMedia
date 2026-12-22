@@ -34,7 +34,7 @@ func scanUpload(rows *sql.Rows, u *Upload) error {
 func (s *Store) AddUpload(ctx context.Context, u Upload) error {
 	return s.writeDurably(ctx, func(tx *sql.Tx) error {
 		const add = `INSERT INTO uploads (` + uploadColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-		_, err := tx.ExecContext(ctx, add,
+		_, err := tx.ExecContext(ctx, add, // NOSONAR: only constants are put together, and values are bound
 			u.ID, u.LibraryID, u.Folder, u.Name, u.Size, u.Received, u.Checksum, u.Modified.UnixMilli(), u.User, u.Updated.Unix())
 		return err
 	})

@@ -79,7 +79,7 @@ const unlinked = `state != 'refused' AND id NOT IN (SELECT question_id FROM onli
 // dropQuestions forgets the questions that are about nothing any more, apart
 // from what a user refused, which is still wrong if the same thing comes back.
 func dropQuestions(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM online_questions WHERE `+unlinked)
+	_, err := tx.ExecContext(ctx, `DELETE FROM online_questions WHERE `+unlinked) // NOSONAR: only constants are put together, and values are bound
 	return err
 }
 
@@ -200,7 +200,7 @@ func (s *Store) LinkOnline(ctx context.Context, links []OnlineLink) error {
 // TidyOnline forgets the questions that are about nothing any more.
 func (s *Store) TidyOnline(ctx context.Context) error {
 	var left bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM online_questions WHERE `+unlinked+`)`).Scan(&left)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM online_questions WHERE `+unlinked+`)`).Scan(&left) // NOSONAR: only constants are put together, and values are bound
 	if err != nil || !left {
 		return err
 	}

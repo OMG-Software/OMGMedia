@@ -124,7 +124,7 @@ func (s *Store) PlaylistItems(ctx context.Context, id int64, seed *int64, p Page
 		from  = ` FROM playlist_items e JOIN visible_items i ON i.id = e.item_id WHERE e.playlist_id = ?`
 		count = `SELECT count(*)` + from
 	)
-	if err := s.db.QueryRowContext(ctx, count, id).Scan(&l.Total); err != nil {
+	if err := s.db.QueryRowContext(ctx, count, id).Scan(&l.Total); err != nil { // NOSONAR: only constants are put together, and values are bound
 		return l, err
 	}
 	args, order := []any{id}, `e.position, e.id`

@@ -13,7 +13,7 @@ import (
 )
 
 // group is where everything about discovery is sent.
-var group = netip.MustParseAddrPort("239.255.255.250:1900")
+var group = netip.MustParseAddrPort("239.255.255.250:1900") // NOSONAR: the address that SSDP is defined to use
 
 const (
 	// maxAge is how long devices may remember an announcement for. The UPnP

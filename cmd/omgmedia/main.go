@@ -262,7 +262,7 @@ func openApps(ctx context.Context, cfg config.Config, db *store.Store, log *slog
 func addresses(at net.Addr, tls bool) []string {
 	a := at.(*net.TCPAddr).AddrPort()
 	ip := a.Addr().Unmap()
-	scheme := "http://"
+	scheme := "http://" // NOSONAR: there's no HTTPS without a certificate
 	if tls {
 		scheme = "https://"
 	}

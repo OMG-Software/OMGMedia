@@ -232,7 +232,7 @@ func (a *Apps) find(ctx context.Context, l AppLogin) (store.User, store.AppPassw
 		}
 		var same int
 		if l.Token != "" {
-			sum := md5.Sum(append(password, l.Salt...))
+			sum := md5.Sum(append(password, l.Salt...)) // NOSONAR: Subsonic's logins need MD5, and nothing is stored that way
 			same = subtle.ConstantTimeCompare(sum[:], token)
 		} else {
 			same = subtle.ConstantTimeCompare(password, []byte(l.Password))
