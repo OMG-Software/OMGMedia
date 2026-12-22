@@ -20,7 +20,7 @@ jobs:
   check:
     name: Check and build
     runs-on: ubuntu-latest
-    timeout-minutes: 35 # as installing ffmpeg has taken 16 when a mirror was slow
+    timeout-minutes: 35 # as installing ffmpeg has taken 16 when a mirror was slow, and so do other jobs
     steps:
       - uses: actions/checkout@v7
 
@@ -99,7 +99,7 @@ jobs:
   browsers:
     name: Browser tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60 # see "check"
     steps:
       - uses: actions/checkout@v7
 
@@ -138,7 +138,7 @@ jobs:
   packages:
     name: Build packages
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35 # see "check"
     outputs:
       version: ${{ steps.build.outputs.version }}
     steps:
@@ -239,7 +239,7 @@ jobs:
     name: Run the service on ${{ matrix.name }}
     needs: packages
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 40 # see "check"
     strategy:
       fail-fast: false
       matrix:
@@ -283,7 +283,7 @@ jobs:
     name: Extract and run the tgz
     needs: packages
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    timeout-minutes: 30 # see "check"
     strategy:
       fail-fast: false
       matrix:
