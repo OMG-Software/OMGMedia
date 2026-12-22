@@ -22,5 +22,7 @@ Version **$1**, built from [\`${GITHUB_SHA:0:12}\`](https://github.com/$GH_REPO/
 | Arch Linux | [package]($base/omgmedia-arch-x86_64.pkg.tar.zst) | |
 | Any other Linux: extract and run | [tgz]($base/omgmedia-linux-x86_64.tgz) | [tgz]($base/omgmedia-linux-aarch64.tgz) |
 
+There's also [a container image](https://github.com/$GH_REPO/blob/main/docs/container.md).
+
 [How to install and start it](https://github.com/$GH_REPO#set-it-up). It needs ffmpeg, and to convert films, one with \`libx264\`. The packages aren't signed. To check a download, compare it with \`SHA256SUMS\`.
 EOF

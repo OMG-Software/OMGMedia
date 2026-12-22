@@ -1,0 +1,22 @@
+# The container image. packaging/container/build.sh gives it a folder with the
+# program and its licences, so that it has the same program as the other packages.
+FROM docker.io/library/alpine:3.23
+
+# Alpine's ffmpeg has libx264, libass and zimg. The font is for subtitles, as
+# those from films are never used.
+RUN apk upgrade --no-cache && apk add --no-cache ffmpeg font-dejavu tzdata \
+    && addgroup -g 1000 omgmedia \
+    && adduser -D -H -h /data -s /sbin/nologin -G omgmedia -u 1000 omgmedia \
+    && install -d -o omgmedia -g omgmedia -m 0700 /data
+
+COPY omgmedia /usr/bin/omgmedia
+COPY LICENSE THIRD-PARTY-LICENSES.txt /usr/share/licenses/omgmedia/
+
+# By number, so that Kubernetes can tell that it isn't root.
+USER 1000:1000
+ENV OMGMEDIA_DATA_DIR=/data
+VOLUME /data
+WORKDIR /data
+EXPOSE 8080/tcp 8200/tcp 1900/udp 5353/udp
+HEALTHCHECK --interval=30s --timeout=12s --start-period=60s CMD ["omgmedia", "health"]
+ENTRYPOINT ["omgmedia"]

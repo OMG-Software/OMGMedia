@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that an installed omgmedia works with this system's own ffmpeg: it
-# starts, has its web interface, and converts a film.
+# starts, has its web interface, converts a film, and can be backed up.
 #
 #   packaging/test/smoke.sh PROGRAM VERSION [basic|none]
 #
@@ -68,4 +68,10 @@ done
 made=$(ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "$work/converted" | tr -d '\r' | sort -u | tr '\n' ' ')
 echo "converted to: $made"
 [[ $made == *h264* ]]
+
+# A backup of the running server has its library.
+"${run[@]}" -web-listen 127.0.0.1:18080 health
+"${run[@]}" backup "$(native "$work/backup.tar.gz")"
+"$program" -data-dir "$(native "$work/restored")" restore "$(native "$work/backup.tar.gz")"
+[[ $("$program" -data-dir "$(native "$work/restored")" library list) == *films* ]]
 echo "it works"

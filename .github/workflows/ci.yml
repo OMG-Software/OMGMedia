@@ -46,6 +46,36 @@ jobs:
           make build
           ./bin/omgmedia -version
 
+  # A short search for input that a parser can't handle. What crashes one is kept
+  # with the run: put it in the folder that it names, fix the parser, and commit
+  # both.
+  fuzz:
+    name: Fuzz the parsers (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/4, 2/4, 3/4, 4/4]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Fuzz
+        env:
+          PART: ${{ matrix.part }}
+        run: packaging/test/fuzz.sh 20s "$PART"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: fuzz-crashes-${{ strategy.job-index }}
+          path: "**/testdata/fuzz/**"
+          if-no-files-found: ignore
+
   windows:
     name: Test on Windows
     runs-on: windows-latest
@@ -325,10 +355,61 @@ jobs:
           for _ in $(seq 30); do [[ -e $to ]] || break; sleep 1; done # it goes on in the background
           [[ ! -e $to ]]
           if rules; then exit 1; fi
+          # A folder's name can't add anything to what an administrator runs.
+          odd="$(cygpath -w "$RUNNER_TEMP")\\100%OS%"
+          MSYS2_ARG_CONV_EXCL="*" dist/omgmedia-windows-x86_64-setup.exe /S "/D=$odd"
+          ls "$RUNNER_TEMP/100%OS%/omgmedia.exe"
+          if rules; then exit 1; fi
+
+  container:
+    name: Container image for ${{ matrix.arch }}
+    needs: packages
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, arch: amd64, file: omgmedia-linux-x86_64.tgz }
+          - { runner: ubuntu-24.04-arm, arch: arm64, file: omgmedia-linux-aarch64.tgz }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+
+      - name: Build
+        env:
+          FILE: dist/${{ matrix.file }}
+          IMAGE: omgmedia:${{ matrix.arch }}
+          VERSION: ${{ needs.packages.outputs.version }}
+        run: packaging/container/build.sh "$FILE" "$IMAGE" "$VERSION"
+
+      - name: Try it
+        env:
+          IMAGE: omgmedia:${{ matrix.arch }}
+          VERSION: ${{ needs.packages.outputs.version }}
+        run: packaging/test/container.sh "$IMAGE" "$VERSION"
+
+      # What's published is the very image that was tried.
+      - name: Save
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: docker save "omgmedia:$ARCH" | gzip -1 >"$RUNNER_TEMP/$ARCH.tar.gz"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: container-${{ matrix.arch }}
+          path: ${{ runner.temp }}/${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   publish:
     name: Publish to the latest release
-    needs: [check, windows, browsers, packages, install, service, extract, install-windows]
+    needs: [check, fuzz, windows, browsers, packages, install, service, extract, install-windows, container]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -355,3 +436,37 @@ jobs:
         run: |
           packaging/release-notes.sh "$VERSION" >"$RUNNER_TEMP/notes.md"
           VERSION=${VERSION%-*} packaging/publish-latest.sh dist "$RUNNER_TEMP/notes.md"
+
+  # After the release, so that a problem here can't hold it up. This is the only
+  # job that may write packages.
+  publish-container:
+    name: Publish the container image
+    needs: [packages, publish]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: publish-container
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: container-*
+          path: images
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.packages.outputs.version }}
+        run: |
+          for file in images/*.tar.gz; do docker load --input "$file"; done
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          repository=ghcr.io/$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY")
+          packaging/container/publish.sh "$repository" "${VERSION%-*}" "${VERSION##*-}" omgmedia:amd64 omgmedia:arm64
+          docker logout ghcr.io

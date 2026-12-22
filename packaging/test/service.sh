@@ -73,6 +73,18 @@ for _ in $(seq 60); do
 done
 [[ $(ffprobe -v error -show_entries stream=codec_name -of csv=p=0 /tmp/converted) == *h264* ]]
 
+# As the documentation says: back it up while it runs, lose everything, and put
+# it back.
+omgmedia -config /etc/omgmedia/config.toml backup /root/omgmedia-backup.tar.gz
+[[ $(stat -c '%U %a' /root/omgmedia-backup.tar.gz) == "root 600" ]]
+systemctl stop $unit
+find /var/lib/omgmedia -mindepth 1 -delete
+omgmedia -config /etc/omgmedia/config.toml restore /root/omgmedia-backup.tar.gz
+[[ -z $(find /var/lib/omgmedia ! -user omgmedia) ]]
+systemctl start $unit
+answers
+[[ $(runuser -u omgmedia -- omgmedia -config /etc/omgmedia/config.toml library list) == */srv/films* ]]
+
 # An update restarts it, keeps the settings, and leaves a closed firewall closed.
 close
 pid=$(systemctl show --property MainPID --value $unit)

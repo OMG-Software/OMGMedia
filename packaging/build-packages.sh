@@ -102,14 +102,14 @@ for arch in amd64 arm64; do
     mkdir -p "$work/$dir/docs"
     install -m 0755 "$work/omgmedia-$arch" "$work/$dir/omgmedia"
     install -m 0644 README.md LICENSE "$third_party" "$work/$dir/"
-    install -m 0644 docs/device-profiles.md "$work/$dir/docs/"
+    install -m 0644 docs/{airplay,backup,container,device-profiles}.md "$work/$dir/docs/"
     tar -C "$work" --owner=0 --group=0 --numeric-owner -czf "$out/omgmedia-linux-$other.tgz" "$dir"
 done
 
 dir=omgmedia-$version-$build-windows-x86_64
 mkdir -p "$work/$dir/docs"
 cp "$work/omgmedia.exe" "$third_party" "$work/$dir/"
-cp docs/device-profiles.md "$work/$dir/docs/"
+cp docs/{airplay,backup,container,device-profiles}.md "$work/$dir/docs/"
 # Old versions of Notepad need Windows line endings.
 sed 's/$/\r/' LICENSE >"$work/$dir/LICENSE.txt"
 sed 's/$/\r/' README.md >"$work/$dir/README.md"

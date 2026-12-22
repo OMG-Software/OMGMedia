@@ -1,0 +1,54 @@
+# Looks for known vulnerabilities in what the program is made of. It's apart from
+# CI on purpose. A new advisory is about the release that people already have
+# too, so holding back the next one would help nobody, and might even keep a fix
+# from them. But it has to be seen: then this fails, with every push and each
+# week, and says what was found.
+name: Known vulnerabilities
+
+on:
+  push:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vulnerabilities-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install govulncheck
+        run: GOBIN=$RUNNER_TEMP go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+
+      # For Go, only those that the program can reach count.
+      - name: The program
+        run: |
+          "$RUNNER_TEMP/govulncheck" ./...
+          GOOS=windows "$RUNNER_TEMP/govulncheck" ./...
+
+      - name: What makes the packages
+        if: ${{ !cancelled() }}
+        run: |
+          "$RUNNER_TEMP/govulncheck" -C packaging/tools github.com/goreleaser/nfpm/v2/cmd/nfpm
+
+      - name: The web interface
+        if: ${{ !cancelled() }}
+        run: npm audit
+        working-directory: web

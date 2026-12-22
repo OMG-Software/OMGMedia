@@ -64,6 +64,18 @@ contents:
     dst: /usr/share/doc/omgmedia/README.md
     file_info:
       mode: 0644
+  - src: docs/airplay.md
+    dst: /usr/share/doc/omgmedia/docs/airplay.md
+    file_info:
+      mode: 0644
+  - src: docs/backup.md
+    dst: /usr/share/doc/omgmedia/docs/backup.md
+    file_info:
+      mode: 0644
+  - src: docs/container.md
+    dst: /usr/share/doc/omgmedia/docs/container.md
+    file_info:
+      mode: 0644
   - src: docs/device-profiles.md
     dst: /usr/share/doc/omgmedia/docs/device-profiles.md
     file_info:
