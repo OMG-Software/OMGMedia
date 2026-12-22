@@ -31,19 +31,28 @@ var photoFormats = map[string]string{
 // Input returns the arguments that open file as an input, for ffmpeg or
 // ffprobe. Every library file must be opened this way.
 func Input(file string) []string {
-	args := []string{"-protocol_whitelist", "file", "-format_whitelist", formats}
-	if f, ok := photoFormats[strings.ToLower(path.Ext(file))]; ok {
+	args := []string{"-protocol_whitelist", "file", "-format_whitelist", formats, "-max_pixels", maxPixels}
+	if f := PhotoFormat(file); f != "" {
 		args = append(args, "-f", f)
 	}
 	return append(args, "-i", "file:"+file)
 }
+
+// maxPixels is the most in one picture. A small file can say that it has
+// billions, and each takes up to 8 bytes of memory. This is a little more than
+// what phones with 108 megapixels make.
+const maxPixels = "134217728"
+
+// PhotoFormat returns ffprobe's name for what a photo is, by the name of its
+// file, or "" for anything else.
+func PhotoFormat(file string) string { return photoFormats[strings.ToLower(path.Ext(file))] }
 
 // OpenInput is Input for a file that's already open, and is handed to the
 // program by RunOn or Start. Opening it ourselves means that a path can't lead
 // out of its library, not even if it changes at the last moment. format is
 // ffprobe's name for what the file was when it was scanned.
 func OpenInput(format string) []string {
-	args := []string{"-protocol_whitelist", openProtocol, "-format_whitelist", formats}
+	args := []string{"-protocol_whitelist", openProtocol, "-format_whitelist", formats, "-max_pixels", maxPixels}
 	if name, _, _ := strings.Cut(format, ","); slices.Contains(strings.Split(formats, ","), name) {
 		args = append(args, "-f", name) // it can't turn out to be anything else
 	}

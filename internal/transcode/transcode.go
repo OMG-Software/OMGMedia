@@ -45,6 +45,9 @@ const (
 
 	sweepEvery  = 5 * time.Second
 	seekTimeout = 10 * time.Second
+	// maxSeeks is how many places to start can be looked for at once, for guests
+	// and for users.
+	maxSeeks = 2
 )
 
 var (
@@ -90,6 +93,8 @@ type Manager struct {
 	recheck    chan struct{} // holds one signal to try the encoders again
 	checked    chan struct{} // closed once it's known what ffmpeg can do
 	live       gate          // open while nothing is converted for anyone
+	// These have a place for each search for where to start.
+	seeks, guestSeeks chan struct{}
 
 	mu       sync.Mutex
 	ctx      context.Context // nil unless running
@@ -107,7 +112,7 @@ type Manager struct {
 
 // New makes a manager, and clears away anything that a crash left behind.
 func New(c Config) (*Manager, error) {
-	m := &Manager{Config: c, recheck: make(chan struct{}, 1), checked: make(chan struct{}), refused: map[string]time.Time{}, stopped: map[string]time.Time{}, toneMap: true}
+	m := &Manager{Config: c, recheck: make(chan struct{}, 1), checked: make(chan struct{}), refused: map[string]time.Time{}, stopped: map[string]time.Time{}, toneMap: true, seeks: make(chan struct{}, maxSeeks), guestSeeks: make(chan struct{}, maxSeeks)}
 	m.candidates = func() []*encoder { return candidates(c.Encoder) }
 	// Only what we made ourselves, in case the setting is wrong.
 	old, err := filepath.Glob(filepath.Join(c.Dir, jobPrefix+"*"))
@@ -212,12 +217,21 @@ func (m *Manager) Open(ctx context.Context, r Request) (*Job, error) {
 	if m == nil || m.MaxJobs == 0 {
 		return nil, ErrOff
 	}
+	m.mu.Lock()
+	err := m.refuses(r)
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err // before looking for where to start, which takes time
+	}
 	file, stat, err := stream.Open(r.Source.Root, r.Source.Path)
 	if err != nil {
 		return nil, err
 	}
-	r.Start = m.snap(ctx, file, r)
+	r.Start, err = m.snap(ctx, file, r)
 	file.Close()
+	if err != nil {
+		return nil, err
+	}
 	plan := r.Plan
 	plan.Reasons = nil // they don't change the result
 	if drawn := plan.Drawn(); drawn != nil {
@@ -238,15 +252,23 @@ func (m *Manager) Open(ctx context.Context, r Request) (*Job, error) {
 
 func refusal(owner string, item int64) string { return owner + "\x00" + strconv.FormatInt(item, 10) }
 
+// refuses fails if nothing can be started for someone now. Call it with mu held.
+func (m *Manager) refuses(r Request) error {
+	if m.ctx == nil || m.ctx.Err() != nil {
+		return ErrStopping
+	}
+	if time.Now().Before(m.refused[refusal(r.Owner.ID, r.Source.ItemID)]) {
+		return ErrStopped
+	}
+	return nil
+}
+
 // join finds a job, or starts it.
 func (m *Manager) join(r Request, key string) (*Job, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.ctx == nil || m.ctx.Err() != nil {
-		return nil, ErrStopping
-	}
-	if time.Now().Before(m.refused[refusal(r.Owner.ID, r.Source.ItemID)]) {
-		return nil, ErrStopped
+	if err := m.refuses(r); err != nil {
+		return nil, err
 	}
 	i := slices.IndexFunc(m.jobs, func(j *Job) bool { return j.key == key && j.fresh() })
 	if i >= 0 {
@@ -306,12 +328,39 @@ func (m *Manager) makeRoom(o Owner) error {
 			spare, longest = j, unused
 		}
 	}
+	if spare == nil && o.Guest {
+		spare = surplus(guests, o.ID)
+	}
 	if spare == nil {
 		return ErrBusy
 	}
 	m.Log.Info("ending a paused conversion to make room", "item", spare.source.ItemID)
 	spare.cancel(errUnwanted)
 	return nil
+}
+
+// surplus returns a job of a guest who has several, for one who has none. It's
+// the one that was used the longest ago.
+func surplus(guests []*Job, newcomer string) *Job {
+	has := map[string][]*Job{}
+	for _, j := range guests {
+		if owners := j.ownerList(); len(owners) == 1 {
+			has[owners[0].ID] = append(has[owners[0].ID], j)
+		}
+	}
+	if len(has[newcomer]) > 0 {
+		return nil
+	}
+	var spare *Job
+	longest := time.Duration(-1)
+	for _, its := range has {
+		for _, j := range its {
+			if unused := j.unused(time.Now()); len(its) > 1 && unused > longest {
+				spare, longest = j, unused
+			}
+		}
+	}
+	return spare
 }
 
 // Release ends whatever an owner has, unless someone else wants it too.
@@ -432,13 +481,23 @@ func (m *Manager) forget(j *Job) {
 // snap returns where a job can really start. A picture that's sent as it is has
 // to start with a whole frame, of which there may only be one every few
 // seconds. It picks the last one before the start asked for.
-func (m *Manager) snap(ctx context.Context, file *os.File, r Request) time.Duration {
+func (m *Manager) snap(ctx context.Context, file *os.File, r Request) (time.Duration, error) {
 	start := max(r.Start, 0)
 	if d := r.Source.Info.Duration; d > 0 && start >= d {
 		start = 0
 	}
 	if start == 0 || r.Plan.Video == nil || !r.Plan.Video.Copy {
-		return start.Truncate(time.Millisecond)
+		return start.Truncate(time.Millisecond), nil
+	}
+	places := m.seeks
+	if r.Owner.Guest {
+		places = m.guestSeeks // anyone can be one, so they mustn't keep users waiting
+	}
+	select {
+	case places <- struct{}{}:
+		defer func() { <-places }()
+	case <-ctx.Done():
+		return 0, ctx.Err()
 	}
 	ctx, cancel := context.WithTimeout(ctx, seekTimeout)
 	defer cancel()
@@ -463,7 +522,7 @@ func (m *Manager) snap(ctx context.Context, file *os.File, r Request) time.Durat
 	}
 	if err != nil {
 		m.Log.Debug("can't look for a place to start", "item", r.Source.ItemID, "error", err)
-		return start
+		return start, nil
 	}
 	first := parseSeconds(found.Format.Start)
 	best := time.Duration(-1)
@@ -478,9 +537,9 @@ func (m *Manager) snap(ctx context.Context, file *os.File, r Request) time.Durat
 		best = at // or the first one after it, if there's none before
 	}
 	if best < 0 {
-		return start
+		return start, nil
 	}
-	return best
+	return best, nil
 }
 
 func seconds(d time.Duration) string { return strconv.FormatFloat(d.Seconds(), 'f', 6, 64) }

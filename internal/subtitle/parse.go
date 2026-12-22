@@ -22,7 +22,14 @@ const (
 	maxCues   = 50_000
 	maxText   = 2000     // characters in one
 	maxMarkup = 64 << 10 // bytes in one, with everything that isn't shown
-	maxTime   = 100 * time.Hour
+	maxSpans  = 200      // in one, as each takes far more memory than its text
+	maxStyles = 5000
+	maxFields = 100
+	// These are for all cues of a file together. The longest novels have three
+	// million characters, and the longest films a tenth of that.
+	allText  = 4 << 20 // bytes
+	allSpans = 400_000
+	maxTime  = 100 * time.Hour
 )
 
 // ErrNothing means that there are no subtitles in what should have some.
@@ -56,17 +63,18 @@ const (
 // make no sense are left out.
 func Parse(text string, frameRate float64) ([]Cue, error) {
 	start := strings.TrimSpace(text[:min(len(text), 4096)])
-	var cues []Cue
+	var found cueList
 	switch {
 	case strings.HasPrefix(start, "WEBVTT"):
-		cues = parseTimed(text, true)
+		found = parseTimed(text, true)
 	case isASS(text):
-		cues = parseASS(text)
+		found = parseASS(text)
 	case microDVD.MatchString(start):
-		cues = parseMicroDVD(text, frameRate)
+		found = parseMicroDVD(text, frameRate)
 	default:
-		cues = parseTimed(text, false)
+		found = parseTimed(text, false)
 	}
+	cues := found.cues
 	slices.SortStableFunc(cues, func(a, b Cue) int { return cmp.Compare(a.Start, b.Start) })
 	if len(cues) == 0 {
 		return nil, ErrNothing
@@ -74,13 +82,28 @@ func Parse(text string, frameRate float64) ([]Cue, error) {
 	return cues, nil
 }
 
-// add keeps a cue if there's anything in it.
-func add(cues []Cue, c Cue) []Cue {
+// cueList is what has been found in a file so far.
+type cueList struct {
+	cues        []Cue
+	text, spans int // in all of them
+}
+
+func (l *cueList) full() bool {
+	return len(l.cues) >= maxCues || l.text >= allText || l.spans >= allSpans
+}
+
+// add keeps a cue if there's anything in it, and reports whether it did.
+func (l *cueList) add(c Cue) bool {
 	c.Text = tidy(c.Text)
-	if len(c.Text) == 0 || c.Start < 0 || c.End <= c.Start || c.End > maxTime || len(cues) >= maxCues {
-		return cues
+	if len(c.Text) == 0 || c.Start < 0 || c.End <= c.Start || c.End > maxTime || l.full() {
+		return false
 	}
-	return append(cues, c)
+	for _, s := range c.Text {
+		l.text += len(s.Text)
+	}
+	l.spans += len(c.Text)
+	l.cues = append(l.cues, c)
+	return true
 }
 
 // tidy joins spans of the same style, and takes out empty lines, which would
@@ -105,7 +128,7 @@ func tidy(spans []Span) []Span {
 		if b.Len() == 0 {
 			continue
 		}
-		if n := len(out); n > 0 && out[n-1].Style == s.Style {
+		if n := len(out); n > 0 && (out[n-1].Style == s.Style || n == maxSpans) {
 			out[n-1].Text += b.String()
 		} else {
 			out = append(out, Span{b.String(), s.Style})
@@ -142,8 +165,7 @@ func at(parts []string) time.Duration {
 
 // parseTimed reads SRT and WebVTT, which differ little. In SRT, there can be
 // empty lines within the text of careless files. In WebVTT they always end it.
-func parseTimed(text string, strict bool) []Cue {
-	var cues []Cue
+func parseTimed(text string, strict bool) (found cueList) {
 	var current *Cue
 	var lines []string
 	finish := func(next bool) {
@@ -158,11 +180,11 @@ func parseTimed(text string, strict bool) []Cue {
 		if current.Text, top = markup(strings.Join(lines, "\n")); top {
 			current.Top = true
 		}
-		cues = add(cues, *current)
+		found.add(*current)
 		current, lines = nil, nil
 	}
 	for line := range strings.SplitSeq(text, "\n") {
-		if len(cues) >= maxCues {
+		if found.full() {
 			break
 		}
 		if m := timing.FindStringSubmatch(line); m != nil {
@@ -179,7 +201,7 @@ func parseTimed(text string, strict bool) []Cue {
 		}
 	}
 	finish(false)
-	return cues
+	return found
 }
 
 // tags are those that stand for something in SRT or WebVTT. Others are left in
@@ -258,11 +280,10 @@ var microDVDStyle = regexp.MustCompile(`\{([yYcCfFsSpPoOhH]):([^{}]*)\}`)
 
 // parseMicroDVD reads files that count frames instead of time. Some start by
 // saying how fast those go.
-func parseMicroDVD(text string, frameRate float64) []Cue {
+func parseMicroDVD(text string, frameRate float64) (found cueList) {
 	if frameRate <= 0 {
 		frameRate = 23.976
 	}
-	var cues []Cue
 	for i, m := range microDVD.FindAllStringSubmatch(text, maxCues) {
 		from, _ := strconv.Atoi(m[1])
 		to, _ := strconv.Atoi(m[2])
@@ -280,7 +301,7 @@ func parseMicroDVD(text string, frameRate float64) []Cue {
 		}
 		c := Cue{Start: when(from), End: when(to)}
 		var all Style // {Y:i} is for every line, and {y:i} for one
-		for n, line := range strings.Split(m[3], "|") {
+		for n, line := range strings.Split(m[3][:min(len(m[3]), maxMarkup)], "|") {
 			style := all
 			for _, code := range microDVDStyle.FindAllStringSubmatch(line, -1) {
 				if !strings.EqualFold(code[1], "y") {
@@ -303,9 +324,9 @@ func parseMicroDVD(text string, frameRate float64) []Cue {
 			}
 			c.Text = append(c.Text, Span{line, style})
 		}
-		cues = add(cues, c)
+		found.add(c)
 	}
-	return cues
+	return found
 }
 
 func isASS(text string) bool {
@@ -325,18 +346,17 @@ type assStyle struct {
 }
 
 // parseASS reads the words of ASS and SSA, and leaves out how they're drawn.
-func parseASS(text string) []Cue {
+func parseASS(text string) (found cueList) {
 	styles := map[string]assStyle{}
 	section := ""
 	var format []string
-	var cues []Cue
 	type line struct {
 		start, end time.Duration
 		text       string
 	}
 	seen := map[line]bool{}
 	for raw := range strings.SplitSeq(text, "\n") {
-		if len(cues) >= maxCues {
+		if found.full() {
 			break
 		}
 		raw = strings.TrimSpace(raw)
@@ -353,9 +373,12 @@ func parseASS(text string) []Cue {
 		case key == "format":
 			format = nil
 			for name := range strings.SplitSeq(value, ",") {
+				if len(format) == maxFields {
+					break
+				}
 				format = append(format, strings.ToLower(strings.TrimSpace(name)))
 			}
-		case key == "style" && strings.HasSuffix(section, "styles]"):
+		case key == "style" && strings.HasSuffix(section, "styles]") && len(styles) < maxStyles:
 			f := fields(format, value)
 			on := func(name string) bool { return f[name] != "" && f[name] != "0" }
 			var s assStyle
@@ -389,13 +412,12 @@ func parseASS(text string) []Cue {
 			for _, s := range c.Text {
 				words.WriteString(s.Text)
 			}
-			if l := (line{start, end, words.String()}); !seen[l] {
+			if l := (line{start, end, words.String()}); !seen[l] && found.add(c) {
 				seen[l] = true
-				cues = add(cues, c)
 			}
 		}
 	}
-	return cues
+	return found
 }
 
 // fields divides a line into what the format says it holds. The last field may
@@ -444,6 +466,7 @@ func alignment(code string) (top, ok bool) {
 }
 
 func assText(text string, base assStyle) (spans []Span, top bool) {
+	text = text[:min(len(text), maxMarkup)]
 	style, top, placed, drawing := base.style, base.top, false, false
 	write := func(s string) {
 		if !drawing && s != "" {

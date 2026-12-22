@@ -43,15 +43,12 @@ func TestArtwork(t *testing.T) {
 	samples := testmedia.Dir(t) // shared, since making it is the slow part
 	find := func(t *testing.T, name, sidecar string) Source {
 		t.Helper()
-		path, kind := filepath.Join(samples, name), media.KindOf(name)
-		info, err := probe.Prober{Program: "ffprobe"}.Probe(t.Context(), path, kind)
+		kind := media.KindOf(name)
+		info, err := probe.Prober{Program: "ffprobe"}.Probe(t.Context(), filepath.Join(samples, name), kind)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sidecar != "" {
-			sidecar = filepath.Join(samples, sidecar)
-		}
-		src, err := Find(kind, path, name, sidecar, info)
+		src, err := Find(kind, samples, name, name, sidecar, info)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,7 +183,7 @@ func TestArtwork(t *testing.T) {
 }
 
 func TestNoArtwork(t *testing.T) {
-	if _, err := Find(media.Audio, "/a.mp3", "x", "", &media.Info{}); !errors.Is(err, ErrNone) {
+	if _, err := Find(media.Audio, "/", "a.mp3", "x", "", &media.Info{}); !errors.Is(err, ErrNone) {
 		t.Errorf("got %v", err)
 	}
 }

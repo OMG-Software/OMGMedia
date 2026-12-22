@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"io"
 	"math/rand/v2"
+	"os/exec"
 	"testing"
 
 	"github.com/OMG-Software/OMGMedia/internal/testmedia"
@@ -30,11 +31,33 @@ func readAll(data []byte) (n int, err error) {
 	}
 }
 
+// fragmented makes something to read.
+func fragmented(t testing.TB) []byte {
+	t.Helper()
+	out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=10:duration=3", "-f", "lavfi", "-i", "sine=duration=3",
+		"-c:v", "libx264", "-c:a", "aac", "-movflags", "+frag_keyframe+empty_moov+default_base_moof+delay_moov", "-frag_duration", "1000000", "-f", "mp4", "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func FuzzFragments(f *testing.F) {
+	if _, err := exec.LookPath("ffmpeg"); err == nil {
+		f.Add(fragmented(f))
+	}
+	f.Add([]byte("\x00\x00\x00\x10moov\x00\x00\x00\x08trak"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if n, _ := readAll(data); n > len(data)/16 {
+			t.Errorf("%d fragments in %d bytes", n, len(data))
+		}
+	})
+}
+
 // ffmpeg makes this, but from files that could be made to confuse it.
 func TestDamagedFragments(t *testing.T) {
 	testmedia.Needed(t)
-	good := run(t, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=10:duration=3", "-f", "lavfi", "-i", "sine=duration=3",
-		"-c:v", "libx264", "-c:a", "aac", "-movflags", "+frag_keyframe+empty_moov+default_base_moof+delay_moov", "-frag_duration", "1000000", "-f", "mp4", "-")
+	good := fragmented(t)
 	if n, err := readAll(good); err != nil || n < 3 {
 		t.Fatalf("%d fragments, %v", n, err)
 	}

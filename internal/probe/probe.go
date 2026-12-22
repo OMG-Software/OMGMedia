@@ -70,6 +70,10 @@ func (p Prober) Probe(ctx context.Context, path string, kind media.Kind) (*media
 		// Photos without EXIF data are normal, so problems aren't errors.
 		info.Orientation, info.Taken = readEXIF(path)
 	}
+	// It's kept as JSON, and one file must not stop all the others.
+	if _, err := json.Marshal(info); err != nil {
+		return nil, &UnreadableError{err}
+	}
 	return info, nil
 }
 
@@ -187,11 +191,22 @@ func lowerKeys(tags map[string]string) map[string]string {
 	// Sorted, so that "Title" and "TITLE" in one file give the same result
 	// every time.
 	for _, k := range slices.Sorted(maps.Keys(tags)) {
-		if v := strings.TrimSpace(tags[k]); v != "" {
+		if v := cut(strings.TrimSpace(tags[k])); v != "" {
 			lower[strings.ToLower(k)] = v
 		}
 	}
 	return lower
+}
+
+// maxTag is how much is kept of a tag, in bytes. Some files have megabytes in
+// one, and each list would have that in it.
+const maxTag = 2000
+
+func cut(s string) string {
+	if len(s) <= maxTag {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxTag], "") // it may end in the middle of a letter
 }
 
 func integer(s string) int64 {
@@ -255,7 +270,10 @@ func creationTime(tags map[string]string) time.Time {
 	if err != nil || t.Year() < 1990 { // cameras with no clock set write 1904 or 1970
 		return time.Time{}
 	}
-	return WallClock(t.Local())
+	if t = WallClock(t.Local()); t.Year() > 9999 { // which it can become with another time zone
+		return time.Time{}
+	}
+	return t
 }
 
 // WallClock drops t's location, keeping what the clock on the wall showed.

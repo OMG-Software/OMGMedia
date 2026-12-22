@@ -3,9 +3,11 @@ package probe
 import (
 	"encoding/binary"
 	"io"
-	"os"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/OMG-Software/OMGMedia/internal/rootfile"
 )
 
 // EXIF tags.
@@ -19,7 +21,7 @@ const (
 // readEXIF returns the orientation (1 to 8) and date taken of the JPEG at
 // path, or zero values for whatever isn't there.
 func readEXIF(path string) (orientation int, taken time.Time) {
-	f, err := os.Open(path)
+	f, _, err := rootfile.Open(filepath.Split(path))
 	if err != nil {
 		return 0, time.Time{}
 	}

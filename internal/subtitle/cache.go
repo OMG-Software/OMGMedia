@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OMG-Software/OMGMedia/internal/disk"
 	"github.com/OMG-Software/OMGMedia/internal/ffmpeg"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/stream"
@@ -35,6 +36,15 @@ const (
 	wantedFor = time.Minute
 	// retryAfter is how long a film that failed is left alone.
 	retryAfter = time.Minute
+
+	// maxTracks and maxExtracted limit what's taken out of one film.
+	maxTracks    = 100
+	maxExtracted = 128 << 20 // bytes
+	// keepFree is how much of the disk stays free for others.
+	keepFree = 256 << 20
+	// maxReaders is how many files are read at once. Large ones take a lot of
+	// memory for a moment, and devices can ask for them without a login.
+	maxReaders = 2
 )
 
 var (
@@ -59,6 +69,12 @@ func (f Film) frameRate() float64 {
 	return 0
 }
 
+// tracks returns the tracks inside a film that can be taken out.
+func (f Film) tracks() []media.Subtitle {
+	all := slices.DeleteFunc(media.Subtitles(f.Info, nil), func(s media.Subtitle) bool { return !s.Text() })
+	return all[:min(len(all), maxTracks)]
+}
+
 // Cache reads subtitles. Files are quickly read when they're needed. But to
 // get at a track inside a film, ffmpeg has to read all of it, so that's done
 // once, for all its tracks, and what comes out is kept.
@@ -68,7 +84,8 @@ type Cache struct {
 	program string // ffmpeg
 	log     *slog.Logger
 
-	slot chan struct{} // so that only one film is read at a time
+	slot    chan struct{} // so that only one film is read at a time
+	readers chan struct{} // has a place for each that reads a file
 
 	mu     sync.Mutex
 	ctx    context.Context // nil unless running
@@ -107,7 +124,7 @@ func OpenCache(dir string, limit int64, program string, log *slog.Logger) (*Cach
 		}
 	}
 	return &Cache{
-		dir: dir, limit: limit, program: program, log: log, slot: make(chan struct{}, 1), jobs: map[string]*job{}, failed: map[string]failure{},
+		dir: dir, limit: limit, program: program, log: log, slot: make(chan struct{}, 1), readers: make(chan struct{}, maxReaders), jobs: map[string]*job{}, failed: map[string]failure{},
 	}, nil
 }
 
@@ -128,7 +145,12 @@ func (c *Cache) Run(ctx context.Context) error {
 // is asked for, only those that have been found so far are there, and complete
 // is false.
 func (c *Cache) Cues(ctx context.Context, f Film, track media.Subtitle) (cues []Cue, complete bool, err error) {
-	text, _, err := c.text(ctx, f, track)
+	leave, err := c.enter(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer leave()
+	text, _, err := c.text(f, track)
 	if waiting, ok := errors.AsType[*waitingError](err); ok {
 		cues, err := Parse(waiting.text, f.frameRate())
 		if errors.Is(err, ErrNothing) {
@@ -147,34 +169,63 @@ func (c *Cache) Cues(ctx context.Context, f Film, track media.Subtitle) (cues []
 }
 
 // All returns all the subtitles of a track, and waits for them if it has to.
-func (c *Cache) All(ctx context.Context, f Film, track media.Subtitle) ([]Cue, error) {
-	text, err := c.wait(ctx, f, track)
-	if err != nil {
-		return nil, err
-	}
-	return Parse(text, f.frameRate())
+func (c *Cache) All(ctx context.Context, f Film, track media.Subtitle) (cues []Cue, err error) {
+	err = c.wait(ctx, f, track, func(text string) (err error) {
+		cues, err = Parse(text, f.frameRate())
+		return err
+	})
+	return cues, err
 }
 
 // Drawable returns the subtitles of a track for ffmpeg to draw. See Drawable.
 // It waits for them if it has to.
-func (c *Cache) Drawable(ctx context.Context, f Film, track media.Subtitle) (string, error) {
-	text, err := c.wait(ctx, f, track)
-	if err != nil {
-		return "", err
-	}
-	return Drawable(text, f.frameRate())
+func (c *Cache) Drawable(ctx context.Context, f Film, track media.Subtitle) (out string, err error) {
+	err = c.wait(ctx, f, track, func(text string) (err error) {
+		out, err = Drawable(text, f.frameRate())
+		return err
+	})
+	return out, err
 }
 
-func (c *Cache) wait(ctx context.Context, f Film, track media.Subtitle) (string, error) {
+// enter waits until a file may be read. Call leave when that's done.
+func (c *Cache) enter(ctx context.Context) (leave func(), err error) {
+	select {
+	case c.readers <- struct{}{}:
+		return func() { <-c.readers }, nil
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
+}
+
+// wait calls do with a track once it's complete.
+func (c *Cache) wait(ctx context.Context, f Film, track media.Subtitle, do func(text string) error) error {
 	for {
-		text, done, err := c.text(ctx, f, track)
-		if _, ok := errors.AsType[*waitingError](err); !ok {
-			return text, err
+		done, err := c.try(ctx, f, track, do)
+		if done == nil {
+			return err
 		}
 		if err := c.await(ctx, f, track, done); err != nil {
-			return "", err
+			return err
 		}
 	}
+}
+
+// try calls do if a track is complete, and otherwise returns what's closed once
+// it is.
+func (c *Cache) try(ctx context.Context, f Film, track media.Subtitle, do func(text string) error) (<-chan struct{}, error) {
+	leave, err := c.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	text, done, err := c.text(f, track)
+	if _, ok := errors.AsType[*waitingError](err); ok {
+		return done, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, do(text)
 }
 
 // await waits for a job, and keeps it wanted.
@@ -186,10 +237,8 @@ func (c *Cache) await(ctx context.Context, f Film, track media.Subtitle, done <-
 		case <-done:
 			return nil
 		case <-tick.C:
-			if _, _, err := c.text(ctx, f, track); err != nil {
-				if _, ok := errors.AsType[*waitingError](err); !ok {
-					return err
-				}
+			if _, err := c.try(ctx, f, track, func(string) error { return nil }); err != nil {
+				return err
 			}
 		case <-ctx.Done():
 			return context.Cause(ctx)
@@ -204,7 +253,7 @@ func (*waitingError) Error() string { return "the subtitles are still being read
 
 // text returns what's in a track, in whatever format it has. If that isn't
 // complete it fails with a waitingError, and the channel is closed once it is.
-func (c *Cache) text(ctx context.Context, f Film, track media.Subtitle) (string, <-chan struct{}, error) {
+func (c *Cache) text(f Film, track media.Subtitle) (string, <-chan struct{}, error) {
 	if !track.Text() {
 		return "", nil, ErrPictures
 	}
@@ -217,8 +266,10 @@ func (c *Cache) text(ctx context.Context, f Film, track media.Subtitle) (string,
 		if stat.Size() > MaxFile {
 			return "", nil, fmt.Errorf("%w: it's far too large", ErrNothing)
 		}
-		data, err := io.ReadAll(io.LimitReader(file, MaxFile))
-		if err != nil {
+		data := make([]byte, stat.Size())
+		n, err := io.ReadFull(file, data)
+		data = data[:n]
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) { // it may have become shorter
 			return "", nil, err
 		}
 		text, charset := Decode(data, track.Language)
@@ -226,6 +277,9 @@ func (c *Cache) text(ctx context.Context, f Film, track media.Subtitle) (string,
 		return text, nil, nil
 	}
 
+	if !slices.ContainsFunc(f.tracks(), func(s media.Subtitle) bool { return s.Index == track.Index }) {
+		return "", nil, ErrNothing
+	}
 	file, stat, err := stream.Open(f.Root, f.Path)
 	if err != nil {
 		return "", nil, err
@@ -317,11 +371,13 @@ func (c *Cache) extract(ctx context.Context, j *job, file *os.File, f Film) erro
 	}
 	ctx, cancel := context.WithTimeout(ctx, extractTimeout)
 	defer cancel()
+	if err := c.room(); err != nil {
+		return err
+	}
 	args := append([]string{"-nostdin", "-v", "error"}, ffmpeg.OpenInput(f.Info.Format)...)
-	for _, s := range media.Subtitles(f.Info, nil) {
-		if !s.Text() {
-			continue
-		}
+	tracks := f.tracks()
+	most := min(MaxFile, maxExtracted/max(1, len(tracks)))
+	for _, s := range tracks {
 		codec, format := "copy", "srt"
 		switch s.Codec {
 		case "ass", "ssa":
@@ -333,7 +389,7 @@ func (c *Cache) extract(ctx context.Context, j *job, file *os.File, f Film) erro
 		}
 		// What's found can be used before the rest is, so nothing is held back.
 		args = append(args, "-map", "0:"+strconv.Itoa(s.Index), "-c", codec, "-map_metadata", "-1", "-flush_packets", "1",
-			"-fs", strconv.Itoa(MaxFile), "-f", format, "file:"+filepath.Join(j.dir, strconv.Itoa(s.Index)))
+			"-fs", strconv.Itoa(most), "-f", format, "file:"+filepath.Join(j.dir, strconv.Itoa(s.Index)))
 	}
 	start := time.Now()
 	_, err := ffmpeg.RunOn(ctx, file, nil, 1<<10, c.program, args...)
@@ -343,6 +399,20 @@ func (c *Cache) extract(ctx context.Context, j *job, file *os.File, f Film) erro
 		err = nil
 	}
 	c.log.Debug("read the subtitles in a film", "path", f.Path, "took", time.Since(start))
+	return err
+}
+
+// room fails if there's hardly any left on the disk.
+func (c *Cache) room() error {
+	dir, err := os.Open(c.dir)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	free, err := disk.Free(dir)
+	if err == nil && free < maxExtracted+keepFree {
+		err = errors.New("the disk is almost full")
+	}
 	return err
 }
 

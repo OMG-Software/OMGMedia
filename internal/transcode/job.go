@@ -531,6 +531,8 @@ func (j *Job) pour(r io.Reader) error {
 	}
 }
 
+var errTooLarge = errors.New("a moment of the film takes more room than a whole conversion may")
+
 // divide keeps a stream for browsers, in segments that start with a whole
 // picture.
 func (j *Job) divide(r io.Reader) error {
@@ -547,13 +549,15 @@ func (j *Job) divide(r io.Reader) error {
 	goal, most := segmentLength(j.plan)
 	var out *os.File
 	var length time.Duration
+	var size int64
 	made := 0
+	allowed := j.m.allowance()
 	finish := func() error {
 		if out == nil {
 			return nil
 		}
 		err := out.Close()
-		out, length = nil, 0
+		out, length, size = nil, 0, 0
 		made++
 		j.finishPiece()
 		return err
@@ -574,7 +578,13 @@ func (j *Job) divide(r io.Reader) error {
 		if made < 3 {
 			enough = firstSegments // to start playing sooner
 		}
-		if (next.whole && length >= enough) || (length > 0 && length+next.length > most) {
+		// A file can say that its pictures last no time at all, so length alone
+		// wouldn't keep a piece from filling the disk.
+		own := int64(len(next.header)) + next.media
+		if own > allowed {
+			return errTooLarge
+		}
+		if (next.whole && length >= enough) || (length > 0 && length+next.length > most) || (size > 0 && size+own > allowed/2) {
 			if err := finish(); err != nil {
 				return err
 			}
@@ -591,7 +601,8 @@ func (j *Job) divide(r io.Reader) error {
 			return fmt.Errorf("%w: %w", errMP4, err)
 		}
 		length += next.length
-		j.grow(int64(len(next.header))+next.media, next.length)
+		size += own
+		j.grow(own, next.length)
 	}
 }
 

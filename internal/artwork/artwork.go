@@ -2,6 +2,7 @@
 package artwork
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,6 +21,7 @@ import (
 	"github.com/OMG-Software/OMGMedia/internal/ffmpeg"
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
+	"github.com/OMG-Software/OMGMedia/internal/rootfile"
 )
 
 // Size is the box a thumbnail fits inside. These are the sizes DLNA defines
@@ -52,7 +54,8 @@ var (
 
 // Source says where an item's picture comes from.
 type Source struct {
-	path        string
+	root, path  string                                // a file in a folder
+	format      string                                // ffprobe's name for what it is, if that's known
 	load        func(context.Context) ([]byte, error) // instead of path
 	identity    string                                // changes when the picture does
 	stream      int                                   // ffmpeg's number, or -1 to let it choose
@@ -61,16 +64,17 @@ type Source struct {
 }
 
 // Find picks the best picture for a file: one beside it, one inside it, or
-// failing that a frame of the video. file and sidecar are full paths, and
-// sidecar may be empty. fingerprint identifies the file's content.
-func Find(kind media.Kind, file, fingerprint, sidecar string, info *media.Info) (Source, error) {
+// failing that a frame of the video. file and sidecar are in the folder root,
+// and sidecar may be empty. fingerprint identifies the file's content.
+func Find(kind media.Kind, root, file, fingerprint, sidecar string, info *media.Info) (Source, error) {
 	if sidecar != "" {
-		if stat, err := os.Lstat(sidecar); err == nil && stat.Mode().IsRegular() {
-			id := fmt.Sprint(sidecar, stat.Size(), stat.ModTime().UnixNano())
-			return Source{path: sidecar, identity: id, stream: -1}, nil
+		if f, stat, err := rootfile.Open(root, sidecar); err == nil {
+			f.Close()
+			id := fmt.Sprint(filepath.Join(root, filepath.FromSlash(sidecar)), stat.Size(), stat.ModTime().UnixNano())
+			return Source{root: root, path: sidecar, identity: id, stream: -1}, nil
 		}
 	}
-	src := Source{path: file, identity: fingerprint, stream: -1}
+	src := Source{root: root, path: file, format: info.Format, identity: fingerprint, stream: -1}
 	if kind == media.Photo {
 		src.orientation = info.Orientation
 		return src, nil
@@ -104,7 +108,21 @@ type Cache struct {
 	mu     sync.Mutex
 	size   int64
 	making map[string]*call
+	failed map[string]failure
 }
+
+// failure is a picture that ffmpeg couldn't make. Trying again takes as long as
+// the first time, and a list of films asks for the same ones each time it's
+// opened.
+type failure struct {
+	err   error
+	until time.Time
+}
+
+const (
+	retryAfter  = 10 * time.Minute
+	maxFailures = 1000
+)
 
 type call struct {
 	done chan struct{}
@@ -117,7 +135,7 @@ func OpenCache(dir string, limit int64, program string) (*Cache, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	c := &Cache{dir: dir, limit: limit, program: program, slots: make(chan struct{}, 2), making: map[string]*call{}}
+	c := &Cache{dir: dir, limit: limit, program: program, slots: make(chan struct{}, 2), making: map[string]*call{}, failed: map[string]failure{}}
 	files, err := c.files()
 	if err != nil {
 		return nil, err
@@ -140,6 +158,10 @@ func (c *Cache) Get(ctx context.Context, src Source, size Size) (string, error) 
 			_ = os.Chtimes(path, now, now) // its last use; only affects what's dropped first
 			c.mu.Unlock()
 			return path, nil
+		}
+		if f, ok := c.failed[name]; ok && time.Now().Before(f.until) {
+			c.mu.Unlock()
+			return "", f.err
 		}
 		other := c.making[name]
 		if other == nil {
@@ -168,6 +190,13 @@ func (c *Cache) Get(ctx context.Context, src Source, size Size) (string, error) 
 		err = c.save(path, data)
 	}
 	mine.err = err
+	delete(c.failed, name)
+	if _, itsFault := errors.AsType[*ffmpeg.ExitError](err); itsFault {
+		if len(c.failed) >= maxFailures {
+			clear(c.failed)
+		}
+		c.failed[name] = failure{err, time.Now().Add(retryAfter)}
+	}
 	delete(c.making, name)
 	close(mine.done)
 	if err != nil {
@@ -196,8 +225,15 @@ func (c *Cache) make(ctx context.Context, src Source, size Size) ([]byte, error)
 			return nil, err
 		}
 		defer remove()
-		src.path = path
+		src.root, src.path = c.dir, path
 	}
+	// The file itself is handed over, so that a link that has taken its place
+	// can't show someone a picture from elsewhere.
+	file, _, err := rootfile.Open(src.root, src.path)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNone, err)
+	}
+	defer file.Close()
 
 	args := []string{"-nostdin", "-v", "error"}
 	filter := ""
@@ -209,18 +245,19 @@ func (c *Cache) make(ctx context.Context, src Source, size Size) ([]byte, error)
 	if src.at > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(src.at.Seconds(), 'f', 3, 64))
 	}
-	args = append(args, ffmpeg.Input(src.path)...)
+	args = append(args, ffmpeg.OpenInput(cmp.Or(ffmpeg.PhotoFormat(src.path), src.format))...)
 	if src.stream >= 0 {
 		args = append(args, "-map", "0:"+strconv.Itoa(src.stream))
 	}
-	// Shrink to fit but never enlarge, allowing for pixels that aren't
-	// square, and put anything transparent on white.
-	filter += fmt.Sprintf("scale='trunc(iw*sar)':ih,setsar=1,"+
-		"scale=w='min(%d,iw)':h='min(%d,ih)':force_original_aspect_ratio=decrease,"+
-		"format=rgba,split[a][b];[a]drawbox=c=white:t=fill[w];[w][b]overlay=format=auto,format=yuvj420p",
-		size.Width, size.Height)
+	// Shrink to fit but never enlarge, allowing for pixels that aren't square,
+	// and put anything transparent on white. It's done in one step, as pixels
+	// that say they're a thousand times as wide as high would first make a
+	// picture that's far too large for the memory.
+	fit := fmt.Sprintf("min(1,min(%d/(iw*sar),%d/ih))", size.Width, size.Height)
+	filter += fmt.Sprintf("scale=w='max(1,round(iw*sar*%s))':h='max(1,round(ih*%s))',setsar=1,"+
+		"format=rgba,split[a][b];[a]drawbox=c=white:t=fill[w];[w][b]overlay=format=auto,format=yuvj420p", fit, fit)
 	args = append(args, "-an", "-sn", "-frames:v", "1", "-vf", filter, "-q:v", "4", "-f", "mjpeg", "pipe:1")
-	data, err := ffmpeg.Run(ctx, 4<<20, c.program, args...)
+	data, err := ffmpeg.RunOn(ctx, file, nil, 4<<20, c.program, args...)
 	if err == nil && len(data) == 0 {
 		return nil, ErrNone // nothing could be decoded
 	}
@@ -240,7 +277,7 @@ func (c *Cache) Import(ctx context.Context, data []byte) ([]byte, error) {
 		return nil, err
 	}
 	defer remove()
-	jpeg, err := c.make(ctx, Source{path: path, stream: -1, orientation: probe.Orientation(path)}, chosenSize)
+	jpeg, err := c.make(ctx, Source{root: c.dir, path: path, stream: -1, orientation: probe.Orientation(filepath.Join(c.dir, path))}, chosenSize)
 	if _, failed := errors.AsType[*ffmpeg.ExitError](err); failed || errors.Is(err, ErrNone) {
 		return nil, fmt.Errorf("%w: %w", ErrNotPicture, err)
 	}
@@ -251,8 +288,9 @@ var pictureTypes = map[string]string{
 	"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif", "image/bmp": ".bmp",
 }
 
-// temporary writes data to a file for ffmpeg to read, with a name of our own.
-func (c *Cache) temporary(data []byte, extension string) (path string, remove func(), err error) {
+// temporary writes data to a file in dir for ffmpeg to read, with a name of our
+// own.
+func (c *Cache) temporary(data []byte, extension string) (name string, remove func(), err error) {
 	f, err := os.CreateTemp(c.dir, "new-*"+extension)
 	if err != nil {
 		return "", nil, err
@@ -263,7 +301,7 @@ func (c *Cache) temporary(data []byte, extension string) (path string, remove fu
 		remove()
 		return "", nil, err
 	}
-	return f.Name(), remove, nil
+	return filepath.Base(f.Name()), remove, nil
 }
 
 // orient holds the filters that undo each EXIF orientation.

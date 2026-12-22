@@ -20,18 +20,12 @@ type Pictures func(ctx context.Context, hash string) ([]byte, error)
 // the one that a user chose, or else the best that there is. If it returns an
 // error, nothing has been sent.
 func Artwork(w http.ResponseWriter, r *http.Request, cache *artwork.Cache, chosen Pictures, root string, f store.File, info *media.Info, size artwork.Size) error {
-	full := func(name string) string {
-		if name == "" {
-			return ""
-		}
-		return filepath.Join(root, filepath.FromSlash(name))
-	}
 	var src artwork.Source
 	if f.Picture != "" {
 		src = artwork.Chosen(f.Picture, func(ctx context.Context) ([]byte, error) { return chosen(ctx, f.Picture) })
 	} else {
 		var err error
-		if src, err = artwork.Find(media.KindOf(f.Path), full(f.Path), f.Fingerprint, full(f.Sidecar), info); err != nil {
+		if src, err = artwork.Find(media.KindOf(f.Path), root, f.Path, f.Fingerprint, f.Sidecar, info); err != nil {
 			return err
 		}
 	}

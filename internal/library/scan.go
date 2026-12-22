@@ -18,6 +18,7 @@ import (
 
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/probe"
+	"github.com/OMG-Software/OMGMedia/internal/rootfile"
 	"github.com/OMG-Software/OMGMedia/internal/store"
 )
 
@@ -330,10 +331,21 @@ func (s *Scanner) read(ctx context.Context, lib store.Library, f store.File, edi
 	full := filepath.Join(lib.Root, filepath.FromSlash(f.Path))
 	log := s.Log.With("library", lib.Name, "path", f.Path)
 	scanned := store.ScannedFile{File: f}
+	// The file has to be the one we started with, before and after. Something
+	// else may have taken its place, such as a link to another folder.
+	same := func() bool {
+		file, stat, err := rootfile.Open(lib.Root, f.Path)
+		if err != nil {
+			return false
+		}
+		file.Close()
+		return stat.Size() == f.Size && stat.ModTime().UnixNano() == f.ModTime
+	}
+	if !same() {
+		return scanned, false, ctx.Err()
+	}
 	info, err := s.Prober.Probe(ctx, full, media.KindOf(f.Path))
-
-	// Judge the file only if it's the one we started with.
-	if stat, statErr := os.Lstat(full); statErr != nil || stat.Size() != f.Size || stat.ModTime().UnixNano() != f.ModTime {
+	if !same() {
 		return scanned, false, ctx.Err()
 	}
 	switch {
@@ -365,7 +377,7 @@ func (s *Scanner) fingerprints(ctx context.Context, lib store.Library, entries [
 		if ctx.Err() != nil {
 			return
 		}
-		print, err := fingerprint(filepath.Join(lib.Root, filepath.FromSlash(e.path)), e.size)
+		print, err := fingerprint(lib.Root, e.path, e.size)
 		if err != nil {
 			s.Log.Warn("can't read a file for now", "library", lib.Name, "path", e.path, "error", err)
 			return
@@ -379,8 +391,8 @@ func (s *Scanner) fingerprints(ctx context.Context, lib store.Library, entries [
 
 // fingerprint hashes a file's size with its first and last blocks. Hashing
 // everything would take hours on a large library.
-func fingerprint(path string, size int64) (string, error) {
-	f, err := os.Open(path)
+func fingerprint(root, name string, size int64) (string, error) {
+	f, _, err := rootfile.Open(root, name)
 	if err != nil {
 		return "", err
 	}

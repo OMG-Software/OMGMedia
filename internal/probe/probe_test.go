@@ -2,12 +2,15 @@ package probe
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OMG-Software/OMGMedia/internal/media"
 	"github.com/OMG-Software/OMGMedia/internal/testmedia"
@@ -112,6 +115,54 @@ func TestParseOddValues(t *testing.T) {
 			t.Errorf("duration(%s) = %s", d, got)
 		}
 	}
+}
+
+// Whatever is in a file, it has to be possible to keep what was read, or it
+// would stop its library from being scanned.
+func TestYearsOfFiveDigits(t *testing.T) {
+	was := time.Local
+	defer func() { time.Local = was }()
+	time.Local = time.FixedZone("", 14*3600)
+	for text, year := range map[string]int{
+		"9999-12-31T23:59:59-23:59": 1, "2026-01-02T03:04:05Z": 2026, "1904-01-01T00:00:00Z": 1, "0000-01-01T00:00:00Z": 1,
+	} {
+		taken := creationTime(map[string]string{"creation_time": text})
+		if _, err := json.Marshal(taken); err != nil || taken.Year() != year {
+			t.Errorf("%s: got %s, %v", text, taken, err)
+		}
+	}
+}
+
+func TestLongTags(t *testing.T) {
+	info, err := parse([]byte(`{"format":{"tags":{"title":"` + strings.Repeat("é", 1<<20) + `"}}}`))
+	if err != nil || len(info.Tags["title"]) > maxTag || !strings.HasSuffix(info.Tags["title"], "é") || !utf8.ValidString(info.Tags["title"]) {
+		t.Errorf("kept %d bytes, %v", len(info.Tags["title"]), err)
+	}
+}
+
+// FuzzOutput stands for files that make ffprobe say odd things.
+func FuzzOutput(f *testing.F) {
+	f.Add([]byte(`{"format":{"format_name":"mov","duration":"1.5","bit_rate":"1","tags":{"creation_time":"9999-12-31T23:59:59-23:59"}},
+		"streams":[{"codec_type":"video","width":-1,"avg_frame_rate":"1/3","disposition":{"attached_pic":1},"side_data_list":[{"side_data_type":"Display Matrix","rotation":1e300}]},
+		{"codec_type":"audio","sample_rate":"99999999999999999999","tags":{"language":"und"}},{"codec_type":"subtitle"}]}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		info, err := parse(data)
+		if err != nil {
+			return
+		}
+		info.Taken = creationTime(info.Tags)
+		if _, err := json.Marshal(info); err != nil {
+			t.Error(err)
+		}
+		if info.Duration < 0 || info.BitRate < 0 {
+			t.Errorf("lasts %s, with %d bits a second", info.Duration, info.BitRate)
+		}
+		for _, s := range info.Streams {
+			if s.Rotation%90 != 0 || s.Rotation < 0 || s.Rotation > 270 || s.FrameRate < 0 {
+				t.Errorf("turned by %d, %f frames a second", s.Rotation, s.FrameRate)
+			}
+		}
+	})
 }
 
 func FuzzEXIF(f *testing.F) {

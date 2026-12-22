@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/OMG-Software/OMGMedia/internal/disk"
@@ -141,6 +142,10 @@ func (m *Manager) check(ctx context.Context) error {
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		_ = os.Remove(f.Name()) // we made it just now
 		return unavailable("The server can't write to the folder for copies: %v.", cause(err))
+	}
+	// Some drives always say this, so it's no reason to refuse.
+	if stat, err := os.Stat(m.Folder.Path); err == nil && runtime.GOOS != "windows" && stat.Mode().Perm()&0o002 != 0 && stat.Mode()&fs.ModeSticky == 0 {
+		m.Log.Warn("everyone on this computer can change the folder for copies, and so what's shown instead of films", "folder", m.Folder.Path)
 	}
 	return nil
 }
