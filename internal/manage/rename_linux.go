@@ -68,3 +68,8 @@ func free(folder *os.File) (int64, error) {
 	}
 	return int64(blocks * size), nil
 }
+
+// driveFull reports whether something couldn't be written for lack of room.
+func driveFull(err error) bool {
+	return errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT)
+}

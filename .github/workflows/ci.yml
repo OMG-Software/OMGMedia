@@ -59,7 +59,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Install ffmpeg
-        run: choco install ffmpeg --yes --no-progress
+        run: choco install ffmpeg-full --yes --no-progress
 
       - name: Test
         run: go test ./...

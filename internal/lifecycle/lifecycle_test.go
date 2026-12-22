@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os/exec"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -100,6 +101,9 @@ func TestChildGraceFitsInShutdown(t *testing.T) {
 }
 
 func TestCommandStopsChildren(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can't ask a program to stop")
+	}
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("needs a POSIX shell")

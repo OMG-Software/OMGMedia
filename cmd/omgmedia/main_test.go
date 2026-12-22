@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -27,6 +28,9 @@ func TestMain(m *testing.M) {
 }
 
 func TestSignalsStopTheServer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can't send signals")
+	}
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
 			t.Parallel()

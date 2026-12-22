@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -353,7 +354,8 @@ func TestSegments(t *testing.T) {
 4.m4s
 #EXT-X-ENDLIST
 `
-	if string(list) != want {
+	// ffmpeg's versions disagree about the last one.
+	if strings.Replace(string(list), "1.000000,\n4.m4s", "0.999000,\n4.m4s", 1) != want {
 		t.Errorf("got:\n%s", list)
 	}
 	for _, name := range []string{"5.m4s", "-1.m4s", "00.m4s", "+1.m4s", "0", "0.mp4", "start-1.mp4", "start-.mp4", "../0.m4s", "99999999999999999999.m4s", ""} {
@@ -641,6 +643,9 @@ func TestBadFiles(t *testing.T) {
 // Hardware can stop working at any time, for example when too many programs
 // use it.
 func TestHardwareFailsPartWay(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("ffmpeg is a shell script here")
+	}
 	script := filepath.Join(t.TempDir(), "ffmpeg")
 	// Only when it converts a film, so that it passes the test at the start.
 	if err := os.WriteFile(script, []byte("#!/bin/sh\ncase \" $* \" in\n*\" -progress \"*fake=1*) ffmpeg -t 5 \"$@\"; echo 'the card fell out' >&2; exit 1;;\n*) exec ffmpeg \"$@\";;\nesac\n"), 0o700); err != nil {

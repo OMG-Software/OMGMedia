@@ -48,8 +48,8 @@ func (a *Announcer) Run(ctx context.Context) error {
 	buf := make([]byte, 9000)
 	for {
 		n, from, index, err := s.Read(buf)
-		if ctx.Err() != nil {
-			return nil
+		if ctx.Err() != nil && err != nil {
+			return nil // only now, as closing the socket sooner would stop the goodbye
 		}
 		if err != nil {
 			return err

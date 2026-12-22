@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -186,6 +187,9 @@ func TestFiles(t *testing.T) {
 // says. $out is the file it should write.
 func slowly(t *testing.T, script string) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("ffmpeg is a shell script here")
+	}
 	path := filepath.Join(t.TempDir(), "ffmpeg")
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nfor out; do :; done\nout=${out#file:}\n"+script), 0o700); err != nil {
 		t.Fatal(err)

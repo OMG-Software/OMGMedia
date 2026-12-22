@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,8 @@ func load(t *testing.T, args []string, env map[string]string) (Config, error) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	t.Setenv("AppData", filepath.Join(home, "config")) // on Windows
+	t.Setenv("LocalAppData", filepath.Join(home, "local"))
 
 	flags := flag.NewFlagSet("test", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -29,6 +32,16 @@ func load(t *testing.T, args []string, env map[string]string) (Config, error) {
 		v, ok := env[name]
 		return v, ok
 	})
+}
+
+// rooted makes a path like /file absolute, which takes a drive on Windows.
+func rooted(t *testing.T, path string) string {
+	t.Helper()
+	path, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func writeFile(t *testing.T, content string) string {
@@ -45,8 +58,12 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dataDir := filepath.Join(os.Getenv("HOME"), ".local", "share", "omgmedia")
+	if runtime.GOOS == "windows" {
+		dataDir = filepath.Join(os.Getenv("LocalAppData"), "omgmedia")
+	}
 	want := Config{
-		DataDir:   filepath.Join(os.Getenv("HOME"), ".local", "share", "omgmedia"),
+		DataDir:   dataDir,
 		FFprobe:   "ffprobe",
 		FFmpeg:    "ffmpeg",
 		Artwork:   Artwork{CacheSize: 512 << 20},
@@ -63,11 +80,11 @@ func TestDefaults(t *testing.T) {
 }
 
 func TestDataDirFollowsXDG(t *testing.T) {
-	cfg, err := load(t, nil, map[string]string{"XDG_DATA_HOME": "/xdg"})
+	cfg, err := load(t, nil, map[string]string{"XDG_DATA_HOME": rooted(t, "/xdg")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join("/xdg", "omgmedia"); cfg.DataDir != want {
+	if want := filepath.Join(rooted(t, "/xdg"), "omgmedia"); cfg.DataDir != want {
 		t.Errorf("got %q, want %q", cfg.DataDir, want)
 	}
 }
@@ -83,7 +100,7 @@ func TestPrecedence(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", step, err)
 		}
-		if cfg.DataDir != wantDir || cfg.Log.Level != wantLevel || cfg.Log.Format != "json" {
+		if cfg.DataDir != rooted(t, wantDir) || cfg.Log.Level != wantLevel || cfg.Log.Format != "json" {
 			t.Errorf("%s: got %+v", step, cfg)
 		}
 	}
@@ -105,7 +122,7 @@ func TestConfigPathFromEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DataDir != "/from-env-path" {
+	if cfg.DataDir != rooted(t, "/from-env-path") {
 		t.Errorf("got %q", cfg.DataDir)
 	}
 }

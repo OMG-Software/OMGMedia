@@ -6,8 +6,8 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -32,8 +32,8 @@ func TestOpenInput(t *testing.T) {
 // start runs a shell script in place of ffmpeg.
 func start(t *testing.T, ctx context.Context, script string) *Process {
 	t.Helper()
-	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("needs a POSIX shell")
+	if runtime.GOOS == "windows" {
+		t.Skip("ffmpeg is a shell script here")
 	}
 	dir := t.TempDir()
 	program := filepath.Join(dir, "ffmpeg")

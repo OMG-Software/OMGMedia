@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"runtime"
+	"syscall"
 )
 
 // renameNew renames a file, and fails with fs.ErrExist if there's anything at
@@ -27,3 +29,12 @@ func renameNew(root *os.Root, from, to string) error {
 
 // free isn't known here, so a full drive is only noticed when writing fails.
 func free(*os.File) (int64, error) { return math.MaxInt64, nil }
+
+// driveFull reports whether something couldn't be written for lack of room.
+func driveFull(err error) bool {
+	if runtime.GOOS == "windows" {
+		const handleDiskFull, diskFull = syscall.Errno(39), syscall.Errno(112)
+		return errors.Is(err, handleDiskFull) || errors.Is(err, diskFull)
+	}
+	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
+}

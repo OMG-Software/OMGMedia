@@ -116,9 +116,13 @@ func dsn(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	name := filepath.ToSlash(abs)
+	if !strings.HasPrefix(name, "/") {
+		name = "/" + name // C:/ on Windows
+	}
 	u := url.URL{
 		Scheme: "file",
-		Path:   filepath.ToSlash(abs), // escaped, so names containing ? or # work
+		Path:   name, // escaped, so names containing ? or # work
 		RawQuery: url.Values{
 			"_busy_timeout": {strconv.FormatInt(busyTimeout.Milliseconds(), 10)},
 			"_foreign_keys": {"on"},

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -257,6 +258,9 @@ func TestDrawingIsTried(t *testing.T) {
 	f := newFixture(t, nil)
 	if err := f.tryDraw(t.Context()); err != nil {
 		t.Error(err) // CI has to have what's needed
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("ffmpeg is a shell script here")
 	}
 	broken := filepath.Join(t.TempDir(), "ffmpeg")
 	if err := os.WriteFile(broken, []byte("#!/bin/sh\necho \"No such filter: 'ass'\" >&2; exit 1"), 0o700); err != nil {

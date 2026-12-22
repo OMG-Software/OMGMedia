@@ -74,7 +74,11 @@ func TestOpenCreatesThenReopensUnchanged(t *testing.T) {
 }
 
 func TestOpenHandlesAwkwardPaths(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "a b?c#d%20é.db")
+	name := "a b?c#d%20é.db"
+	if runtime.GOOS == "windows" {
+		name = "a b#d%20é.db" // no file can have a ? there
+	}
+	path := filepath.Join(t.TempDir(), name)
 	openStore(t, path)
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("database isn't where it was asked for: %v", err)

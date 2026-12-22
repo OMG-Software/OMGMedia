@@ -247,7 +247,7 @@ func receive(f *os.File, u store.Upload, part Part) (checksum uint32, err error)
 	sum, total := crc32.NewIEEE(), &running{u.Checksum}
 	n, err := io.CopyBuffer(io.MultiWriter(io.NewOffsetWriter(f, u.Received), sum, total), io.LimitReader(part.Body, part.Size), make([]byte, 256<<10))
 	switch {
-	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+	case driveFull(err):
 		return 0, refuse(NoSpace, "There isn't enough room on the library's drive.")
 	case errors.Is(err, syscall.EFBIG):
 		return 0, refuse(TooLarge, "The library's drive can't hold a file that large.")

@@ -3,13 +3,18 @@ package library
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 )
 
 func TestFolders(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"music", "Films", ".hidden", "bad\xff"} {
+	made := []string{"music", "Films", ".hidden", "bad\xff"}
+	if runtime.GOOS == "windows" {
+		made = made[:3] // every name there is text
+	}
+	for _, name := range made {
 		if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
 			t.Fatal(err)
 		}
