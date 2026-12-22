@@ -443,6 +443,7 @@ Notes:
 - A converted cast keeps its settings in the session. The token in its address still holds only an item and an expiry.
 - The player's clock is `offset` plus the time in the media element. The UI and saved progress only see times in the film.
 - If a browser or TV can't play the original after all, it's tried once more, converted.
+- **Unexplained:** in CI, a converted film sometimes doesn't start in Playwright's WebKit, and plays on the second try. The page still works, but the film stays at 0. It hasn't been seen in other browsers, and couldn't be tried by hand. `expectPlaying` in the browser tests now says what the media element was doing, so look at that in the log when it happens again.
 
 **Exit check:** every generated sample plays in a browser and on the test TV, with the decision reasons matching what happened. *Passed on 2026-12-22 in Chromium, and in CI in Playwright's Firefox and WebKit too, as an automated test, but there's no test TV.*
 

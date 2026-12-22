@@ -161,6 +161,23 @@ export function playing(page: Page) {
   return page.locator('video').evaluate((v: HTMLVideoElement) => ({ time: v.currentTime, paused: v.paused, width: v.videoWidth }));
 }
 
+/** Waits until something plays. If it never does, the message says what the media element was doing. */
+export async function expectPlaying(page: Page, options: { timeout: number }) {
+  await expect
+    .poll(
+      () =>
+        page.locator('video').evaluate((v: HTMLVideoElement) => {
+          if (v.currentTime > 0.3) return 'playing';
+          const { currentTime, paused, seeking, readyState, networkState, buffered, error } = v;
+          const ranges = Array.from({ length: buffered.length }, (_, i) => [buffered.start(i), buffered.end(i)]);
+          const shown = document.querySelector('.film [role="alert"], .film [role="status"]');
+          return JSON.stringify({ currentTime, paused, seeking, readyState, networkState, ranges, error: error?.message, shown: shown?.textContent || shown?.ariaLabel });
+        }),
+      options,
+    )
+    .toBe('playing');
+}
+
 /** The time the player shows, in seconds. */
 export async function shownTime(page: Page): Promise<number> {
   return Number(await page.getByRole('slider', { name: 'Position' }).inputValue());

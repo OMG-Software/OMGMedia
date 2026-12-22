@@ -2,7 +2,7 @@
 
 import type { Page } from '@playwright/test';
 import { checkAccessibility } from './accessibility';
-import { expect, playing, pressControl, seek, shownTime, test, type Server } from './server';
+import { expect, expectPlaying, playing, pressControl, seek, shownTime, test, type Server } from './server';
 
 test.describe.configure({ timeout: 150_000 });
 
@@ -18,7 +18,7 @@ async function openFilm(page: Page, server: Server, name: string) {
 async function play(page: Page, server: Server, name: string) {
   await openFilm(page, server, name);
   await page.getByRole('button', { name: 'Play', exact: true }).click();
-  await expect.poll(async () => (await playing(page)).time, patient).toBeGreaterThan(0.3);
+  await expectPlaying(page, patient);
 }
 
 /** What time the picture says it is. See makeVideos. */
