@@ -276,6 +276,8 @@ Read in the documentation and in the source of the released receivers: [docs.fca
 
 - The version is in `internal/version`, and nowhere else. CI adds the number of its run.
 - CI (`.github/workflows/ci.yml`) tests on Linux and Windows, builds every package, and installs each on its own system, where `packaging/test/smoke.sh` converts a film. If all of it passes on `main`, `packaging/publish-latest.sh` replaces the `latest` release. So whatever lands on `main` reaches people: never push there without `make check`.
+- The Linux packages' service runs as the user `omgmedia`, so it often can't open what the person at the keyboard can. When something isn't allowed, say who the server runs as (`whoMayNot` in `internal/library`).
+- The scripts in `packaging/linux` run on rpm, dpkg and pacman, each with other arguments, and inside a function on Arch: no `exit`. They open the firewall only once, and close only what they opened. A port that's new has to be in `firewalld.xml`, `ufw.profile`, `windows.nsi` and the README. Never try them on this machine, as they change it: use a container, or CI.
 - Windows can only pass a program its input and its two outputs. Give ffmpeg files only through `ffmpeg.OpenInput`, `ffmpeg.OtherFile` and `hand`, never `ExtraFiles` or `/dev/fd`. Tests that need a shell script or a signal skip Windows.
 - After changing how files are probed or described, raise `scanVersion` in `internal/library`, or existing libraries keep the old results.
 - Add a setting by adding one entry to `settings` in `internal/config`. Its file key, environment variable and flag all follow from that.

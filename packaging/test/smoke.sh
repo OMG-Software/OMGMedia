@@ -61,11 +61,8 @@ if [[ $ffmpeg == basic ]]; then
 fi
 
 for _ in $(seq 60); do
-    for ending in ts mp4 mpg; do
-        if curl -fsS --max-time 60 -o "$work/converted" "http://127.0.0.1:18200/converted/i1.$ending" 2>/dev/null; then
-            break 2
-        fi
-    done
+    # As MPEG-TS, as an MP4 can hold this picture as it is.
+    curl -fsS --max-time 60 -o "$work/converted" http://127.0.0.1:18200/converted/i1.ts 2>/dev/null && break
     sleep 1
 done
 made=$(ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "$work/converted" | tr -d '\r' | sort -u | tr '\n' ' ')

@@ -41,9 +41,9 @@ The packages aren't signed yet, so your system may warn you about that. The page
 <summary><b>Windows</b></summary>
 
 1. Install ffmpeg: open **Terminal** and type `winget install Gyan.FFmpeg`.
-2. Run `omgmedia-windows-x86_64-setup.exe`. As it isn't signed, Windows may say that it protected your PC. Choose **More info**, then **Run anyway**.
+2. Run `omgmedia-windows-x86_64-setup.exe`. As it isn't signed, Windows may say that it protected your PC. Choose **More info**, then **Run anyway**. It offers to open Windows' firewall for private networks.
 3. Open **OMGMedia server** in the Start menu. Keep its window open: closing it stops the server.
-4. When Windows asks whether it may use the network, allow **private networks**.
+4. If Windows asks whether it may use the network, allow **private networks**.
 
 Or extract `omgmedia-windows-x86_64.zip` anywhere, and run `omgmedia.exe`.
 
@@ -143,19 +143,63 @@ That makes one program, `bin/omgmedia`, which has everything in it. You can copy
 
 ### Start it
 
-On Windows, use the Start menu. If you installed a Linux package, this starts it now, and whenever you log in:
+On Windows, use the Start menu. If you extracted or built it on Linux, run `omgmedia`, and it runs as you.
+
+The Linux packages come with a service, which runs as a user of its own, `omgmedia`. This starts it now, and with the computer:
 
 ```bash
-systemctl --user enable --now omgmedia
+sudo systemctl enable --now omgmedia
 ```
 
-It runs as you, so it can read what you can. To have it start with the computer, before anyone logs in:
+- **Its settings** are in `/etc/omgmedia/config.toml`, and its data is in `/var/lib/omgmedia`.
+- **Its log:** `sudo journalctl -u omgmedia`.
+- **Updates:** install the newer package, and it restarts by itself.
+- **Removing the package** closes the firewall again, but keeps the data and the user.
+
+#### Let it read your media
+
+The user `omgmedia` can only open what everyone on the computer can, which often leaves out home folders. If your films are in `~/Videos`, this lets it pass through your home folder, without seeing what's there, and read the films:
 
 ```bash
-sudo loginctl enable-linger $USER
+sudo setfacl -m u:omgmedia:x "$HOME"
 ```
 
-To see its log, use `journalctl --user -u omgmedia`. To update it later, install the newer package and then run `systemctl --user restart omgmedia`. If you'd rather start it by hand, just run `omgmedia`.
+```bash
+sudo setfacl -R -m u:omgmedia:rX,d:u:omgmedia:rX ~/Videos
+```
+
+If you want to upload, rename or delete files in the web page as well, use this for the second one. It also lets you change what `omgmedia` puts there:
+
+```bash
+sudo setfacl -R -m u:omgmedia:rwX,d:u:omgmedia:rwX,d:u:$USER:rwX ~/Videos
+```
+
+`setfacl` is in the package `acl`. A drive that your desktop opens when you click on it is often for you alone, and only there while you're logged in. For media, add it to `/etc/fstab` instead.
+
+<details>
+<summary><b>If you had a package from before 22 December 2026</b></summary>
+
+Those ran the service as you. Stop that one first, before you install the new package:
+
+```bash
+systemctl --user disable --now omgmedia
+```
+
+Then install the new package, and before you start it, take your accounts and libraries along:
+
+```bash
+sudo install -d -o omgmedia -g omgmedia -m 700 /var/lib/omgmedia
+```
+
+```bash
+sudo cp -a ~/.local/share/omgmedia/. /var/lib/omgmedia/ && sudo chown -R omgmedia:omgmedia /var/lib/omgmedia
+```
+
+If you had settings in `~/.config/omgmedia/config.toml`, put them in `/etc/omgmedia/config.toml`.
+
+</details>
+
+### Set up the first account
 
 Starting it tells the devices on your network that it's there. They only see libraries that you choose to share.
 
@@ -169,26 +213,31 @@ To set it up from another computer, you also need the `setup_code` that the serv
 
 ### Let other devices reach it
 
-If the computer has a firewall, open these ports to your home network:
+The computer's firewall has to let these in from your home network:
 
 | Port | For |
 |---|---|
 | TCP 8080 | The web page |
 | TCP 8200 | TVs, speakers, consoles, Chromecasts and FCast receivers |
-| UDP 1900 | Being found by TVs, and finding them |
+| UDP 1900 | Being found by TVs |
 | UDP 5353 | Finding Chromecasts and FCast receivers |
+| UDP 8200 | Answers from TVs, when the server looks for them |
 
-With `firewalld` (Fedora):
+- **The Linux packages open them** when they're installed, if you have `firewalld` (Fedora, RHEL, openSUSE) or `ufw` (Ubuntu, Debian, Arch). With `firewalld`, that's in the default zone. They do it once, so if you close them again, an update leaves them closed.
+- **The Windows installer offers to open them** for private networks, and Windows asks for permission. If you say no, or use the zip, Windows asks when OMGMedia first starts. If other devices still can't reach it, check that Windows has your home network as private, under **Settings → Network & internet**.
+- **If you extracted or built it on Linux,** or choose other ports in the settings, open them yourself. With `firewalld`:
 
-```bash
-sudo firewall-cmd --permanent --add-port={8080/tcp,8200/tcp,1900/udp,5353/udp} && sudo firewall-cmd --reload
-```
+  ```bash
+  sudo firewall-cmd --permanent --add-port={8080/tcp,8200/tcp,1900/udp,5353/udp,8200/udp} && sudo firewall-cmd --reload
+  ```
 
-With `ufw` (Ubuntu), putting in your own network's address:
+  With `ufw`, putting in your own network's address:
 
-```bash
-sudo ufw allow from 192.168.1.0/24
-```
+  ```bash
+  sudo ufw allow from 192.168.1.0/24
+  ```
+
+To close what a package opened, use `sudo firewall-cmd --permanent --remove-service=omgmedia && sudo firewall-cmd --reload`, or `sudo ufw delete allow OMGMedia`.
 
 **Never forward these ports on your router.** Port 8200 has no login. To watch from elsewhere, use a VPN to your home.
 
@@ -281,7 +330,7 @@ Edit a library under **Settings → Libraries** to choose which of its films get
 
 **Settings → Prepared copies** shows what's being made and how much room the copies take, and lets an admin delete them. A film's own page has a button to make its copy at once.
 
-Two hours in 1080p take about 4 to 7 GB. By default all copies together take at most 100 GB, and always leave 10 GB free on the drive. When there's no more room, the one that was played longest ago goes first. They're in `prepared` in the data directory. To keep them on another drive, set `prepared.dir` to a folder outside your libraries that no other server uses.
+Two hours in 1080p take about 4 to 7 GB. By default all copies together take at most 100 GB, and always leave 10 GB free on the drive. When there's no more room, the one that was played longest ago goes first. They're in `prepared` in the data directory. To keep them on another drive, set `prepared.dir` to a folder outside your libraries that no other server uses, and where the server may write. For the service, give it to its user: `sudo chown omgmedia: /mnt/big/copies`.
 
 A copy is in 1080p at most, with sound in stereo, unless the film's own sound suits. Devices that can play something better still get that.
 
@@ -298,10 +347,10 @@ A copy is in 1080p at most, with sound in stereo, unless the film's own sound su
 
 ## Settings
 
-The defaults suit most homes. Settings can go in `~/.config/omgmedia/config.toml`, or on Windows, in `%AppData%\omgmedia\config.toml`:
+The defaults suit most homes. Settings go in `/etc/omgmedia/config.toml` for the service in the Linux packages, in `~/.config/omgmedia/config.toml` if you run it yourself, or on Windows, in `%AppData%\omgmedia\config.toml`:
 
 ```toml
-data_dir = "/srv/omgmedia"   # default: ~/.local/share/omgmedia, or %LocalAppData%\omgmedia
+data_dir = "/srv/omgmedia"   # default: ~/.local/share/omgmedia, or %LocalAppData%\omgmedia. The service uses /var/lib/omgmedia
 
 [web]
 listen = ":8080"
@@ -333,9 +382,10 @@ omgmedia -help
 | "This server doesn't go by that name" | Use the IP address, or add the name to `web.allowed_hosts` |
 | The TV doesn't list the server | Is a library shared? Is the TV on the same network, not guest Wi-Fi? Is UDP 1900 open? Then turn the TV off and on |
 | The TV finds the server but can't open it | Open TCP 8200 |
-| A TV, Chromecast or FCast receiver isn't under **Play on…** | Turn it on and wait two minutes. A strict firewall can also block its answers, as they come to a port that changes, so allow your whole home network |
+| A TV, Chromecast or FCast receiver isn't under **Play on…** | Turn it on and wait two minutes. Is UDP 8200 open for a TV, or UDP 5353 for the others? |
 | It worked in a container or virtual machine, but no devices are found | Use the host's network, or a bridged one. Devices are found with multicast, which others don't pass on |
 | `dlna.listen: address already in use` | Another media server is running. Stop it, or choose another port with `-dlna-listen :8201` |
+| "permission denied" for a folder, and "the server runs as the user omgmedia" | [Let it read your media](#let-it-read-your-media) |
 | "ffprobe is needed to read media" | Install ffmpeg, as described above. On Windows, then open a new window |
 | Films that need converting don't play, and the log says "needs libx264" | Your ffmpeg can't make H.264. Install one that can, as described for your system above |
 | A film won't play, or stutters | Choose a lower quality. **Settings → Converting** shows what's being converted, and why |
