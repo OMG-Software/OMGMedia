@@ -6,6 +6,7 @@
 
 - **The database:** accounts, libraries, titles and pictures that you changed, playlists, stars, history, and what's in the trash.
 - **The key for app passwords,** so that music apps still get in after a restore.
+- **The key for TMDB,** if you gave the server one for posters of films.
 - **Your own device profiles.**
 - **The settings file,** if there is one.
 
@@ -13,11 +14,12 @@ These aren't in it:
 
 - **Your media.** Back that up yourself.
 - Thumbnails, extracted subtitles, and [prepared copies](../README.md#copies-for-devices-that-cant-play-a-film), which the server makes again.
+- **Posters and album covers from the internet.** The server gets them again, for the libraries that have this turned on. Those that you turned down stay turned down.
 - **A certificate** and its key, if you set `web.tls_cert` and `web.tls_key`.
 
 The server can go on running meanwhile. The command never replaces a file, so give each backup a new name.
 
-**Keep a backup as safe as the server itself.** It holds the app passwords and everyone's history. The passwords of accounts are only there as hashes. On Linux, nobody but you can open the file that it makes.
+**Keep a backup as safe as the server itself.** It holds the app passwords, the key for TMDB and everyone's history. The passwords of accounts are only there as hashes. On Linux, nobody but you can open the file that it makes.
 
 ## Make a backup
 

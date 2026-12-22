@@ -6,7 +6,7 @@ OMGMedia is a media server for your home. It takes the films, music and photos o
 - **On TVs, consoles and media players**, which find the server by themselves and browse it with their own menus. It's DLNA-compatible.
 - **Sent from the browser to a TV, speaker, Chromecast or FCast receiver.** The web page becomes the remote control, and playing goes on when you close it.
 
-What a device can't play is converted as it plays, with your graphics card if it can help. The next time, there's a [copy ready](#copies-for-devices-that-cant-play-a-film). Your media stays on your network, there's no subscription, and it's all one program.
+What a device can't play is converted as it plays, with your graphics card if it can help. The next time, there's a [copy ready](#copies-for-devices-that-cant-play-a-film). Your media stays on your network, there's no subscription, and it's all one program. It contacts nothing on the internet unless you turn on [posters and album covers](#posters-and-album-covers-from-the-internet) for a library.
 
 > [!IMPORTANT]
 > **OMGMedia is new, and hasn't been tried on a real TV, console, speaker, Chromecast or FCast receiver yet.** It has only been tested with browsers, other software and pretend devices. [Tell us](https://github.com/OMG-Software/OMGMedia/issues) how it goes with yours.
@@ -19,10 +19,11 @@ What a device can't play is converted as it plays, with your graphics card if it
 - Moves a film from the browser to a TV and back, at the same place.
 - Shows subtitles, from files beside a film or from inside it, and lets you choose the sound track.
 - Keeps itself up to date when files are added, renamed or removed.
+- Gets posters and album covers from the internet, for the libraries that you choose. No library does at first.
 - Lets you edit titles and pictures, upload, rename, move, delete and restore, if you allow that.
 - Has playlists, search, and accounts for the people at home.
 
-It doesn't do live TV, copy-protected media or access from outside your home, and it doesn't fetch posters or descriptions from the internet.
+It doesn't do live TV, copy-protected media or access from outside your home, and it doesn't fetch descriptions, ratings or titles from the internet.
 
 ## Set it up
 
@@ -335,6 +336,32 @@ Titles, tags and pictures can be edited at once, and your files aren't touched b
 
 To upload, rename, move or delete files, an admin has to edit the library under **Settings → Libraries** and turn on **Let admins change the files**. Try that on a copy first. Deleted files wait in the library's trash until an admin deletes them for good.
 
+### Posters and album covers from the internet
+
+A library can get pictures from the internet for whatever has none of its own. It's off for every library at first. An admin can turn it on when adding one, or later under **Settings → Libraries → Edit**, with **Get posters from the internet** or **Get album covers from the internet**. It's for that library only. The browser, TVs and music apps then all show them.
+
+| For | It asks | What's sent |
+|---|---|---|
+| Films | [TMDB](https://www.themoviedb.org), with a key of your own | Title and year |
+| Series | [TVmaze](https://www.tvmaze.com) | Name |
+| Albums | [MusicBrainz](https://musicbrainz.org) and the [Cover Art Archive](https://coverartarchive.org) | Artist and album |
+
+- **What leaves your network** is what's in the table, and nothing about you, your files or what you play. As with any website, these services see your internet address. If a library's names are private, leave it off.
+- **Your own pictures come first:** one that you chose, then one beside the file, then one inside it. Nothing is asked about what has one of these. Your files never change.
+- **It only takes a picture if it's sure** that it's the right one, so some things stay without. It goes by titles, so correcting one makes it look again.
+- **A wrong one:** choose **Edit** on the page of a film or song, or **Picture** on that of an album or series, and then **Not this one**. It isn't taken again, unless you choose **Look again** there.
+- **It takes its time.** The services want no more than about one question a second, so a big library can take hours.
+- **Turning it off** stops it at once, and deletes the pictures that came from the internet.
+
+**Films need a key,** as TMDB wants to know who asks. It's free for personal use:
+
+1. Make an account at [TMDB](https://www.themoviedb.org/signup), and ask for a key in its [API settings](https://www.themoviedb.org/settings/api).
+2. Paste the API key or the API read access token under **Settings → Pictures from the internet**. The server tries it before it keeps it.
+
+The key stays on the server, and isn't shown again. Removing it deletes the posters that came from TMDB. That section also shows how much was found, and the last problem.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. Posters of series come from TVmaze, under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).
+
 ### Copies for devices that can't play a film
 
 Converting a film while it plays is hard work for a small computer, and moving about in it doesn't work on every TV. So after a film had to be converted for someone, the server makes a copy of it that nearly every device plays, when it has nothing better to do. Your own files are never changed.
@@ -361,6 +388,7 @@ A copy is in 1080p at most, with sound in stereo, unless the film's own sound su
 - **Everyone on your network can open what you share with devices**, because TVs can't log in. Keep a library private if that's not what you want. It then only shows to people who log in.
 - **The web page uses plain HTTP** unless you give it a certificate, so passwords could be read by others on the network. Set `web.tls_cert` and `web.tls_key` to use HTTPS.
 - **Libraries are read-only** until an admin says otherwise.
+- **Nothing goes to the internet,** unless an admin lets a library [get pictures from there](#posters-and-album-covers-from-the-internet) or saves a key for it. Then only names and years are sent. Chromecasts contact Google by themselves.
 
 ## Update, back up and remove
 
@@ -372,7 +400,7 @@ A copy is in 1080p at most, with sound in stereo, unless the film's own sound su
 sudo omgmedia -config /etc/omgmedia/config.toml backup ~/omgmedia-$(date +%F).tar.gz
 ```
 
-[Backing up, restoring and updating](docs/backup.md) has the commands for other systems, what's in the file, and how to put it back. Keep it safe, as whoever has it can use your app passwords for music. Your media isn't in it.
+[Backing up, restoring and updating](docs/backup.md) has the commands for other systems, what's in the file, and how to put it back. Keep it safe, as whoever has it can use your app passwords for music and your key for TMDB. Your media isn't in it.
 
 **Remove:** your media is never touched, and what OMGMedia kept about it stays until you delete that yourself.
 
@@ -430,6 +458,7 @@ omgmedia -help
 | Films that need converting don't play, and the log says "needs libx264" | Your ffmpeg can't make H.264. Install one that can, as described for your system above |
 | A film won't play, or stutters | Choose a lower quality. **Settings → Converting** shows what's being converted, and why |
 | "There isn't enough room" for a copy | Raise `prepared.max_gb`, free some room, or set `prepared.dir` to a folder on a larger drive |
+| Films have no posters, but series do | Films need a [key for TMDB](#posters-and-album-covers-from-the-internet) |
 | No subtitles on the TV | Turn on **Draw them onto the picture**, in the subtitle choices |
 
 If that doesn't help, start the server with `-log-level debug`, or make a recording of the device under **Settings → Devices**. It leaves out private details, but look through it before you add it to an [issue](https://github.com/OMG-Software/OMGMedia/issues).

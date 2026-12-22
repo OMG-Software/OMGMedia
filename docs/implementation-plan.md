@@ -1,6 +1,6 @@
 # OMGMedia implementation plan
 
-Status: **all milestones are built, though nothing since M4 has been tried on a real TV, Chromecast or FCast receiver, nor M12 with a real music app. The profiles for real devices (M9.2) wait for some, and the 72 hours of M11.2 haven't been run. [What's left for the owner](#whats-left-for-the-owner) lists it all**. Last updated 2026-12-22.
+Status: **all milestones are built, though nobody has tried M15 with a real key for TMDB, and nothing since M4 has been tried on a real TV, Chromecast or FCast receiver, nor M12 with a real music app. The profiles for real devices (M9.2) wait for some, and the 72 hours of M11.2 haven't been run. [What's left for the owner](#whats-left-for-the-owner) lists it all**. Last updated 2026-12-22.
 
 Day-to-day rules and protocol constants are in [AGENTS.md](../AGENTS.md). This file covers what gets built, in what order, and how we know each part is done.
 
@@ -16,7 +16,7 @@ A single Go server that:
 
 ### In scope
 
-Video, music and photos. DLNA media server and controller, web UI, accounts, media management, playlists, resume positions, transcoding with hardware acceleration, subtitles, per-device workarounds, Chromecast, FCast, and music apps that use OpenSubsonic. AirPlay was looked into, and isn't included ([why](airplay.md)).
+Video, music and photos. DLNA media server and controller, web UI, accounts, media management, playlists, resume positions, transcoding with hardware acceleration, subtitles, per-device workarounds, Chromecast, FCast, music apps that use OpenSubsonic, and posters and album covers from the internet. AirPlay was looked into, and isn't included ([why](airplay.md)).
 
 ### Out of scope
 
@@ -25,7 +25,7 @@ Video, music and photos. DLNA media server and controller, web UI, accounts, med
 - Access from outside the LAN. Use a VPN; the DLNA listener must never face the internet.
 - Acting as a DLNA renderer, where other apps cast *to* OMGMedia.
 - Official DLNA certification. Describe the project as "DLNA-compatible".
-- Fetching metadata from online services (see decision D6).
+- Fetching descriptions, ratings or titles from online services. Only pictures are fetched, for libraries that ask for it (see decision D6).
 
 ## 2. Decisions
 
@@ -38,7 +38,7 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D3 | Target devices | **Open.** No physical devices named yet | Decides which workarounds matter. M4 to M9 were built and tested without any, with cautious guesses for a device that says little about itself (D26). M9 says how to add one | Whenever there's a device |
 | D4 | Changing files on disk | Libraries are read-only until an admin allows changes in Settings, for each library. M8 was built on this default | Rename and delete bugs destroy user data | Settled |
 | D5 | Libraries visible over DLNA | Explicit choice when a library is created | DLNA has no login, so shared means visible to the whole LAN. Built this way in M4 | Settled |
-| D6 | Online metadata (film posters, album data) | **Open.** Not included; use embedded tags, local artwork, and what users edit | Sends library contents to third parties and needs API keys | Any time |
+| D6 | Online metadata (film posters, album data) | Pictures only: posters and album covers, for libraries where an admin ticks a box (M15, D95 to D103). No descriptions, ratings or corrected titles; those come from tags and what users edit | Asked for by the owner on 2026-12-22. It sends names to third parties, so it's off until someone turns it on | Settled |
 | D7 | Project licence | GPLv3 | Chosen by the owner; matches TheWatcher and Merovingian. Dependencies must be compatible, as MIT, BSD and Apache 2.0 are | Settled |
 | D8 | Database | SQLite through `modernc.org/sqlite` | No separate service, no CGo, simple cross-compiling. FTS5 confirmed by a test | Settled |
 | D9 | Transcoder | External `ffmpeg` and `ffprobe` processes | A crash can't take the server down | Settled |
@@ -125,6 +125,15 @@ Defaults the plan is built on. Those marked **open** are the project owner's to 
 | D90 | The first account | Whoever opens the web page first makes it, from any machine. There's no code from the log any more | The owner's choice, on 2026-12-22. Until it's made, someone else on the network could get there first, so the README says to do it right away, and the log warns | Settled |
 | D91 | Guest access | A setting for admins, off at first. With it, anyone who can open the web page sees and plays what's in public libraries. Each library has its own tick box for that, also off at first, and apart from sharing with devices | Asked for by the owner on 2026-12-22. TVs and visitors are different people, so one tick box for both would open libraries by surprise | Settled |
 | D92 | What guests may do | Browse, search and play. Not change anything, cast, see playlists, or hear what others play. Their conversions leave room for users, and don't lead to prepared copies | Anyone could be one, so nothing that they do may last, or get in the way of others | Settled |
+| D95 | Which services | MusicBrainz and the Cover Art Archive for albums, TVmaze for series, and TMDB for films. TMDB needs a key, which each admin gets for free. Without one, films get no posters | The first three want no key, and say how fast one may ask. No lawful source of film posters without a key was found. A key of ours in an open program would be everyone's, and TMDB's terms are with whoever holds it | Settled |
+| D96 | What leaves the network | Titles and years of films, names of series, and artists and names of albums, only for a library whose box is ticked and only for what has no picture of its own. Each tick box is off at first, for libraries that exist too | The owner asked for a box on each library. Names of films say something about people, so nobody should send them by surprise | Settled |
+| D97 | Which picture wins | One that a user chose, then one beside the file, one inside it, one from the internet, and a frame of the film. A series and its seasons show the series' poster, an album and its songs the cover, and episodes keep their frame | What people put there themselves is right more often than a search. A frame says which episode it is, and ten equal posters don't | Settled |
+| D98 | When a match is good enough | The title has to be the same, apart from case, accents, punctuation, a leading article, "&", and words such as "Remastered". For films, also the year, within one, and for albums the artist. If two fit equally well, none is taken. A film without a year needs a title of three words or more. Names from cameras and the like aren't sent | A wrong poster is worse than none | After trying it on a real collection |
+| D99 | Where online pictures are kept | As files in `online/` in the data directory, at most 1024×1024, named after their content. The database keeps what was asked and what came of it. They aren't in backups, and are fetched again after a restore. The key for TMDB is in the backup, like that for app passwords | A big library has thousands, which would make the database and every backup large. TMDB's terms also limit how long a copy may be kept, and nobody would clean up old backups | Settled |
+| D100 | TMDB's six months | Its posters are asked for again after 150 days, and deleted after 175 if that didn't work, whether or not TMDB can be reached. Removing the key deletes them at once, with what's known about the films there | Its terms allow no more than 6 months, and ask for this when the use ends | If TMDB changes its terms |
+| D101 | How the server gets to the internet | One package, `internal/online`, with a client of its own: HTTPS on port 443, to a fixed list of hosts, and only at public addresses, checked when it connects. Only the Cover Art Archive may redirect, to `archive.org`. No cookies, and **no proxy**, even if the environment names one | A proxy looks up names itself, so the check of addresses would check nothing. A server that can only get out through a proxy gets no pictures | If someone needs a proxy |
+| D102 | How tests pretend to be the internet | A build tag, `pretendonline`, for the server that browser tests use. It then knows only a program on this machine. Go tests set unexported fields | A setting would let whoever can change it send the server elsewhere. A browser test checks that the ordinary program doesn't have it | Settled |
+| D103 | Turned down pictures | **Not this one** is remembered for that title, also if the library is turned off and on again or the file goes away. Only **Look again** at that very thing undoes it | Otherwise the same wrong poster would come back each time | Settled |
 
 `github.com/anacrolix/dms` is a useful reference Go server (BSD-3-Clause), not a dependency.
 
@@ -172,6 +181,8 @@ internal/media/       media model shared by everything; no I/O
 internal/ffmpeg/      safe ffmpeg and ffprobe arguments, limited output
 internal/probe/       ffprobe wrapper, EXIF
 internal/artwork/     thumbnails, covers, cache
+internal/online/      posters and album covers from the internet; the only one that goes there
+internal/fakeonline/  a pretend internet for tests, and pretendservices/, which runs it as a program
 internal/manage/      changes to the files in a library: move, trash, restore, upload
 internal/playback/    capability profiles and the Decide function
 internal/transcode/   ffmpeg supervisor, HLS, progressive streams, hardware detection
@@ -263,7 +274,7 @@ type Renderer interface {
 
 | Table | Purpose |
 |---|---|
-| `libraries` | Root path, media kind, `writable`, `dlna_visible`, and which films get a copy (`prepare`) |
+| `libraries` | Root path, media kind, `writable`, `dlna_visible`, which films get a copy (`prepare`), `public`, and whether it gets pictures from the internet (`online_pictures`) |
 | `items` | One playable thing: kind, title, dates, duration |
 | `files` | Path relative to the library, size, mtime, fingerprint, artwork beside it, probe result with its tracks (JSON), `missing_since` |
 | `subtitles` | Files with subtitles beside a film: path, size, mtime, language and flags. A film's own tracks are in `files` |
@@ -274,6 +285,9 @@ type Renderer interface {
 | `shared_playlists` | View of the playlists that devices may see: those that are shared, with something in them that's shared too |
 | `metadata_overrides` | User edits, kept apart so a rescan can't overwrite them. One row for each field of an item |
 | `item_pictures`, `pictures` | Pictures that users chose |
+| `online_questions` | What was asked on the internet about an album, series or film, once for all libraries: the names, what came of it, the picture's name, and when to ask again |
+| `online_links` | Which items and containers a question is about |
+| `item_online_pictures` | View of the online picture of each item |
 | `changes` | Changes to files that have begun, so that a crash can be put right |
 | `prepared` | Copies of films: which content each is for, whether it's waiting, ready, failed or deleted, where it is, what's in it, and when it was last played. Its row outlives that of the film until the copy has gone |
 | `trash` | What's in the trash, and where it was. Its rows in `files` count as missing |
@@ -300,12 +314,13 @@ All under `/api/v1`, on the web listener.
 | Browse | `GET /libraries/{id}/items`, `GET /libraries/{id}/containers?kind=`, `GET /containers/{id}`, `GET /containers/{id}/children`, `GET /containers/{id}/artwork`, `GET /items/{id}`, `GET /items/{id}/artwork`, `GET /search` |
 | Manage | `PATCH /items/{id}`, `GET /items/{id}/edits`, `PUT` and `DELETE /items/{id}/artwork`, `POST /items/{id}/move`, `DELETE /items/{id}` (to the trash), `POST /items/bulk`, `GET /libraries/{id}/folders`, `GET /trash`, `POST /trash/restore`, `POST /trash/delete` (for good) |
 | Prepared copies | `GET /items/{id}/prepared/{copy}` plays one. For admins: `POST` (make one now) and `DELETE /items/{id}/prepared`, `GET` and `DELETE /prepared` (all of them), `GET /prepared/ready`, `/waiting` and `/failed` |
+| Pictures from the internet | For admins only: `GET /online` (counts and problems), `PUT` and `DELETE /online/key`, `POST /libraries/{id}/online` (look again), and at `/items/{id}/online` and `/containers/{id}/online`: `GET`, `DELETE` (not this one) and `POST` (look again) |
 | Uploads | `GET` and `POST /uploads`, `GET`, `PUT` (one part) and `DELETE /uploads/{id}`, `POST /uploads/{id}/finish` |
 | Playlists | `/playlists`, `/playlists/{id}`, `GET /playlists/{id}/artwork`, `GET` and `POST /playlists/{id}/items`, `POST /playlists/{id}/remove`, `POST /playlists/{id}/move` |
 | Play | `POST /items/{id}/playback` (browser sends capabilities, quality, sound track, subtitles and position, gets a decision and URL), `GET /items/{id}/stream`, `GET /items/{id}/subtitles/{track}` (lines as JSON, and whether there'll be more), `GET /streams/{id}/{name}` (HLS), `DELETE /players/{player}` (done with it), `PUT /items/{id}/playing` (so that nobody deletes it), `PUT /items/{id}/progress`. Lists of a library, container or playlist take `?shuffle=<number>` |
 | Cast | `GET /renderers` (with `kind`, and `sound_only` for speakers), `PATCH /renderers/{id}` (quality, drawing subtitles), `GET /cast/sessions`, `POST /cast/sessions`, `GET /cast/sessions/{id}`, `POST /cast/sessions/{id}/commands` |
 | Music apps | `GET` and `POST /me/apps` (the password is only in the answer to `POST`), `DELETE /me/apps/{id}`, `PUT /items/{id}/star`, `PUT /containers/{id}/star` |
-| Live | `GET /events` (SSE: scans, renderers, cast state, changed items and playlists, stars, app passwords, prepared copies) |
+| Live | `GET /events` (SSE: scans, renderers, cast state, changed items and playlists, stars, app passwords, prepared copies, pictures from the internet) |
 | Devices | `GET /devices`, `PATCH` and `DELETE /devices/{id}`, `POST /devices/{id}/recording`, `POST /recording/stop`, `GET /recording/bundle`, `DELETE /recording`, `GET /profiles`, `POST /profiles/reload`. For admins only |
 | Admin | `GET /transcodes`, `DELETE /transcodes/{id}`, `/settings`, `GET /healthz` |
 
@@ -341,6 +356,8 @@ flowchart LR
     M13 --> M14[M14 Prepared copies]
     M6 --> M14
     M14 --> M11
+    M8 --> M15[M15 Online pictures]
+    M11 --> M15
     M10 --> M11
 ```
 
@@ -1020,7 +1037,50 @@ Tested:
 3. **Make the container image public.** It's published, but on 2026-12-22 nobody could fetch it without logging in. [How](container.md#for-the-owner-of-the-repository).
 4. **Decide about signing** the packages and the Windows installer, which needs keys and a certificate that only the owner can have.
 5. **Judge what SonarCloud still reports.** Why it's accepted is above.
-6. **Decide about online metadata** (D6).
+6. **Try posters with a real key** for TMDB, on a real collection: get one as the README says, tick the box for a library, and see how many posters are right (D98).
+7. **Decide about TMDB's logo.** Its terms ask for the logo in the credits, less prominent than ours. For now they have only its name, as we didn't want to add someone's logo without the owner's say. It's on [TMDB's page for logos](https://www.themoviedb.org/about/logos-attribution).
+8. **Read [TMDB's terms](https://www.themoviedb.org/api-terms-of-use)** before earning anything with OMGMedia. The free key is only for uses that don't. The terms have a longer sentence for the credits than its FAQ, whose sentence is used here.
+
+### M15: Posters and album covers from the internet (built, but never tried with a real key for TMDB)
+
+Asked for by the owner on 2026-12-22, as a box to tick for each library. Built after M11. It's the first part of the server that contacts anything outside the LAN.
+
+| ID | Task | Depends on | Done when |
+|---|---|---|---|
+| M15.1 | A client that can only reach the services that we mean, in `internal/online` | – | Tests show that it refuses other hosts, private addresses, plain HTTP, too many redirects and answers that are too long, and that no key or title gets into an error |
+| M15.2 | Search and match, as pure functions | M15.1 | Tables of cases with near misses pass, and the parsers have fuzz targets |
+| M15.3 | Ask in the background, and remember what came of it | M15.2 | It keeps to each service's pace, survives restarts, doesn't ask twice, and asks nothing for a library without the tick |
+| M15.4 | Show them in browsers, on devices, in casts and in music apps | M15.3 | Each gets the same picture in the order of D97, and hidden libraries stay hidden |
+| M15.5 | The tick box, the key, what's going on, "Not this one", and credits, in the web UI | M15.4 | Browser tests on a computer and a phone pass, without reloading the page |
+
+How it's built:
+
+- After a scan or an edit, the manager lists what has no picture of its own, and links each to a question. Everything with the same names shares one: twelve songs, or the same album in two libraries. A changed title is another question. It only writes what's different, so a big library that hasn't changed costs a few reads.
+- One question is asked at a time, and not while something is converted for a person. MusicBrainz is asked at most once every 1.1 s or so, with a random part, and the others are slower than they allow. After a fault, the pause for that service grows from a minute to 3 hours. If the service says when to come back, as MusicBrainz does when it's busy, it grows from ten seconds, and is never shorter than what was said.
+- What isn't found is asked again after 90 days, and what fails after an hour, then after longer and longer, up to 30 days. A title that failed doesn't hold up the others.
+- A key that TMDB turns down stops the questions about films until there's another. Series and albums go on.
+- Pictures go through ffmpeg like those that users choose, and come out as JPEGs. Those that nobody needs any more are deleted, with their thumbnails.
+- If a drive is missing, its links and pictures stay, and nothing is asked again.
+- The web UI shows tall pictures whole among wide ones. The list of series in a library with online pictures has cards in the shape of a poster.
+- The event `online` is for admins' pages, and guests don't get it. They hear `items`, which says that pictures may have changed, and not which.
+
+Tested:
+
+- Automatically, against pretend services with certificates of their own: everything in the table; six months with a fake clock; a restart, a lost folder, an edited title, a missing drive; no request at all without the tick; the key in no log, error, answer or address of another host; who may do what; and guests and devices. In browsers, on a computer and a phone: ticking one library gets pictures for that one only and without a reload, turning one down and looking again, saving, refusing and removing a key, and unticking.
+- By hand, with the real server on `127.0.0.1` and the pretend services: the same, with a restart, after which nothing was asked again. And the ordinary program in a network without a way out, where it says that there's no connection to the internet, and doesn't keep a key that it couldn't try.
+- Measured once, with 50,000 songs on 5,000 albums in a database: finding out what to ask takes 0.3 s after a scan, writing it down the first time 0.6 s, and choosing the next question 0.03 s.
+- With the real services: a few searches for well-known titles at MusicBrainz, the Cover Art Archive and TVmaze, to see that their answers are as documented. Punctuation in a name, which gets a backslash in a search at MusicBrainz, is only known to be right from its documentation: MusicBrainz was too busy to answer any search each time that was tried.
+- **Not tried:** TMDB with a real key; a real collection, so nobody knows yet how many are found, and how many are wrong; a big library against the real services; the certificates in the container image and the packages, which CI checks for the first time after the merge; and any TV or music app.
+
+Known limits:
+
+- Titles are compared in English and in the original language only, as TMDB is asked in English. A film with a German file name may not be found.
+- Songs that aren't in an album get no cover, and artists have no picture.
+- Saving a key asks TMDB whether it's right, even if no library is ticked yet.
+- No proxies (D101).
+- A film gets no poster if its name has no year and is short (D98).
+
+**Exit check:** tick the box for one of two libraries, and see posters appear for that one only, in the browser and on the test TV. Turn one down, and see that it doesn't come back. Untick it, and see them go. *Passed on 2026-12-22 with pretend services, in Chromium and with a pretend DLNA client.* The real TMDB and a TV are still to be tried.
 
 ## 5. Testing
 
@@ -1060,12 +1120,14 @@ Fill in with observed results only. Never infer a pass from a spec sheet.
 | Music apps send their login in the address, often without encryption | Someone on the network, or a proxy's log, gets an app password | It only opens music, playlists and stars, can be removed by itself, and the page for apps says so. Our own logs never have it |
 | DLNA has no authentication | Anyone on the LAN can browse shared libraries | Per-library visibility, separate listener, LAN filter. Blocking a device helps too, but goes by address (D44) |
 | Google changes its player, or what it accepts | Casting to Chromecasts stops working for everyone at once | Only documented messages are used, and the protocol is behind `renderer.Renderer`. A player of our own would need an account with Google |
+| A service on the internet closes, changes, or sends something hostile | No new posters or covers. In the worst case, a picture that attacks ffmpeg | Pictures that are there stay. Fuzzed parsers, limits on size, and ffmpeg with fixed formats. It's off unless someone wants it |
 | Malicious media exploits ffmpeg | Code execution or file disclosure | Separate process, allowed formats and protocols only, timeouts, systemd sandboxing |
 
 ## 8. References
 
 Checked on 2026-12-22:
 
+- [MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API) and its [search](https://musicbrainz.org/doc/MusicBrainz_API/Search), [Cover Art Archive API](https://musicbrainz.org/doc/Cover_Art_Archive/API), [TVmaze API](https://www.tvmaze.com/api), [TMDB's documentation](https://developer.themoviedb.org/docs/getting-started), its [FAQ](https://developer.themoviedb.org/docs/faq) and its [terms](https://www.themoviedb.org/api-terms-of-use)
 - [ContentDirectory:1 specification](https://openconnectivity.org/wp-content/uploads/2015/11/UPnP-av-ContentDirectory-v1-Service.pdf) (read for M4, along with ConnectionManager:1 and the UPnP Device Architecture 1.0)
 - [goupnp av1 package](https://pkg.go.dev/github.com/huin/goupnp/dcps/av1), v1.3.1 (not used; see D11)
 - [anacrolix/dms](https://github.com/anacrolix/dms), v1.9.1

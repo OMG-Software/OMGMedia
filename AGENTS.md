@@ -2,7 +2,7 @@
 
 A DLNA media server in Go with a web interface. Devices on the LAN find and browse it; the web UI manages media, plays it in the browser, and sends it to TVs, Chromecasts and FCast receivers. Music apps can use it too.
 
-**Status: every milestone is built**: libraries, API, web UI, DLNA server, "Play to", converting, subtitles, media management, device profiles, Chromecast, FCast, OpenSubsonic for music apps, prepared copies of films, packages, a container image and backups. No real TV, Chromecast, FCast receiver or music app has been tried, and the load test hasn't run for its 72 hours. [The plan](docs/implementation-plan.md#whats-left-for-the-owner) lists what's left. AirPlay was looked into and left out ([docs/airplay.md](docs/airplay.md)). Update this line when that changes.
+**Status: every milestone is built**: libraries, API, web UI, DLNA server, "Play to", converting, subtitles, media management, device profiles, Chromecast, FCast, OpenSubsonic for music apps, prepared copies of films, posters and album covers from the internet, packages, a container image and backups. No real TV, Chromecast, FCast receiver or music app has been tried, TMDB hasn't been asked with a real key, and the load test hasn't run for its 72 hours. [The plan](docs/implementation-plan.md#whats-left-for-the-owner) lists what's left. AirPlay was looked into and left out ([docs/airplay.md](docs/airplay.md)). Update this line when that changes.
 
 ## Before you start work
 
@@ -46,6 +46,7 @@ The web UI and API are on `:8080`. A plain `go run` or `go build` includes the w
 | DMC, controller | What we are during "Play to": commands a renderer |
 | DMR, renderer | A TV or speaker that fetches and plays a URL |
 | Direct play / remux / transcode | Send as is / change container only / re-encode |
+| Online picture | A poster or album cover from the internet, for a library whose `online_pictures` is on |
 | Prepared copy | A film that was converted beforehand, into a file that nearly every device plays |
 
 There is no redirect from a browser to DLNA. The browser asks our server, and our server commands the TV.
@@ -71,6 +72,9 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - **The server owns cast sessions and queues.** They must continue when every browser is closed. Every user sees and controls every session (D21).
 - **`internal/mediaserver` never gets the full store.** It reads shared libraries through `store.Shared`. Cast files come from `Config.Cast`, which needs a valid token.
 - **Subtitles are read in one place.** `subtitle.Cache` reads files and takes tracks out of films. Only its `Cue`s are written out again, so nothing in a file reaches a browser or TV as it was. Never pass on the bytes of a file.
+- **Only `internal/online` contacts the internet,** and only for libraries with `online_pictures` on, or to try a key that an admin saves. It gets pictures and nothing else: no titles, descriptions or ratings (D6). Never start it from a request that somebody waits for, except to try that key.
+- **A wrong picture is worse than none.** `choose` in `internal/online/match.go` decides, does no I/O, and takes nothing if it's unsure. Give each new case a line in its table test.
+- **Which picture wins** is decided in `internal/stream/artwork.go`: a user's, one beside the file, one inside it, an online one, a frame. Nothing online is asked for when there's one of the first three. An episode never gets its series' poster.
 - **Object IDs are database keys, never paths.** TVs cache them, so they survive renames, rescans and restarts. Never change what a DLNA object ID means; `objectID` in `internal/mediaserver` lists them. The device UUID is persistent too.
 - **User metadata edits live in `metadata_overrides`,** and pictures that users choose in `item_pictures`. A scan must never overwrite them. Editing never changes a file, so it works in read-only libraries.
 - **Only `internal/manage` changes the files in a library.** It never overwrites, and it survives a crash at any point. Give a new kind of change its own entry in `changes`, written before the first file is touched, and a case in `TestCrashes`.
@@ -93,6 +97,11 @@ There is no redirect from a browser to DLNA. The browser asks our server, and ou
 - Never let ffmpeg use fonts from a film or a subtitle file. Only installed ones.
 - Treat everything from the network as hostile, LAN included: SSDP packets, `LOCATION` URLs, SOAP bodies, device descriptions, event callbacks. Cap sizes, set timeouts, and only contact LAN addresses.
 - Accept a GENA callback only if it points back to the subscriber's own LAN address (CallStranger, CVE-2020-12695).
+- The client in `internal/online` allows HTTPS to the hosts in its list and no others, also after a redirect, and only public addresses, checked when it connects. It ignores proxies and keeps no cookies. Never give another package its client, make a host or an address a setting, or use `http.DefaultClient` anywhere.
+- What goes to the internet is a title, an artist or a year, and our version. Never a path, a file name as it is, an ID of ours, or anything about people.
+- Titles, keys and full addresses never go in an error or the log: use `problem` in `internal/online`. The key for TMDB (`tmdb.key`) stays out of the database, the log and the API, like that for app passwords.
+- Pictures from the internet go through `artwork.ImportOnline` before they're kept. Never pass on the bytes that came.
+- What came from TMDB is refreshed or deleted within 180 days, also when TMDB can't be reached, and deleted with the key. Its terms ask for that, and for the credits in Settings. Keep both.
 - Media URLs for casting are signed and expire. Never log the full URL: a new secret in a path on the DLNA listener must go through `loggable`.
 - Music apps put their login in the address. Log a request to `/rest/` only by `subsonic.Name`, and never put a parameter in an error or a message. Methods get a request without them.
 - Any website may use `/rest/`, and none may use `/api/`. That's safe only while `/rest/` ignores cookies.
@@ -223,6 +232,15 @@ Read in the documentation and in the source of the released receivers: [docs.fca
 - No version can mute, and only version 4 takes subtitles beside a film.
 - HLS is only recognised as `application/vnd.apple.mpegurl`. A start of `0` counts as none.
 
+### Pictures from the internet
+
+Checked against each service's documentation, and with a few requests to all but TMDB, for which nobody had a key.
+
+- MusicBrainz: `/ws/2/release-group?query=…&fmt=json`, with the fields `releasegroup` and `artist` in Lucene's language. At most one request a second, and `503` for more or when it's busy. It wants a `User-Agent` that names the program and where to find it.
+- Cover Art Archive: `/release-group/<MBID>/front-1200` answers `307` to `archive.org`, which answers `302` to a host below it. `404` is none.
+- TVmaze: `/search/shows?q=…`, with pictures on `static.tvmaze.com`. At most 20 requests in 10 s, and `429` for more. CC BY-SA, and it wants a link.
+- TMDB: `/3/search/movie`, and `/3/authentication` to try a key, with pictures at `https://image.tmdb.org/t/p/w780<poster_path>`. A long token goes in `Authorization: Bearer`, and a short key of 32 hex digits in `api_key`.
+
 ### Events (GENA)
 
 - `SUBSCRIBE` with `CALLBACK`, `NT: upnp:event` and `TIMEOUT: Second-1800`. Renew with only `SID` and `TIMEOUT`. ‡
@@ -232,6 +250,7 @@ Read in the documentation and in the source of the released receivers: [docs.fca
 ## Go traps in this project
 
 - Google's Go library for FlatBuffers panics at a bad offset, as it has no verifier. Read what a device sends with `internal/fcast/flat`.
+- `http.Transport` asks its `Proxy` for each request, and a proxy looks up names itself, which would get around a check of addresses. `internal/online` has none.
 - `Header.Set` changes case: `contentFeatures.dlna.org` becomes `Contentfeatures.dlna.org`, and some devices are case-sensitive. Assign to the map directly: `w.Header()["contentFeatures.dlna.org"] = []string{v}`. Reading with `Header.Get` works for incoming headers.
 - `encoding/xml` rewrites namespace prefixes, and TVs often expect the usual `dc:`, `upnp:` and `s:`. It also writes quotes as `&#34;`, which simple parsers may not know. `internal/upnp` has its own writer for output; compare it with golden files (`go test ./internal/upnp ./internal/mediaserver -update`). Reading with `encoding/xml` is fine.
 - Don't set `WriteTimeout` on a server that streams media. Set `ReadHeaderTimeout`, and use `http.ResponseController` for per-write deadlines.
@@ -274,6 +293,7 @@ Read in the documentation and in the source of the released receivers: [docs.fca
 - The controls over a film hide after 3 s, and a click on a hidden one waits. Use `pressControl` in browser tests.
 - The connections of `internal/testnet` have no buffer, unlike real ones. If both sides write first, as in FCast, one has to read meanwhile.
 - Use `testing/synctest` for timers and expiry. No `time.Sleep` in tests.
+- No test may contact the internet. `internal/fakeonline` is a pretend one. Go tests give `internal/online` another dialler through unexported fields. Browser tests build a server of their own with the tag `pretendonline`, which can reach only a program on this machine. A released program must never have that switch, and a browser test looks for it.
 - Every `Renderer` implementation runs the shared contract tests in `internal/renderer/renderertest`.
 - `internal/fakerenderer` is a pretend TV, `internal/fakecast` a pretend Chromecast and `internal/fakefcast` a pretend FCast receiver, which can be slow, silent, stubborn or gone. Browser tests run them as programs, `faketv`, `fakechromecast` and `fakefcastreceiver`; they must never be part of `omgmedia`.
 - Real sockets don't work in a `synctest` bubble, as waiting on one stops the fake clock. Use `internal/testnet`.
