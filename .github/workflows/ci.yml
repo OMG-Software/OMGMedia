@@ -1,3 +1,5 @@
+# Every push is tested, packaged, and installed on the systems that there are
+# packages for. If all of that works on main, it replaces the "latest" release.
 name: CI
 
 on:
@@ -101,3 +103,198 @@ jobs:
           name: browser-test-results
           path: web/test-results
           if-no-files-found: ignore
+
+  packages:
+    name: Build packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            packaging/tools/go.sum
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Test publishing
+        run: packaging/test/publish-latest_test.sh
+
+      - name: Install what makes the packages
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends nsis
+          go -C packaging/tools build -o "$RUNNER_TEMP/nfpm" github.com/goreleaser/nfpm/v2/cmd/nfpm
+
+      - name: Build
+        id: build
+        run: |
+          NFPM="$RUNNER_TEMP/nfpm" packaging/build-packages.sh "$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/dist"
+          version=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' internal/version/version.go)
+          echo "version=$version-$GITHUB_RUN_NUMBER" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+
+  # Install each package on its own system, and convert a film there with that
+  # system's ffmpeg.
+  install:
+    name: Install on ${{ matrix.name }}
+    needs: packages
+    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Fedora 44, image: "fedora:44", file: fedora44-x86_64.rpm, ffmpeg: rpmfusion }
+          - { name: Fedora 45, image: "fedora:45", file: fedora45-x86_64.rpm, ffmpeg: rpmfusion }
+          - { name: "Fedora 45, its own ffmpeg", image: "fedora:45", file: fedora45-x86_64.rpm, level: basic }
+          - { name: RHEL 10, image: "registry.access.redhat.com/ubi10/ubi", file: rhel10-x86_64.rpm, ffmpeg: rhel }
+          - { name: openSUSE Leap 16, image: "opensuse/leap:16.0", file: opensuse-x86_64.rpm, ffmpeg: Leap_16.0 }
+          - { name: openSUSE Tumbleweed, image: "opensuse/tumbleweed", file: opensuse-x86_64.rpm, ffmpeg: Tumbleweed }
+          - { name: Ubuntu 24.04, image: "ubuntu:24.04", file: ubuntu24.04-amd64.deb }
+          - { name: Ubuntu 26.04, image: "ubuntu:26.04", file: ubuntu26.04-amd64.deb }
+          - { name: Debian 13, image: "debian:13", file: debian13-amd64.deb }
+          - { name: Arch, image: "archlinux:latest", file: arch-x86_64.pkg.tar.zst }
+          - { name: "Fedora 45, ARM", image: "fedora:45", file: fedora45-aarch64.rpm, ffmpeg: rpmfusion, runner: ubuntu-24.04-arm }
+          - { name: "Debian 13, ARM", image: "debian:13", file: debian13-arm64.deb, runner: ubuntu-24.04-arm }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+
+      - name: Install
+        env:
+          FILE: omgmedia-${{ matrix.file }}
+          FFMPEG: ${{ matrix.ffmpeg }}
+        run: packaging/test/install.sh "dist/$FILE" "$FFMPEG"
+
+      - name: Try it
+        env:
+          VERSION: ${{ needs.packages.outputs.version }}
+          LEVEL: ${{ matrix.level || 'full' }}
+        run: |
+          test -f /usr/lib/systemd/user/omgmedia.service
+          packaging/test/smoke.sh /usr/bin/omgmedia "$VERSION" "$LEVEL"
+
+  extract:
+    name: Extract and run the tgz
+    needs: packages
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: aarch64 }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Try it
+        env:
+          VERSION: ${{ needs.packages.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          tar -xzf "dist/omgmedia-linux-$ARCH.tgz"
+          packaging/test/smoke.sh "./omgmedia-$VERSION-linux-$ARCH/omgmedia" "$VERSION"
+
+  install-windows:
+    name: Install on Windows
+    needs: packages
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+
+      - name: Install ffmpeg
+        run: choco install ffmpeg --yes --no-progress
+
+      - name: Try the zip
+        env:
+          VERSION: ${{ needs.packages.outputs.version }}
+        run: |
+          unzip -q dist/omgmedia-windows-x86_64.zip
+          packaging/test/smoke.sh "./omgmedia-$VERSION-windows-x86_64/omgmedia.exe" "$VERSION"
+
+      - name: Try the installer
+        env:
+          VERSION: ${{ needs.packages.outputs.version }}
+          MSYS2_ARG_CONV_EXCL: "*" # leave /S alone
+        run: |
+          to=$(cygpath "$LOCALAPPDATA")/Programs/OMGMedia
+          dist/omgmedia-windows-x86_64-setup.exe /S
+          ls "$to"
+          packaging/test/smoke.sh "$to/omgmedia.exe" "$VERSION"
+          dist/omgmedia-windows-x86_64-setup.exe /S # again, as an update
+          "$to/uninstall.exe" /S
+          for _ in $(seq 30); do [[ -e $to ]] || break; sleep 1; done # it goes on in the background
+          [[ ! -e $to ]]
+
+  publish:
+    name: Publish to the latest release
+    needs: [check, windows, browsers, packages, install, extract, install-windows]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One at a time, and never cut off halfway. The script skips a build that's
+    # older than the published one.
+    concurrency:
+      group: publish-latest
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.packages.outputs.version }}
+        run: |
+          packaging/release-notes.sh "$VERSION" >"$RUNNER_TEMP/notes.md"
+          VERSION=${VERSION%-*} packaging/publish-latest.sh dist "$RUNNER_TEMP/notes.md"
