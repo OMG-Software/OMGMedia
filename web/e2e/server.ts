@@ -62,10 +62,11 @@ export class Server {
       ids[kind] = ((await added.json()) as { id: number }).id;
     }
     await expect
+      // A small machine can take a while to scan hundreds of photos.
       .poll(async () => {
         const { libraries } = (await (await request.get(`${api}/libraries`)).json()) as { libraries: { items: number }[] };
         return libraries.map((l) => l.items);
-      })
+      }, { timeout: 60_000 })
       .toEqual(kinds.map((kind) => expected[kind]));
     return ids;
   }
