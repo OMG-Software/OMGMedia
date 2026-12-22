@@ -2,7 +2,7 @@
 STATICCHECK := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 
 .DEFAULT_GOAL := check
-.PHONY: check fmt fmt-check tidy-check vet lint test build dev samples web web-check web-dev e2e
+.PHONY: check fmt fmt-check tidy-check vet lint test build dev samples web web-check web-dev e2e fuzz
 
 # The Go code. Not web/node_modules, which has some too.
 GOFILES := cmd internal web/embed.go web/embed_test.go
@@ -24,6 +24,7 @@ tidy-check:
 
 vet:
 	go vet ./...
+	go vet -tags loadtest ./cmd/omgmedia
 
 lint:
 	go run $(STATICCHECK) ./...
@@ -31,6 +32,10 @@ lint:
 # The race detector needs cgo, so this needs a C compiler. The build doesn't.
 test:
 	CGO_ENABLED=1 go test -race ./...
+
+# Look for input that a parser can't handle, for half a minute each.
+fuzz:
+	packaging/test/fuzz.sh
 
 # Install the web interface's packages when the lock file changes.
 web/node_modules/.package-lock.json: web/package.json web/package-lock.json
