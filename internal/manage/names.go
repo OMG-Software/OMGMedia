@@ -1,6 +1,7 @@
 package manage
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
@@ -69,6 +70,11 @@ func folderPath(folder string) (string, error) {
 		if !selectable(part) {
 			return "", refuse(Invalid, "That isn't a folder in this library.")
 		}
+	}
+	// On Windows, a name can lead to a device or another drive. os.Root wouldn't
+	// open it either.
+	if !filepath.IsLocal(filepath.FromSlash(folder)) {
+		return "", refuse(Invalid, "That isn't a folder in this library.")
 	}
 	return folder, nil
 }

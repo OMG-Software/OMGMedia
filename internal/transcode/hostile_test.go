@@ -141,6 +141,7 @@ func TestGuestsShare(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.change(func() { first.used = time.Now() })
+	second.change(func() { second.used = time.Now().Add(-time.Second) }) // as Windows' clock has large steps
 	if _, err := open("tv", 9*time.Second); err != nil {
 		t.Fatal(err)
 	}
